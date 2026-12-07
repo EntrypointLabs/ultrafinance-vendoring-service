@@ -1,0 +1,463 @@
+// The guards: the checks that run before a handler and decide who is calling. Each one reads the token or the
+// URL, looks the caller up in the database (session by token hash, API key by key id, staff by the sign-in
+// subject matching the token's sub, organization and app by public id) and either stops the request or saves what it found on the request.
+// Also here: the rate limit and the two retry guards, which name the caller by identity or, failing that, by
+// address. API keys are checked by the kit's apikey package, which the wallet service shares.
+
+package authn
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/EntrypointLabs/ultrafinance-kit/abuse"
+	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
+	"github.com/EntrypointLabs/ultrafinance-kit/auth"
+	"github.com/EntrypointLabs/ultrafinance-kit/counter"
+	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
+	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/uptrace/bun"
+	"go.uber.org/zap"
+
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
+)
+
+// These are the URL parameter names, token prefix and key kinds the guards read.
+const (
+	OrgParam           = "org_id"
+	AppParam           = "app_id"
+	SessionTokenPrefix = "ufs_"
+	statusActive       = "active"
+	orgStatusClosed    = "closed"
+	CodeMFARequired    = "mfa_required"
+)
+
+// These are the names of the strict limits on sensitive routes; routes sharing a name share an allowance.
+const (
+	LimitSignIn = "signin"
+	LimitMFA    = "mfa"
+	LimitAPIKey = "api_key"
+)
+
+var errDenied = httperror.Unauthorized("unauthorized")
+
+var errNotAllowed = httperror.Forbidden("forbidden")
+
+var errNotStaff = httperror.Forbidden("not an active staff member")
+
+// Config holds the settings the guards need.
+type Config struct {
+	Audience       string
+	StaffIssuer    string
+	MFAWindow      time.Duration
+	LastUsedEvery  time.Duration
+	RateLimitRPS   float64
+	RateLimitBurst int
+	IdempotencyTTL time.Duration
+	KeyStore       middleware.IdempotencyStore
+	AppStore       middleware.IdempotencyStore
+	AttemptStore   middleware.IdempotencyStore
+	RateStore      middleware.RateLimitStore
+	FailureStore   middleware.FailureStore
+	Abuse          abuse.Settings
+	Log            *zap.Logger
+}
+
+// Guards builds the checks that decide who may call each group of routes.
+type Guards struct {
+	db       *bun.DB
+	verifier *auth.Verifier
+	keys     *apikey.Verifier
+	shield   *abuse.Shield
+	cfg      Config
+}
+
+// NewGuards returns guards that read callers from the database and check staff and service tokens with the verifier; with no attempt store given, tries are counted in memory.
+func NewGuards(db *bun.DB, verifier *auth.Verifier, cfg Config) *Guards {
+	if cfg.AttemptStore == nil {
+		cfg.AttemptStore = middleware.NewMemoryIdempotencyStore(DefaultAttemptEntries)
+	}
+	shield := abuse.New(abuse.Config{Settings: cfg.Abuse, DB: db, Log: cfg.Log, Failures: cfg.FailureStore, Rates: cfg.RateStore})
+	return &Guards{db: db, verifier: verifier, keys: apikey.NewVerifier(db, cfg.LastUsedEvery), shield: shield, cfg: cfg}
+}
+
+// RateLimit limits how fast one caller, or one address when nobody is signed in yet, may send requests, shared by every replica through the rate store.
+func (g *Guards) RateLimit() gin.HandlerFunc {
+	return g.shield.Limit("api", g.cfg.RateLimitRPS, g.cfg.RateLimitBurst, callerKey)
+}
+
+// Lockout refuses addresses and API keys with too many recent failed sign-ins and counts every 401 against them.
+func (g *Guards) Lockout() gin.HandlerFunc {
+	return g.shield.Lockout()
+}
+
+// Strict returns the tighter limits of a sensitive route, by address and by signed-in caller, under the given name.
+func (g *Guards) Strict(name string) []gin.HandlerFunc {
+	return g.shield.Strict(name, callerKey)
+}
+
+// Degraded reports whether the rate limit store has lost the business Redis and is counting in Postgres instead.
+func (g *Guards) Degraded() bool {
+	return counter.IsDegraded(g.cfg.RateStore)
+}
+
+// Shield returns the abuse protections, for recording refusals such as a wrong second factor code.
+func (g *Guards) Shield() *abuse.Shield {
+	return g.shield
+}
+
+// callerKey names the caller for rate limits and retry keys: the signed-in caller, otherwise their address.
+func callerKey(c *gin.Context) string {
+	if p := Principal(c); p != "" {
+		return p
+	}
+	return "ip:" + c.ClientIP()
+}
+
+// Idempotency makes a console, admin or internal write safe to retry with an Idempotency-Key header.
+func (g *Guards) Idempotency() gin.HandlerFunc {
+	return middleware.Idempotency(g.cfg.IdempotencyTTL,
+		middleware.WithIdempotencyStore(g.cfg.KeyStore),
+		middleware.WithKeyScope(callerKey),
+	)
+}
+
+// KeyIdempotency makes an API key write safe to retry, keeping the stored answer in the app's own records.
+func (g *Guards) KeyIdempotency() gin.HandlerFunc {
+	return middleware.Idempotency(g.cfg.IdempotencyTTL,
+		middleware.WithIdempotencyStore(g.cfg.AppStore),
+		middleware.WithKeyScope(callerKey),
+	)
+}
+
+// Service lets a request through only if it comes from another backend service holding the given scope.
+func (g *Guards) Service(scope string) gin.HandlerFunc {
+	return auth.RequireServiceJWT(g.verifier, g.cfg.Audience, scope)
+}
+
+// Staff returns the checks that let a request through only if it carries a staff token for an active platform user.
+func (g *Guards) Staff() []gin.HandlerFunc {
+	return []gin.HandlerFunc{auth.RequireUserJWT(g.verifier, g.cfg.Audience), g.staffUser}
+}
+
+// staffUser loads the active platform user whose sign-in subject is the checked staff token's sub, and answers 403 for a valid token of anyone else.
+func (g *Guards) staffUser(c *gin.Context) {
+	claims, ok := auth.ClaimsFrom(c)
+	if !ok || claims.Issuer != g.cfg.StaffIssuer {
+		deny(c, errDenied)
+		return
+	}
+	var user model.PlatformUser
+	err := g.db.NewSelect().Model(&user).Where("subject = ?", claims.Subject).Where("status = ?", statusActive).Scan(c.Request.Context())
+	if failed(c, err, errNotStaff) {
+		return
+	}
+	c.Set(staffKey{}, user)
+	c.Next()
+}
+
+// StaffRole lets a staff request through only if the staff member holds one of the given roles; admin always passes.
+func (g *Guards) StaffRole(roles ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		user, ok := Staff(c)
+		if !ok || (user.Role != StaffAdmin && !slices.Contains(roles, user.Role)) {
+			deny(c, errNotAllowed)
+			return
+		}
+		c.Next()
+	}
+}
+
+// StaffApp loads the app named in the URL for staff routes that manage the app itself, not its data.
+func (g *Guards) StaffApp() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		app, ok := g.appByPublicID(c)
+		if !ok {
+			return
+		}
+		c.Set(appKey{}, app)
+		c.Next()
+	}
+}
+
+// Grant lets staff reach one app's data only while they hold a live break-glass grant of at least the given scope.
+func (g *Guards) Grant(scope string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		user, ok := Staff(c)
+		if !ok {
+			deny(c, errDenied)
+			return
+		}
+		app, ok := g.appByPublicID(c)
+		if !ok {
+			return
+		}
+		scopes := []string{GrantWrite}
+		if scope == GrantRead {
+			scopes = append(scopes, GrantRead)
+		}
+		exists, err := g.db.NewSelect().Model((*model.PlatformAccessGrant)(nil)).
+			Where("platform_user_id = ?", user.ID).
+			Where("app_id = ?", app.AppID).
+			Where("scope in (?)", bun.List(scopes)).
+			Where("revoked_at is null").
+			Where("expires_at > now()").
+			Exists(c.Request.Context())
+		if failed(c, err, errNotAllowed) {
+			return
+		}
+		if !exists {
+			deny(c, httperror.Forbidden("a live access grant for this app is required"))
+			return
+		}
+		c.Set(appKey{}, app)
+		c.Next()
+	}
+}
+
+// Session lets a request through only if it carries the token of a live console session of an active user.
+func (g *Guards) Session() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		token, ok := auth.ExtractBearer(c.Request)
+		if !ok || !strings.HasPrefix(token, SessionTokenPrefix) {
+			deny(c, errDenied)
+			return
+		}
+		ctx := c.Request.Context()
+		var session model.ConsoleSession
+		err := g.db.NewSelect().Model(&session).
+			Where("token_hash = ?", secret.Hash(token)).
+			Where("revoked_at is null").
+			Where("expires_at > now()").
+			Scan(ctx)
+		if failed(c, err, errDenied) {
+			return
+		}
+		var user model.ConsoleUser
+		err = g.db.NewSelect().Model(&user).Where("id = ?", session.ConsoleUserID).Where("status = ?", statusActive).Scan(ctx)
+		if failed(c, err, errDenied) {
+			return
+		}
+		g.touchSession(ctx, session, c.ClientIP())
+		c.Set(consoleKey{}, ConsoleCaller{User: user, Session: session})
+		c.Next()
+	}
+}
+
+// touchSession records when and from where a session was last used, at most once per interval across every replica.
+func (g *Guards) touchSession(ctx context.Context, session model.ConsoleSession, ip string) {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if session.LastSeenAt != nil && now.Sub(*session.LastSeenAt) < g.cfg.LastUsedEvery {
+		return
+	}
+	_, err := g.db.NewUpdate().Model((*model.ConsoleSession)(nil)).
+		Set("last_seen_at = ?", now).
+		Set("last_seen_ip = ?", ip).
+		Where("id = ?", session.ID).
+		Where("last_seen_at is null or last_seen_at <= ?", now.Add(-g.cfg.LastUsedEvery)).
+		Exec(ctx)
+	if err != nil && g.cfg.Log != nil {
+		g.cfg.Log.Warn("console session last seen update failed", zap.Error(err))
+	}
+}
+
+// MFA lets a console request through only if the session passed a second factor recently.
+func (g *Guards) MFA() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		caller, ok := Console(c)
+		if !ok || !g.mfaFresh(caller.Session) {
+			deny(c, ErrMFARequired)
+			return
+		}
+		c.Next()
+	}
+}
+
+// Member lets a console request through only if the caller holds a live seat in the organization named in the URL, a single sign-on session's own configuration is still live and, where that organization requires single sign-on, the caller came in through it or is an owner.
+func (g *Guards) Member() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		caller, ok := Console(c)
+		publicID, err := uuid.Parse(c.Param(OrgParam))
+		if !ok || err != nil {
+			deny(c, httperror.NotFound("organization not found"))
+			return
+		}
+		ctx := c.Request.Context()
+		var org model.Organization
+		err = g.db.NewSelect().Model(&org).Where("public_id = ?", publicID).Scan(ctx)
+		if failed(c, err, httperror.NotFound("organization not found")) {
+			return
+		}
+		pinned := caller.Session.OrganizationID
+		if pinned != nil && *pinned != org.ID {
+			deny(c, httperror.NotFound("organization not found"))
+			return
+		}
+		var member model.OrgMember
+		err = g.db.NewSelect().Model(&member).
+			Where("organization_id = ?", org.ID).
+			Where("console_user_id = ?", caller.User.ID).
+			Where("removed_at is null").
+			Scan(ctx)
+		if failed(c, err, httperror.NotFound("organization not found")) {
+			return
+		}
+		allowed, err := g.ssoAllowed(ctx, org, member, caller.Session)
+		if failed(c, err, errSSORequired) {
+			return
+		}
+		if !allowed {
+			deny(c, errSSORequired)
+			return
+		}
+		if org.Status == orgStatusClosed && !slices.Contains([]string{http.MethodGet, http.MethodHead, http.MethodOptions}, c.Request.Method) {
+			deny(c, httperror.Conflict("this organization is closed and cannot be changed"))
+			return
+		}
+		c.Set(orgKey{}, OrgCaller{Organization: org, Member: member})
+		c.Next()
+	}
+}
+
+// Role lets a member request through only if the caller's seat is at least as powerful as the given role.
+func (g *Guards) Role(role string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		org, ok := Org(c)
+		if !ok || !RoleAtLeast(org.Member.Role, role) {
+			deny(c, errNotAllowed)
+			return
+		}
+		c.Next()
+	}
+}
+
+// OrgApp loads the app named in the URL and makes sure it belongs to the caller's organization.
+func (g *Guards) OrgApp() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		org, ok := Org(c)
+		if !ok {
+			deny(c, errDenied)
+			return
+		}
+		app, ok := g.appByPublicID(c)
+		if !ok {
+			return
+		}
+		if app.OrganizationID != org.Organization.ID {
+			deny(c, httperror.NotFound("app not found"))
+			return
+		}
+		c.Set(appKey{}, app)
+		c.Next()
+	}
+}
+
+// APIKey lets a request through only if it carries a live API key that may be used from where the request came.
+func (g *Guards) APIKey() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		req, ok := apikey.FromHTTP(c.Request, c.ClientIP())
+		if !ok {
+			deny(c, errDenied)
+			return
+		}
+		var app model.App
+		key, err := g.keys.Verify(c.Request.Context(), req, &app)
+		if reason, ok := apikey.AccessReason(err); ok {
+			g.shield.Denied(c.Request.Context(), reason, apikey.AuditTarget, key.KeyID)
+		}
+		if he := apikey.Refusal(err); he != nil {
+			deny(c, he)
+			return
+		}
+		if err != nil {
+			httperror.Handle(c, err, nil)
+			return
+		}
+		caller := KeyCaller{App: app, Key: key, Method: c.Request.Method, Path: c.FullPath()}
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), apiKeyKey{}, caller))
+		c.Set(appKey{}, app)
+		c.Next()
+	}
+}
+
+// Scope lets an API key request through only if the key was given the named permission.
+func (g *Guards) Scope(scope string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if err := RequireScope(c.Request.Context(), scope); err != nil {
+			deny(c, err)
+			return
+		}
+		c.Next()
+	}
+}
+
+// RequireScope returns a forbidden error unless the request's API key was given the named permission.
+func RequireScope(ctx context.Context, scope string) *httperror.Error {
+	caller, ok := KeyFromContext(ctx)
+	if !ok || !apikey.HasScope(caller.Key, scope) {
+		return httperror.Forbidden("this key lacks the " + scope + " scope")
+	}
+	return nil
+}
+
+// SecretKey lets an API key request through only if the key is a server secret key or an agent credential.
+func (g *Guards) SecretKey() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if err := RequireSecret(c.Request.Context()); err != nil {
+			deny(c, err)
+			return
+		}
+		c.Next()
+	}
+}
+
+// RequireSecret returns a forbidden error unless the request's API key is a server secret key or an agent credential.
+func RequireSecret(ctx context.Context) *httperror.Error {
+	caller, ok := KeyFromContext(ctx)
+	if !ok || caller.Key.Kind == apikey.KindPublishable {
+		return httperror.Forbidden("a secret key is required")
+	}
+	return nil
+}
+
+// appByPublicID loads the app named in the URL and answers not found when it does not exist.
+func (g *Guards) appByPublicID(c *gin.Context) (model.App, bool) {
+	notFound := httperror.NotFound("app not found")
+	publicID, err := uuid.Parse(c.Param(AppParam))
+	if err != nil {
+		deny(c, notFound)
+		return model.App{}, false
+	}
+	var app model.App
+	err = g.db.NewSelect().Model(&app).Where("public_id = ?", publicID).Scan(c.Request.Context())
+	if failed(c, err, notFound) {
+		return model.App{}, false
+	}
+	return app, true
+}
+
+// failed answers the request when a lookup failed: the given error if nothing was found, a server error otherwise.
+func failed(c *gin.Context, err error, notFound *httperror.Error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		deny(c, notFound)
+		return true
+	}
+	httperror.Handle(c, err, nil)
+	return true
+}
+
+// deny stops the request with the given error.
+func deny(c *gin.Context, he *httperror.Error) {
+	httperror.Write(c, he)
+}

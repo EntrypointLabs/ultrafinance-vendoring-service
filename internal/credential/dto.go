@@ -1,0 +1,401 @@
+// Defines the states of agents, keys and webhook endpoints, the JSON bodies and replies of this package, and
+// the snapshots written to the audit trail, which never hold a key id, token, hash or signing secret.
+// nullable tells a field that was left out from one sent as null. A key's status is worked out from its
+// revoked and expiry times, and its mode is read out of its key id.
+
+package credential
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/EntrypointLabs/ultrafinance-kit/audit"
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
+
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+)
+
+// These are the states an agent, an API key and a webhook endpoint can be in.
+const (
+	AgentActive     = "active"
+	AgentPaused     = "paused"
+	AgentRetired    = "retired"
+	KeyActive       = "active"
+	KeyExpired      = "expired"
+	KeyRevoked      = "revoked"
+	WebhookActive   = "active"
+	WebhookDisabled = "disabled"
+	WebhookDeleted  = "deleted"
+)
+
+// These are the two modes an API key can be made for.
+const (
+	ModeLive = "live"
+	ModeTest = "test"
+)
+
+// Caller is the console user making a change and the app the change is about.
+type Caller struct {
+	AppID  int
+	UserID uuid.UUID
+	Actor  audit.Actor
+}
+
+// nullable tells a field that was left out apart from one that was sent as null.
+type nullable[T any] struct {
+	Set   bool
+	Value *T
+}
+
+// UnmarshalJSON remembers that the field was sent and reads its value unless it is null.
+func (n *nullable[T]) UnmarshalJSON(raw []byte) error {
+	n.Set = true
+	n.Value = nil
+	if string(raw) == "null" {
+		return nil
+	}
+	var value T
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return fmt.Errorf("credential: reading optional field: %w", err)
+	}
+	n.Value = &value
+	return nil
+}
+
+// CreateAgentRequest is the body for creating an agent.
+type CreateAgentRequest struct {
+	Name             string           `json:"name" binding:"required,max=100"`
+	Purpose          *string          `json:"purpose" binding:"omitempty,max=500"`
+	AllowedTools     []string         `json:"allowed_tools" binding:"max=100,dive,min=1,max=100"`
+	SpendLimitUSDDay *decimal.Decimal `json:"spend_limit_usd_day" swaggertype:"string" example:"250.00"`
+}
+
+// UpdateAgentRequest is the body for changing an agent; fields left out stay as they are and a null spend limit removes it.
+type UpdateAgentRequest struct {
+	Name             *string                   `json:"name" binding:"omitempty,max=100"`
+	Purpose          *string                   `json:"purpose" binding:"omitempty,max=500"`
+	AllowedTools     *[]string                 `json:"allowed_tools" binding:"omitempty,max=100,dive,min=1,max=100"`
+	SpendLimitUSDDay nullable[decimal.Decimal] `json:"spend_limit_usd_day" swaggertype:"string" example:"250.00"`
+}
+
+// AgentResponse is an agent as shown in the console.
+type AgentResponse struct {
+	ID               uuid.UUID        `json:"id"`
+	Name             string           `json:"name"`
+	Purpose          *string          `json:"purpose"`
+	Status           string           `json:"status"`
+	AllowedTools     []string         `json:"allowed_tools"`
+	SpendLimitUSDDay *decimal.Decimal `json:"spend_limit_usd_day" swaggertype:"string"`
+	CreatedBy        uuid.UUID        `json:"created_by"`
+	PausedAt         *time.Time       `json:"paused_at"`
+	CreatedAt        time.Time        `json:"created_at"`
+	UpdatedAt        time.Time        `json:"updated_at"`
+}
+
+// CreateAPIKeyRequest is the body for creating an API key.
+type CreateAPIKeyRequest struct {
+	Kind             string     `json:"kind" binding:"required,oneof=secret publishable agent"`
+	Mode             string     `json:"mode" binding:"required,oneof=live test"`
+	Label            string     `json:"label" binding:"required,max=100"`
+	Scopes           []string   `json:"scopes" binding:"required,min=1,max=20"`
+	AllowedIPs       []string   `json:"allowed_ips" binding:"max=50"`
+	AllowedOrigins   []string   `json:"allowed_origins" binding:"max=50"`
+	AllowedBundleIDs []string   `json:"allowed_bundle_ids" binding:"max=50"`
+	AgentID          *uuid.UUID `json:"agent_id"`
+	ExpiresAt        *time.Time `json:"expires_at"`
+}
+
+// RevokeAPIKeyRequest is the body for revoking an API key.
+type RevokeAPIKeyRequest struct {
+	Reason string `json:"reason" binding:"required,max=500"`
+}
+
+// RotateAPIKeyRequest is the optional body for rotating an API key; expire_old_in is a duration such as "24h".
+type RotateAPIKeyRequest struct {
+	ExpireOldIn *string `json:"expire_old_in" example:"24h"`
+}
+
+// APIKeyResponse is an API key as shown in the console, without any secret material.
+type APIKeyResponse struct {
+	ID               uuid.UUID  `json:"id"`
+	Kind             string     `json:"kind"`
+	Mode             string     `json:"mode"`
+	KeyID            string     `json:"key_id"`
+	Label            string     `json:"label"`
+	Status           string     `json:"status"`
+	Scopes           []string   `json:"scopes"`
+	AllowedIPs       []string   `json:"allowed_ips"`
+	AllowedOrigins   []string   `json:"allowed_origins"`
+	AllowedBundleIDs []string   `json:"allowed_bundle_ids"`
+	AgentID          *uuid.UUID `json:"agent_id"`
+	CreatedBy        uuid.UUID  `json:"created_by"`
+	RotatedFrom      *uuid.UUID `json:"rotated_from"`
+	LastUsedAt       *time.Time `json:"last_used_at"`
+	ExpiresAt        *time.Time `json:"expires_at"`
+	RevokedAt        *time.Time `json:"revoked_at"`
+	RevokedReason    *string    `json:"revoked_reason"`
+	CreatedAt        time.Time  `json:"created_at"`
+}
+
+// CreatedAPIKeyResponse is a new API key together with its full token, which is shown only this once.
+type CreatedAPIKeyResponse struct {
+	APIKeyResponse
+	Token string `json:"token"`
+}
+
+// CreateWebhookRequest is the body for registering a webhook endpoint.
+type CreateWebhookRequest struct {
+	URL    string   `json:"url" binding:"required,max=2048"`
+	Events []string `json:"events" binding:"required,min=1,max=50"`
+}
+
+// UpdateWebhookRequest is the body for changing a webhook endpoint; fields left out stay as they are.
+type UpdateWebhookRequest struct {
+	URL    *string   `json:"url" binding:"omitempty,max=2048"`
+	Events *[]string `json:"events" binding:"omitempty,min=1,max=50"`
+}
+
+// WebhookResponse is a webhook endpoint as shown in the console, without its signing secret.
+type WebhookResponse struct {
+	ID                      uuid.UUID  `json:"id"`
+	URL                     string     `json:"url"`
+	Events                  []string   `json:"events"`
+	Status                  string     `json:"status"`
+	FailureStreak           int        `json:"failure_streak"`
+	LastSuccessAt           *time.Time `json:"last_success_at"`
+	LastFailureAt           *time.Time `json:"last_failure_at"`
+	LastFailureCode         *string    `json:"last_failure_code"`
+	PreviousSecretExpiresAt *time.Time `json:"previous_secret_expires_at"`
+	CreatedBy               uuid.UUID  `json:"created_by"`
+	DisabledAt              *time.Time `json:"disabled_at"`
+	CreatedAt               time.Time  `json:"created_at"`
+	UpdatedAt               time.Time  `json:"updated_at"`
+}
+
+// WebhookSecretResponse is a webhook endpoint together with its new signing secret, which is shown only this once.
+type WebhookSecretResponse struct {
+	WebhookResponse
+	Secret string `json:"secret"`
+}
+
+// EventTypesResponse lists the event names a webhook endpoint can subscribe to.
+type EventTypesResponse struct {
+	Items []string `json:"items"`
+}
+
+// DeliveryResponse is one attempt to send an event to a webhook endpoint.
+type DeliveryResponse struct {
+	ID           uuid.UUID `json:"id"`
+	EventID      uuid.UUID `json:"event_id"`
+	EventType    string    `json:"event_type"`
+	Attempt      int       `json:"attempt"`
+	ResponseCode *int      `json:"response_code"`
+	Error        *string   `json:"error"`
+	DurationMs   *int      `json:"duration_ms"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+// AgentsMovedResponse lists the agents a bulk pause or resume changed; agents already in that status are left out.
+type AgentsMovedResponse struct {
+	Changed int             `json:"changed"`
+	Items   []AgentResponse `json:"items"`
+}
+
+// QueuedEventResponse says which event was queued for which webhook endpoint and when.
+type QueuedEventResponse struct {
+	EventID    uuid.UUID `json:"event_id"`
+	EventType  string    `json:"event_type"`
+	EndpointID uuid.UUID `json:"endpoint_id"`
+	QueuedAt   time.Time `json:"queued_at"`
+}
+
+// agentSnapshot is the part of an agent written to the audit trail.
+type agentSnapshot struct {
+	Name             string           `json:"name"`
+	Purpose          *string          `json:"purpose"`
+	Status           string           `json:"status"`
+	AllowedTools     []string         `json:"allowed_tools"`
+	SpendLimitUSDDay *decimal.Decimal `json:"spend_limit_usd_day"`
+	RevokedKeyIDs    []uuid.UUID      `json:"revoked_key_ids,omitempty"`
+}
+
+// keySnapshot is the part of an API key written to the audit trail; it never holds the key id, token or hash.
+type keySnapshot struct {
+	Kind             string     `json:"kind"`
+	Mode             string     `json:"mode"`
+	Label            string     `json:"label"`
+	Scopes           []string   `json:"scopes"`
+	AllowedIPs       []string   `json:"allowed_ips"`
+	AllowedOrigins   []string   `json:"allowed_origins"`
+	AllowedBundleIDs []string   `json:"allowed_bundle_ids"`
+	AgentID          *uuid.UUID `json:"agent_id"`
+	RotatedFrom      *uuid.UUID `json:"rotated_from"`
+	RotatedTo        *uuid.UUID `json:"rotated_to,omitempty"`
+	ExpiresAt        *time.Time `json:"expires_at"`
+	RevokedAt        *time.Time `json:"revoked_at"`
+}
+
+// webhookSnapshot is the part of a webhook endpoint written to the audit trail; it never holds a signing secret.
+type webhookSnapshot struct {
+	URL                     string     `json:"url"`
+	Events                  []string   `json:"events"`
+	Status                  string     `json:"status"`
+	PreviousSecretExpiresAt *time.Time `json:"previous_secret_expires_at"`
+}
+
+// newAgentResponse turns an agent row into its console shape.
+func newAgentResponse(row model.Agent) AgentResponse {
+	return AgentResponse{
+		ID:               row.ID,
+		Name:             row.Name,
+		Purpose:          row.Purpose,
+		Status:           row.Status,
+		AllowedTools:     listOrEmpty(row.AllowedTools),
+		SpendLimitUSDDay: row.SpendLimitUSDDay,
+		CreatedBy:        row.CreatedBy,
+		PausedAt:         row.PausedAt,
+		CreatedAt:        row.CreatedAt,
+		UpdatedAt:        row.UpdatedAt,
+	}
+}
+
+// newAPIKeyResponse turns an API key row into its console shape.
+func newAPIKeyResponse(row model.APIKey) APIKeyResponse {
+	return APIKeyResponse{
+		ID:               row.ID,
+		Kind:             row.Kind,
+		Mode:             modeOf(row.KeyID),
+		KeyID:            row.KeyID,
+		Label:            row.Label,
+		Status:           keyStatus(row, time.Now()),
+		Scopes:           listOrEmpty(row.Scopes),
+		AllowedIPs:       row.AllowedIPs,
+		AllowedOrigins:   row.AllowedOrigins,
+		AllowedBundleIDs: row.AllowedBundleIDs,
+		AgentID:          row.AgentID,
+		CreatedBy:        row.CreatedBy,
+		RotatedFrom:      row.RotatedFrom,
+		LastUsedAt:       row.LastUsedAt,
+		ExpiresAt:        row.ExpiresAt,
+		RevokedAt:        row.RevokedAt,
+		RevokedReason:    row.RevokedReason,
+		CreatedAt:        row.CreatedAt,
+	}
+}
+
+// newWebhookResponse turns a webhook endpoint row into its console shape.
+func newWebhookResponse(row model.WebhookEndpoint) WebhookResponse {
+	return WebhookResponse{
+		ID:                      row.ID,
+		URL:                     row.URL,
+		Events:                  listOrEmpty(row.Events),
+		Status:                  row.Status,
+		FailureStreak:           row.FailureStreak,
+		LastSuccessAt:           row.LastSuccessAt,
+		LastFailureAt:           row.LastFailureAt,
+		LastFailureCode:         row.LastFailureCode,
+		PreviousSecretExpiresAt: row.SecretPrevExpiresAt,
+		CreatedBy:               row.CreatedBy,
+		DisabledAt:              row.DisabledAt,
+		CreatedAt:               row.CreatedAt,
+		UpdatedAt:               row.UpdatedAt,
+	}
+}
+
+// newAgentsMovedResponse turns the agents a bulk change moved into their console shape.
+func newAgentsMovedResponse(rows []model.Agent) AgentsMovedResponse {
+	items := make([]AgentResponse, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, newAgentResponse(row))
+	}
+	return AgentsMovedResponse{Changed: len(items), Items: items}
+}
+
+// newQueuedEventResponse turns a queued outbox row into its console shape.
+func newQueuedEventResponse(row QueuedEvent) QueuedEventResponse {
+	return QueuedEventResponse{EventID: row.EventID, EventType: row.EventType, EndpointID: row.EndpointID, QueuedAt: row.QueuedAt}
+}
+
+// newDeliveryResponse turns a delivery attempt row into its console shape.
+func newDeliveryResponse(row model.WebhookDelivery) DeliveryResponse {
+	return DeliveryResponse{
+		ID:           row.ID,
+		EventID:      row.EventID,
+		EventType:    row.EventType,
+		Attempt:      row.Attempt,
+		ResponseCode: row.ResponseCode,
+		Error:        row.Error,
+		DurationMs:   row.DurationMs,
+		CreatedAt:    row.CreatedAt,
+	}
+}
+
+// snapshotAgent picks the audit fields of an agent.
+func snapshotAgent(row model.Agent) agentSnapshot {
+	return agentSnapshot{
+		Name:             row.Name,
+		Purpose:          row.Purpose,
+		Status:           row.Status,
+		AllowedTools:     listOrEmpty(row.AllowedTools),
+		SpendLimitUSDDay: row.SpendLimitUSDDay,
+	}
+}
+
+// snapshotKey picks the audit fields of an API key.
+func snapshotKey(row model.APIKey) keySnapshot {
+	return keySnapshot{
+		Kind:             row.Kind,
+		Mode:             modeOf(row.KeyID),
+		Label:            row.Label,
+		Scopes:           listOrEmpty(row.Scopes),
+		AllowedIPs:       row.AllowedIPs,
+		AllowedOrigins:   row.AllowedOrigins,
+		AllowedBundleIDs: row.AllowedBundleIDs,
+		AgentID:          row.AgentID,
+		RotatedFrom:      row.RotatedFrom,
+		ExpiresAt:        row.ExpiresAt,
+		RevokedAt:        row.RevokedAt,
+	}
+}
+
+// snapshotWebhook picks the audit fields of a webhook endpoint.
+func snapshotWebhook(row model.WebhookEndpoint) webhookSnapshot {
+	return webhookSnapshot{
+		URL:                     row.URL,
+		Events:                  listOrEmpty(row.Events),
+		Status:                  row.Status,
+		PreviousSecretExpiresAt: row.SecretPrevExpiresAt,
+	}
+}
+
+// keyStatus says whether a key is revoked, expired or still usable at the given time.
+func keyStatus(row model.APIKey, now time.Time) string {
+	switch {
+	case row.RevokedAt != nil:
+		return KeyRevoked
+	case row.ExpiresAt != nil && !row.ExpiresAt.After(now):
+		return KeyExpired
+	default:
+		return KeyActive
+	}
+}
+
+// modeOf reads live or test out of a key id such as uf_sk_live_abc.
+func modeOf(keyID string) string {
+	parts := strings.Split(keyID, "_")
+	if len(parts) < 4 {
+		return ""
+	}
+	return parts[2]
+}
+
+// listOrEmpty returns the list, or an empty list when there is none, so JSON shows [] and not null.
+func listOrEmpty(items []string) []string {
+	if items == nil {
+		return []string{}
+	}
+	return items
+}

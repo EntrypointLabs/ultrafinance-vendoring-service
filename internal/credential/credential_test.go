@@ -1,0 +1,787 @@
+// End-to-end tests for agents, API keys and webhook endpoints. Every step is an HTTP request through the real
+// router and sign-in checks on a real Postgres with two tenants. Keys made through the console are then used
+// on a probe route behind the real API key check. Each test walks one full flow and reads the database and
+// the audit trail where it matters: lifecycles, who may call, tenant isolation, safe retries and secrets.
+
+package credential
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
+	"github.com/EntrypointLabs/ultrafinance-kit/audit"
+	"github.com/EntrypointLabs/ultrafinance-kit/auth"
+	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
+	"github.com/EntrypointLabs/ultrafinance-kit/postgres"
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"github.com/uptrace/bun/dialect/pgdialect"
+	"go.uber.org/zap"
+
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/config"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/testdb"
+)
+
+// These are the probe route behind the real API key guard, the names the test guards are built with and the webhook secret grace time.
+const (
+	probePath       = "/v1/probe"
+	testAudience    = "vendoring-test"
+	testStaffIssuer = "staff-test"
+	testGrace       = 24 * time.Hour
+)
+
+// tenant is one organization with an app and the admin user who owns it.
+type tenant struct {
+	org  model.Organization
+	user model.ConsoleUser
+	app  model.App
+}
+
+// site is the service's real routes and guards on a fresh database holding two separate tenants.
+type site struct {
+	db     *postgres.DB
+	sealer secret.Sealer
+	engine *gin.Engine
+	a, b   tenant
+}
+
+// call describes one HTTP request made in a test.
+type call struct {
+	method, path, token, retry, origin string
+	body                               any
+}
+
+// newSite builds a fresh database, two tenants and the real router with this package's routes and the probe route.
+func newSite(t *testing.T) site {
+	t.Helper()
+	db := testdb.New(t)
+	sealer, err := secret.NewLocalSealer(base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	require.NoError(t, err)
+	gin.SetMode(gin.TestMode)
+	var cfg config.Config
+	cfg.Server.RequestTimeout = 10 * time.Second
+	cfg.Server.MaxBodyBytes = 1 << 20
+	cfg.Secrets.WebhookSecretGrace = testGrace
+	guards := authn.NewGuards(db.DB, newVerifier(t), authn.Config{
+		Audience:       testAudience,
+		StaffIssuer:    testStaffIssuer,
+		MFAWindow:      15 * time.Minute,
+		LastUsedEvery:  time.Minute,
+		RateLimitRPS:   1000,
+		RateLimitBurst: 1000,
+		IdempotencyTTL: time.Hour,
+		KeyStore:       middleware.NewMemoryIdempotencyStore(1000),
+	})
+	deps := httpapi.Deps{DB: db, Log: zap.NewNop(), Sealer: sealer, Cfg: cfg, Errors: httpapi.NewErrorMapper()}
+	engine := gin.New()
+	httpapi.Register(engine, deps, guards, "{}", Register, probe)
+	return site{db: db, sealer: sealer, engine: engine, a: newTenant(t, db), b: newTenant(t, db)}
+}
+
+// newVerifier returns a staff token checker that trusts a local, empty key set, since the guards cannot be built without one.
+func newVerifier(t *testing.T) *auth.Verifier {
+	t.Helper()
+	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write([]byte(`{"keys":[]}`)); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(keys.Close)
+	fetcher, err := auth.NewJWKSFetcher(auth.Issuer{Name: testStaffIssuer, JWKSURL: keys.URL, Kind: auth.User})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, fetcher.Close()) })
+	return auth.NewVerifier(fetcher)
+}
+
+// probe adds a route behind the API key guard that says which key and app the guard let through.
+func probe(_ httpapi.Deps, r httpapi.Routes) {
+	r.API.GET("/probe", func(c *gin.Context) {
+		caller, _ := authn.Key(c)
+		c.JSON(http.StatusOK, gin.H{"key": caller.Key.ID, "app": caller.App.PublicID})
+	})
+}
+
+// newTenant inserts an organization, its admin user and an app.
+func newTenant(t *testing.T, db *postgres.DB) tenant {
+	t.Helper()
+	org := testdb.Organization(t, db)
+	user := testdb.ConsoleUser(t, db)
+	testdb.Member(t, db, org, user, authn.RoleAdmin)
+	return tenant{org: org, user: user, app: testdb.App(t, db, org)}
+}
+
+// signIn returns a console session token for the tenant's admin, or for a new member when another role is asked for.
+func (s site) signIn(t *testing.T, in tenant, role string, mfa bool) string {
+	t.Helper()
+	user := in.user
+	if role != authn.RoleAdmin {
+		user = testdb.ConsoleUser(t, s.db)
+		testdb.Member(t, s.db, in.org, user, role)
+	}
+	token := authn.SessionTokenPrefix + secret.Token(32)
+	now := store.Now()
+	session := model.ConsoleSession{ID: store.NewID(), ConsoleUserID: user.ID, TokenHash: secret.Hash(token), ExpiresAt: now.Add(time.Hour)}
+	if mfa {
+		session.MFASatisfiedAt = &now
+	}
+	require.NoError(t, insertRow(context.Background(), s.db, &session))
+	return token
+}
+
+// base returns the console URL prefix for a tenant's app.
+func base(in tenant) string {
+	return "/console/v1/organizations/" + in.org.PublicID.String() + "/apps/" + in.app.PublicID.String()
+}
+
+// do sends one request to the site and returns the recorded answer.
+func (s site) do(t *testing.T, in call) *httptest.ResponseRecorder {
+	t.Helper()
+	var body bytes.Buffer
+	if in.body != nil {
+		require.NoError(t, json.NewEncoder(&body).Encode(in.body))
+	}
+	req := httptest.NewRequestWithContext(context.Background(), in.method, in.path, &body)
+	req.Header.Set("Content-Type", "application/json")
+	if in.token != "" {
+		req.Header.Set("Authorization", "Bearer "+in.token)
+	}
+	if in.retry != "" {
+		req.Header.Set(middleware.IdempotencyKeyHeader, in.retry)
+	}
+	if in.origin != "" {
+		req.Header.Set("Origin", in.origin)
+	}
+	rec := httptest.NewRecorder()
+	s.engine.ServeHTTP(rec, req)
+	return rec
+}
+
+// fetch makes one request and reads its JSON answer into the wanted shape after checking the status.
+func fetch[T any](t *testing.T, s site, in call, status int) T {
+	t.Helper()
+	rec := s.do(t, in)
+	require.Equal(t, status, rec.Code, rec.Body.String())
+	var out T
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	return out
+}
+
+// probeStatus uses an API key token on the probe route and returns the status the real key guard answered with.
+func (s site) probeStatus(t *testing.T, token, origin string) int {
+	t.Helper()
+	return s.do(t, call{method: http.MethodGet, path: probePath, token: token, origin: origin}).Code
+}
+
+// mint creates an API key for tenant a through the console and returns it with its one-time token.
+func (s site) mint(t *testing.T, admin string, req CreateAPIKeyRequest) CreatedAPIKeyResponse {
+	t.Helper()
+	in := call{method: http.MethodPost, path: base(s.a) + "/api-keys", token: admin, retry: uuid.NewString(), body: req}
+	return fetch[CreatedAPIKeyResponse](t, s, in, http.StatusCreated)
+}
+
+// secretKey returns a valid request for a test-mode secret key.
+func secretKey() CreateAPIKeyRequest {
+	return CreateAPIKeyRequest{Kind: apikey.KindSecret, Mode: ModeTest, Label: "server", Scopes: []string{apikey.ScopeCustomersRead}}
+}
+
+// auditCount returns how many audit events an app has, for one action or for all when action is empty.
+func (s site) auditCount(t *testing.T, appID int, action string) int {
+	t.Helper()
+	q := s.db.NewSelect().Model((*model.AuditEvent)(nil)).Where("scope_type = ?", audit.ScopeApp).Where("scope_id = ?", appID)
+	if action != "" {
+		q = q.Where("action = ?", action)
+	}
+	n, err := q.Count(context.Background())
+	require.NoError(t, err)
+	return int(n)
+}
+
+// auditText returns every before and after snapshot written to an app's audit trail as one JSON text.
+func (s site) auditText(t *testing.T, appID int) string {
+	t.Helper()
+	var details []model.AuditEventDetail
+	require.NoError(t, s.db.NewSelect().Model(&details).Where("scope_type = ?", audit.ScopeApp).Where("scope_id = ?", appID).Scan(context.Background()))
+	text, err := json.Marshal(details)
+	require.NoError(t, err)
+	return string(text)
+}
+
+// TestAPIKeyLifecycle walks a secret key through create, use, rotate and revoke, with retries, and checks what is stored and audited.
+func TestAPIKeyLifecycle(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	admin := s.signIn(t, s.a, authn.RoleAdmin, true)
+	keysPath := base(s.a) + "/api-keys"
+
+	create := call{method: http.MethodPost, path: keysPath, token: admin, retry: "create-1", body: secretKey()}
+	first, replay := s.do(t, create), s.do(t, create)
+	require.Equal(t, "no-store", first.Header().Get("Cache-Control"))
+	require.Equal(t, "true", replay.Header().Get(middleware.IdempotencyReplayedHeader))
+	require.JSONEq(t, first.Body.String(), replay.Body.String())
+	made := fetch[CreatedAPIKeyResponse](t, s, create, http.StatusCreated)
+	require.Equal(t, 1, s.auditCount(t, s.a.app.AppID, actionKeyCreated))
+	keyID, keySecret, _ := strings.Cut(made.Token, ".")
+	require.Equal(t, made.KeyID, keyID)
+	require.Regexp(t, `^uf_sk_test_[A-Za-z0-9]{24}$`, keyID)
+	var stored model.APIKey
+	require.NoError(t, s.db.NewSelect().Model(&stored).Where("id = ?", made.ID).Scan(context.Background()))
+	require.True(t, secret.Equal(secret.Hash(keySecret), stored.SecretHash))
+	probed := fetch[map[string]string](t, s, call{method: http.MethodGet, path: probePath, token: made.Token}, http.StatusOK)
+	require.Equal(t, map[string]string{"key": made.ID.String(), "app": s.a.app.PublicID.String()}, probed)
+	require.Equal(t, http.StatusUnauthorized, s.probeStatus(t, made.KeyID, ""))
+	require.Equal(t, http.StatusUnauthorized, s.probeStatus(t, made.KeyID+".wrong", ""))
+	shown := s.do(t, call{method: http.MethodGet, path: keysPath + "/" + made.ID.String(), token: admin})
+	require.Contains(t, shown.Body.String(), `"last_used_at":"`)
+	require.NotContains(t, shown.Body.String(), keySecret)
+
+	rotate := call{method: http.MethodPost, path: keysPath + "/" + made.ID.String() + "/rotate", token: admin, retry: "rotate-1"}
+	next := fetch[CreatedAPIKeyResponse](t, s, rotate, http.StatusCreated)
+	require.Equal(t, made.ID, *next.RotatedFrom)
+	require.Equal(t, next.Token, fetch[CreatedAPIKeyResponse](t, s, rotate, http.StatusCreated).Token)
+	rotate.retry = "rotate-2"
+	again := s.do(t, rotate)
+	require.Equal(t, http.StatusConflict, again.Code)
+	require.Contains(t, again.Body.String(), next.ID.String())
+	require.Equal(t, 1, s.auditCount(t, s.a.app.AppID, actionKeyRotated))
+	require.Equal(t, http.StatusUnauthorized, s.probeStatus(t, made.Token, ""))
+	require.Equal(t, http.StatusOK, s.probeStatus(t, next.Token, ""))
+
+	revoke := call{method: http.MethodPost, path: keysPath + "/" + next.ID.String() + "/revoke", token: admin}
+	for _, reason := range []string{"leaked", "again"} {
+		revoke.body = RevokeAPIKeyRequest{Reason: reason}
+		revoked := fetch[APIKeyResponse](t, s, revoke, http.StatusOK)
+		require.Equal(t, KeyRevoked, revoked.Status)
+		require.Equal(t, "leaked", *revoked.RevokedReason)
+	}
+	require.Equal(t, 1, s.auditCount(t, s.a.app.AppID, actionKeyRevoked))
+	require.Equal(t, http.StatusUnauthorized, s.probeStatus(t, next.Token, ""))
+	rotate = call{method: http.MethodPost, path: keysPath + "/" + next.ID.String() + "/rotate", token: admin, retry: "rotate-3"}
+	require.Equal(t, http.StatusConflict, s.do(t, rotate).Code)
+	live := fetch[httpapi.List[APIKeyResponse]](t, s, call{method: http.MethodGet, path: keysPath, token: admin}, http.StatusOK)
+	require.Empty(t, live.Items)
+	all := fetch[httpapi.List[APIKeyResponse]](t, s, call{method: http.MethodGet, path: keysPath + "?include_revoked=true", token: admin}, http.StatusOK)
+	require.Len(t, all.Items, 2)
+	_, nextSecret, _ := strings.Cut(next.Token, ".")
+	trail := s.auditText(t, s.a.app.AppID)
+	for _, bad := range []string{keySecret, nextSecret, made.KeyID, next.KeyID, hex.EncodeToString(stored.SecretHash), base64.StdEncoding.EncodeToString(stored.SecretHash), "secret_hash"} {
+		require.NotContains(t, trail, bad)
+	}
+}
+
+// TestKeyLimitsHoldAtTheRealGuard checks that a key's mode, networks, origins and expiry limit its use, and that a rotation grace time never extends its life.
+func TestKeyLimitsHoldAtTheRealGuard(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	admin := s.signIn(t, s.a, authn.RoleAdmin, true)
+	keysPath := base(s.a) + "/api-keys"
+	req := secretKey()
+	req.Mode = ModeLive
+	live := s.mint(t, admin, req)
+	require.Equal(t, http.StatusForbidden, s.probeStatus(t, live.Token, ""))
+	_, err := s.db.NewUpdate().Model((*model.App)(nil)).Set("status = ?", "live").Set("live_at = now()").Where("app_id = ?", s.a.app.AppID).Exec(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, s.probeStatus(t, live.Token, ""))
+
+	req = secretKey()
+	req.AllowedIPs = []string{"192.0.2.0/24"}
+	require.Equal(t, http.StatusOK, s.probeStatus(t, s.mint(t, admin, req).Token, ""))
+	req.AllowedIPs = []string{"198.51.100.0/24"}
+	require.Equal(t, http.StatusForbidden, s.probeStatus(t, s.mint(t, admin, req).Token, ""))
+	req = secretKey()
+	req.Kind, req.AllowedOrigins = apikey.KindPublishable, []string{"https://app.example.com"}
+	web := s.mint(t, admin, req)
+	require.Equal(t, web.KeyID, web.Token)
+	require.Equal(t, http.StatusOK, s.probeStatus(t, web.Token, "https://app.example.com"))
+	require.Equal(t, http.StatusForbidden, s.probeStatus(t, web.Token, "https://evil.example.com"))
+	require.Equal(t, http.StatusUnauthorized, s.probeStatus(t, web.Token, ""))
+
+	rotate := func(id uuid.UUID, grace string, status int) CreatedAPIKeyResponse {
+		in := call{method: http.MethodPost, path: keysPath + "/" + id.String() + "/rotate", token: admin, retry: uuid.NewString(), body: RotateAPIKeyRequest{ExpireOldIn: &grace}}
+		return fetch[CreatedAPIKeyResponse](t, s, in, status)
+	}
+	show := func(id uuid.UUID) APIKeyResponse {
+		return fetch[APIKeyResponse](t, s, call{method: http.MethodGet, path: keysPath + "/" + id.String(), token: admin}, http.StatusOK)
+	}
+	soon := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	req = secretKey()
+	req.ExpiresAt = &soon
+	short := s.mint(t, admin, req)
+	heir := rotate(short.ID, "48h", http.StatusCreated)
+	require.True(t, soon.Equal(*heir.ExpiresAt))
+	require.True(t, soon.Equal(*show(short.ID).ExpiresAt))
+	require.Equal(t, http.StatusOK, s.probeStatus(t, short.Token, ""))
+	open := s.mint(t, admin, secretKey())
+	second := rotate(open.ID, "48h", http.StatusCreated)
+	require.WithinDuration(t, time.Now().Add(48*time.Hour), *show(open.ID).ExpiresAt, time.Minute)
+	require.Equal(t, http.StatusOK, s.probeStatus(t, open.Token, ""))
+	rotate(second.ID, "1000h", http.StatusUnprocessableEntity)
+	_, err = s.db.NewUpdate().Model((*model.APIKey)(nil)).Set("expires_at = ?", store.Now().Add(-time.Minute)).Where("id = ?", second.ID).Exec(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, http.StatusUnauthorized, s.probeStatus(t, second.Token, ""))
+	rotate(second.ID, "1h", http.StatusConflict)
+}
+
+// TestAppAccessAtTheRealGuard checks that an app's trusted networks and websites hold for every key at the real
+// guard, that a new key can only narrow them, that tightening the app cuts existing keys at once, and that the
+// websites browsers may call from are each key's list narrowed by its app's.
+func TestAppAccessAtTheRealGuard(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ctx := context.Background()
+	admin := s.signIn(t, s.a, authn.RoleAdmin, true)
+	setApp := func(ips, origins []string) {
+		_, err := s.db.NewUpdate().Model((*model.App)(nil)).
+			Set("allowed_ips = ?::cidr[]", listOrNil(ips)).Set("allowed_origins = ?::text[]", listOrNil(origins)).
+			Where("app_id = ?", s.a.app.AppID).Exec(ctx)
+		require.NoError(t, err)
+	}
+	refused := func(token, origin, code string) {
+		rec := s.do(t, call{method: http.MethodGet, path: probePath, token: token, origin: origin})
+		require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), code)
+	}
+
+	plain := s.mint(t, admin, secretKey())
+	setApp([]string{"192.0.2.0/24"}, []string{"https://shop.example"})
+	require.Equal(t, http.StatusOK, s.probeStatus(t, plain.Token, ""))
+	req := secretKey()
+	req.AllowedIPs = []string{"198.51.100.0/24"}
+	in := call{method: http.MethodPost, path: base(s.a) + "/api-keys", token: admin, retry: uuid.NewString(), body: req}
+	require.Equal(t, http.StatusUnprocessableEntity, s.do(t, in).Code)
+	req.AllowedIPs = []string{"192.0.2.0/25"}
+	narrow := s.mint(t, admin, req)
+	require.Equal(t, http.StatusOK, s.probeStatus(t, narrow.Token, ""))
+
+	web := secretKey()
+	web.Kind, web.AllowedOrigins = apikey.KindPublishable, []string{"https://other.example"}
+	in = call{method: http.MethodPost, path: base(s.a) + "/api-keys", token: admin, retry: uuid.NewString(), body: web}
+	require.Equal(t, http.StatusUnprocessableEntity, s.do(t, in).Code)
+	web.AllowedOrigins = []string{"https://shop.example"}
+	shop := s.mint(t, admin, web)
+	require.Equal(t, http.StatusOK, s.probeStatus(t, shop.Token, "https://shop.example"))
+
+	setApp([]string{"198.51.100.0/24"}, []string{"https://new.example"})
+	refused(plain.Token, "", apikey.CodeIPNotAllowed)
+	refused(narrow.Token, "", apikey.CodeIPNotAllowed)
+	refused(shop.Token, "https://shop.example", apikey.CodeOriginNotAllowed)
+	require.Equal(t, http.StatusUnauthorized, s.probeStatus(t, plain.KeyID+".wrong", ""))
+
+	other := secretKey()
+	other.Kind, other.AllowedOrigins = apikey.KindPublishable, []string{"https://b.example"}
+	in = call{method: http.MethodPost, path: base(s.b) + "/api-keys", token: s.signIn(t, s.b, authn.RoleAdmin, true), retry: uuid.NewString(), body: other}
+	require.Equal(t, http.StatusCreated, s.do(t, in).Code)
+	origins := apikey.NewOrigins(s.db, 0)
+	allowed := func(origin string) bool {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequestWithContext(ctx, http.MethodOptions, "/", nil)
+		return origins.Allowed(c, origin)
+	}
+	require.True(t, allowed("https://b.example"))
+	require.False(t, allowed("https://shop.example"))
+	require.False(t, allowed("https://new.example"))
+	setApp(nil, nil)
+	require.True(t, allowed("https://shop.example"))
+	require.Equal(t, http.StatusOK, s.probeStatus(t, plain.Token, ""))
+}
+
+// listOrNil returns a list for the database, or nil so an empty list is stored as no list at all.
+func listOrNil(items []string) any {
+	if len(items) == 0 {
+		return nil
+	}
+	return pgdialect.Array(items)
+}
+
+// TestAgentLifecycle walks an agent through create, update, pause, resume and retire, and checks that retiring kills only its own keys.
+func TestAgentLifecycle(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	admin := s.signIn(t, s.a, authn.RoleAdmin, true)
+	agentsPath := base(s.a) + "/agents"
+
+	create := call{method: http.MethodPost, path: agentsPath, token: admin, retry: "agent-1", body: map[string]any{"name": " Rebalancer ", "spend_limit_usd_day": "250.50"}}
+	agent := fetch[AgentResponse](t, s, create, http.StatusCreated)
+	require.Equal(t, "Rebalancer", agent.Name)
+	require.Equal(t, agent.ID, fetch[AgentResponse](t, s, create, http.StatusCreated).ID)
+	require.Equal(t, 1, s.auditCount(t, s.a.app.AppID, actionAgentCreated))
+	agentPath := agentsPath + "/" + agent.ID.String()
+	step := func(action string, status int) AgentResponse {
+		return fetch[AgentResponse](t, s, call{method: http.MethodPost, path: agentPath + "/" + action, token: admin}, status)
+	}
+
+	patch := call{method: http.MethodPatch, path: agentPath, token: admin, body: map[string]any{"allowed_tools": []string{"quote"}, "spend_limit_usd_day": nil}}
+	for range 2 {
+		updated := fetch[AgentResponse](t, s, patch, http.StatusOK)
+		require.Equal(t, "Rebalancer", updated.Name)
+		require.Equal(t, []string{"quote"}, updated.AllowedTools)
+		require.Nil(t, updated.SpendLimitUSDDay)
+	}
+	require.Equal(t, 1, s.auditCount(t, s.a.app.AppID, actionAgentUpdated))
+	botReq := CreateAPIKeyRequest{Kind: apikey.KindAgent, Mode: ModeTest, Label: "bot", Scopes: []string{apikey.ScopeCopyWrite}, AgentID: &agent.ID}
+	bot, server := s.mint(t, admin, botReq), s.mint(t, admin, secretKey())
+	require.Equal(t, http.StatusOK, s.probeStatus(t, bot.Token, ""))
+	for range 2 {
+		require.NotNil(t, step("pause", http.StatusOK).PausedAt)
+	}
+	require.Equal(t, http.StatusForbidden, s.probeStatus(t, bot.Token, ""))
+	for range 2 {
+		require.Nil(t, step("resume", http.StatusOK).PausedAt)
+	}
+	require.Equal(t, http.StatusOK, s.probeStatus(t, bot.Token, ""))
+	for range 2 {
+		require.Equal(t, AgentRetired, step("retire", http.StatusOK).Status)
+	}
+	for _, action := range []string{actionAgentPaused, actionAgentResumed, actionAgentRetired} {
+		require.Equal(t, 1, s.auditCount(t, s.a.app.AppID, action), action)
+	}
+	require.Equal(t, http.StatusUnauthorized, s.probeStatus(t, bot.Token, ""))
+	require.Equal(t, http.StatusOK, s.probeStatus(t, server.Token, ""))
+	dead := fetch[APIKeyResponse](t, s, call{method: http.MethodGet, path: base(s.a) + "/api-keys/" + bot.ID.String(), token: admin}, http.StatusOK)
+	require.Equal(t, reasonAgentRetired, *dead.RevokedReason)
+	trail := s.auditText(t, s.a.app.AppID)
+	require.Contains(t, trail, bot.ID.String())
+	require.NotContains(t, trail, server.ID.String())
+
+	step("pause", http.StatusConflict)
+	step("resume", http.StatusConflict)
+	require.Equal(t, http.StatusConflict, s.do(t, patch).Code)
+	in := call{method: http.MethodPost, path: base(s.a) + "/api-keys", token: admin, retry: "late-bot", body: botReq}
+	require.Equal(t, http.StatusUnprocessableEntity, s.do(t, in).Code)
+}
+
+// TestWebhookLifecycle walks an endpoint through create, update, disable, enable and secret rotation, then lists its deliveries.
+func TestWebhookLifecycle(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ctx := context.Background()
+	admin := s.signIn(t, s.a, authn.RoleAdmin, true)
+	hooksPath := base(s.a) + "/webhooks"
+
+	create := call{method: http.MethodPost, path: hooksPath, token: admin, retry: "hook-0", body: CreateWebhookRequest{URL: "https://169.254.169.254/in", Events: []string{EventAll}}}
+	require.Equal(t, http.StatusUnprocessableEntity, s.do(t, create).Code)
+	create.retry, create.body = "hook-1", CreateWebhookRequest{URL: "https://hooks.example.com/in", Events: []string{EventCustomerCreated}}
+	first := s.do(t, create)
+	require.Equal(t, "no-store", first.Header().Get("Cache-Control"))
+	hook := fetch[WebhookSecretResponse](t, s, create, http.StatusCreated)
+	require.Contains(t, first.Body.String(), hook.Secret)
+	require.Regexp(t, `^whsec_[A-Za-z0-9]{40}$`, hook.Secret)
+	require.Equal(t, 1, s.auditCount(t, s.a.app.AppID, actionWebhookCreated))
+	hookPath := hooksPath + "/" + hook.ID.String()
+
+	events := []string{EventAllocationCompleted, EventCustomerClosed}
+	patch := call{method: http.MethodPatch, path: hookPath, token: admin, body: map[string]any{"events": events}}
+	for range 2 {
+		updated := fetch[WebhookResponse](t, s, patch, http.StatusOK)
+		require.Equal(t, events, updated.Events)
+		require.Equal(t, "https://hooks.example.com/in", updated.URL)
+	}
+	patch.body = map[string]any{"url": "https://10.0.0.8/in"}
+	require.Equal(t, http.StatusUnprocessableEntity, s.do(t, patch).Code)
+	_, err := s.db.NewUpdate().Model((*model.WebhookEndpoint)(nil)).Set("failure_streak = 7").Where("id = ?", hook.ID).Exec(ctx)
+	require.NoError(t, err)
+	for range 2 {
+		disabled := fetch[WebhookResponse](t, s, call{method: http.MethodPost, path: hookPath + "/disable", token: admin}, http.StatusOK)
+		require.Equal(t, WebhookDisabled, disabled.Status)
+		require.Equal(t, 7, disabled.FailureStreak)
+	}
+	for range 2 {
+		enabled := fetch[WebhookResponse](t, s, call{method: http.MethodPost, path: hookPath + "/enable", token: admin}, http.StatusOK)
+		require.Equal(t, WebhookActive, enabled.Status)
+		require.Nil(t, enabled.DisabledAt)
+		require.Zero(t, enabled.FailureStreak)
+	}
+	for _, action := range []string{actionWebhookUpdated, actionWebhookDisabled, actionWebhookEnabled} {
+		require.Equal(t, 1, s.auditCount(t, s.a.app.AppID, action), action)
+	}
+
+	rotate := call{method: http.MethodPost, path: hookPath + "/rotate-secret", token: admin, retry: "secret-1"}
+	fresh := fetch[WebhookSecretResponse](t, s, rotate, http.StatusCreated)
+	require.Equal(t, fresh.Secret, fetch[WebhookSecretResponse](t, s, rotate, http.StatusCreated).Secret)
+	require.Equal(t, 1, s.auditCount(t, s.a.app.AppID, actionWebhookSecretRotated))
+	var row model.WebhookEndpoint
+	require.NoError(t, s.db.NewSelect().Model(&row).Where("id = ?", hook.ID).Scan(ctx))
+	current, err := s.sealer.Open(row.SecretEnc, row.KMSKeyRef)
+	require.NoError(t, err)
+	require.Equal(t, fresh.Secret, string(current))
+	previous, err := s.sealer.Open(row.SecretPrevEnc, row.KMSKeyRef)
+	require.NoError(t, err)
+	require.Equal(t, hook.Secret, string(previous))
+	require.WithinDuration(t, time.Now().Add(testGrace), *row.SecretPrevExpiresAt, time.Minute)
+	shown := s.do(t, call{method: http.MethodGet, path: hookPath, token: admin}).Body.String()
+	trail := s.auditText(t, s.a.app.AppID)
+	for _, bad := range []string{hook.Secret, fresh.Secret, base64.StdEncoding.EncodeToString(row.SecretEnc), "secret_enc"} {
+		require.NotContains(t, shown, bad)
+		require.NotContains(t, trail, bad)
+	}
+	other := fetch[WebhookSecretResponse](t, s, call{method: http.MethodPost, path: hooksPath, token: admin, retry: "hook-2", body: create.body}, http.StatusCreated)
+	var ids []uuid.UUID
+	for attempt, endpoint := range []uuid.UUID{hook.ID, hook.ID, other.ID} {
+		delivery := model.WebhookDelivery{AppID: s.a.app.AppID, ID: store.NewID(), WebhookEndpointID: endpoint, EventID: uuid.New(), EventType: EventCustomerCreated, Attempt: attempt + 1}
+		require.NoError(t, insertRow(ctx, s.db, &delivery))
+		ids = append(ids, delivery.ID)
+	}
+	page := fetch[httpapi.List[DeliveryResponse]](t, s, call{method: http.MethodGet, path: hookPath + "/deliveries?limit=1", token: admin}, http.StatusOK)
+	require.Len(t, page.Items, 1)
+	require.Equal(t, ids[1], page.Items[0].ID)
+	require.Equal(t, ids[1].String(), page.Next)
+}
+
+// TestWhoMayCall checks every write against no session, each role, a missing second factor and a missing retry key, then a closed organization.
+func TestWhoMayCall(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	admin := s.signIn(t, s.a, authn.RoleAdmin, true)
+	noMFA := s.signIn(t, s.a, authn.RoleAdmin, false)
+	operator := s.signIn(t, s.a, authn.RoleOperator, true)
+	viewer := s.signIn(t, s.a, authn.RoleViewer, true)
+	agentBody := CreateAgentRequest{Name: "Bot"}
+	hookBody := CreateWebhookRequest{URL: "https://hooks.example.com/in", Events: []string{EventAll}}
+	agentsPath, keysPath, hooksPath := base(s.a)+"/agents", base(s.a)+"/api-keys", base(s.a)+"/webhooks"
+	agent := fetch[AgentResponse](t, s, call{method: http.MethodPost, path: agentsPath, token: admin, retry: "a1", body: agentBody}, http.StatusCreated)
+	key := s.mint(t, admin, secretKey())
+	hook := fetch[WebhookSecretResponse](t, s, call{method: http.MethodPost, path: hooksPath, token: admin, retry: "w1", body: hookBody}, http.StatusCreated)
+	agentPath, keyPath, hookPath := agentsPath+"/"+agent.ID.String(), keysPath+"/"+key.ID.String(), hooksPath+"/"+hook.ID.String()
+	before := s.auditCount(t, s.a.app.AppID, "")
+
+	writes := []struct {
+		name, method, path   string
+		body                 any
+		operator, mfa, retry bool
+	}{
+		{"create agent", http.MethodPost, agentsPath, agentBody, false, false, true},
+		{"update agent", http.MethodPatch, agentPath, map[string]any{"name": "x"}, false, false, false},
+		{"pause agent", http.MethodPost, agentPath + "/pause", nil, true, false, false},
+		{"resume agent", http.MethodPost, agentPath + "/resume", nil, true, false, false},
+		{"retire agent", http.MethodPost, agentPath + "/retire", nil, false, false, false},
+		{"pause all agents", http.MethodPost, agentsPath + "/pause-all", nil, true, false, false},
+		{"resume all agents", http.MethodPost, agentsPath + "/resume-all", nil, true, false, false},
+		{"create key", http.MethodPost, keysPath, secretKey(), false, true, true},
+		{"revoke key", http.MethodPost, keyPath + "/revoke", RevokeAPIKeyRequest{Reason: "leaked"}, false, false, false},
+		{"rotate key", http.MethodPost, keyPath + "/rotate", nil, false, true, true},
+		{"create webhook", http.MethodPost, hooksPath, hookBody, false, true, true},
+		{"update webhook", http.MethodPatch, hookPath, map[string]any{"events": []string{EventAll}}, false, false, false},
+		{"disable webhook", http.MethodPost, hookPath + "/disable", nil, true, false, false},
+		{"enable webhook", http.MethodPost, hookPath + "/enable", nil, true, false, false},
+		{"rotate webhook secret", http.MethodPost, hookPath + "/rotate-secret", nil, false, true, true},
+		{"test webhook", http.MethodPost, hookPath + "/test", nil, true, false, true},
+		{"delete webhook", http.MethodPost, hookPath + "/delete", nil, false, false, false},
+	}
+	for _, w := range writes {
+		t.Run(w.name, func(t *testing.T) {
+			refused := map[string]int{"": http.StatusUnauthorized, key.Token: http.StatusUnauthorized, viewer: http.StatusForbidden}
+			if !w.operator {
+				refused[operator] = http.StatusForbidden
+			}
+			if w.mfa {
+				refused[noMFA] = http.StatusForbidden
+			}
+			for token, status := range refused {
+				rec := s.do(t, call{method: w.method, path: w.path, token: token, retry: uuid.NewString(), body: w.body})
+				require.Equal(t, status, rec.Code, rec.Body.String())
+			}
+			if w.retry {
+				require.Equal(t, http.StatusBadRequest, s.do(t, call{method: w.method, path: w.path, token: admin, body: w.body}).Code)
+			}
+		})
+	}
+	require.Equal(t, before, s.auditCount(t, s.a.app.AppID, ""))
+	for _, path := range []string{agentsPath, agentPath, keysPath, keyPath, hooksPath, hookPath, hookPath + "/deliveries", hooksPath + "/event-types"} {
+		require.Equal(t, http.StatusUnauthorized, s.do(t, call{method: http.MethodGet, path: path}).Code, path)
+		require.Equal(t, http.StatusOK, s.do(t, call{method: http.MethodGet, path: path, token: viewer}).Code, path)
+	}
+	for _, path := range []string{agentPath + "/pause", agentPath + "/resume", hookPath + "/disable", hookPath + "/enable"} {
+		require.Equal(t, http.StatusOK, s.do(t, call{method: http.MethodPost, path: path, token: operator}).Code, path)
+	}
+	_, err := s.db.NewUpdate().Model((*model.Organization)(nil)).Set("status = ?", "closed").Where("id = ?", s.a.org.ID).Exec(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, http.StatusConflict, s.do(t, call{method: http.MethodPost, path: agentPath + "/retire", token: admin}).Code)
+	require.Equal(t, AgentActive, fetch[AgentResponse](t, s, call{method: http.MethodGet, path: agentPath, token: admin}, http.StatusOK).Status)
+}
+
+// TestOtherTenantsGetNotFound checks that another organization's admin gets 404 on every row of this app and changes nothing.
+func TestOtherTenantsGetNotFound(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	admin := s.signIn(t, s.a, authn.RoleAdmin, true)
+	outsider := s.signIn(t, s.b, authn.RoleAdmin, true)
+	hookBody := CreateWebhookRequest{URL: "https://hooks.example.com/in", Events: []string{EventAll}}
+	agent := fetch[AgentResponse](t, s, call{method: http.MethodPost, path: base(s.a) + "/agents", token: admin, retry: "a1", body: CreateAgentRequest{Name: "Bot"}}, http.StatusCreated)
+	key := s.mint(t, admin, secretKey())
+	hook := fetch[WebhookSecretResponse](t, s, call{method: http.MethodPost, path: base(s.a) + "/webhooks", token: admin, retry: "w1", body: hookBody}, http.StatusCreated)
+	before := s.auditCount(t, s.a.app.AppID, "")
+	agentTail, keyTail, hookTail := "/agents/"+agent.ID.String(), "/api-keys/"+key.ID.String(), "/webhooks/"+hook.ID.String()
+	prefixes := map[string]string{
+		"through their own app":                base(s.b),
+		"through the other app":                base(s.a),
+		"their organization and the other app": "/console/v1/organizations/" + s.b.org.PublicID.String() + "/apps/" + s.a.app.PublicID.String(),
+	}
+	attempts := map[string][]string{
+		http.MethodGet:   {agentTail, keyTail, hookTail, hookTail + "/deliveries"},
+		http.MethodPatch: {agentTail, hookTail},
+		http.MethodPost: {
+			agentTail + "/pause", agentTail + "/resume", agentTail + "/retire", keyTail + "/revoke", keyTail + "/rotate",
+			hookTail + "/disable", hookTail + "/enable", hookTail + "/rotate-secret",
+		},
+	}
+	body := map[string]any{"name": "stolen", "url": "https://evil.example.com/in", "reason": "x"}
+	for way, prefix := range prefixes {
+		t.Run(way, func(t *testing.T) {
+			for method, tails := range attempts {
+				for _, tail := range tails {
+					rec := s.do(t, call{method: method, path: prefix + tail, token: outsider, retry: uuid.NewString(), body: body})
+					require.Equal(t, http.StatusNotFound, rec.Code, method+" "+tail)
+				}
+			}
+		})
+	}
+	require.Equal(t, http.StatusNotFound, s.do(t, call{method: http.MethodGet, path: base(s.a) + "/api-keys", token: outsider}).Code)
+	borrow := CreateAPIKeyRequest{Kind: apikey.KindAgent, Mode: ModeTest, Label: "bot", Scopes: []string{apikey.ScopeCopyRead}, AgentID: &agent.ID}
+	in := call{method: http.MethodPost, path: base(s.b) + "/api-keys", token: outsider, retry: "borrow", body: borrow}
+	require.Equal(t, http.StatusUnprocessableEntity, s.do(t, in).Code)
+	for _, list := range []string{"/agents", "/api-keys?include_revoked=true", "/webhooks"} {
+		seen := fetch[httpapi.List[map[string]any]](t, s, call{method: http.MethodGet, path: base(s.b) + list, token: outsider}, http.StatusOK)
+		require.Empty(t, seen.Items, list)
+	}
+	same := fetch[AgentResponse](t, s, call{method: http.MethodGet, path: base(s.a) + agentTail, token: admin}, http.StatusOK)
+	require.Equal(t, []string{AgentActive, "Bot"}, []string{same.Status, same.Name})
+	require.Equal(t, http.StatusOK, s.probeStatus(t, key.Token, ""))
+	kept := fetch[WebhookResponse](t, s, call{method: http.MethodGet, path: base(s.a) + hookTail, token: admin}, http.StatusOK)
+	require.Equal(t, []string{WebhookActive, hookBody.URL}, []string{kept.Status, kept.URL})
+	require.Nil(t, kept.PreviousSecretExpiresAt)
+	require.Equal(t, before, s.auditCount(t, s.a.app.AppID, ""))
+	require.Zero(t, s.auditCount(t, s.b.app.AppID, ""))
+}
+
+// TestPublicAddressRefusesHiddenInternalTargets checks internal IPv4 hidden in NAT64 or 6to4 and reserved ranges are refused.
+func TestPublicAddressRefusesHiddenInternalTargets(t *testing.T) {
+	for _, raw := range []string{
+		"64:ff9b::a9fe:a9fe", "64:ff9b::a00:1", "2002:a9fe:a9fe::1", "2002:7f00:1::1", "64:ff9b:1::1",
+		"fec0::1", "192.0.0.8", "198.18.0.1", "198.19.255.255", "240.0.0.1", "255.255.255.255",
+		"10.0.0.1", "127.0.0.1", "169.254.169.254", "100.64.0.1", "0.1.2.3", "::ffff:10.0.0.1",
+	} {
+		require.False(t, PublicAddress(netip.MustParseAddr(raw)), raw)
+	}
+	for _, raw := range []string{"8.8.8.8", "64:ff9b::808:808", "2002:808:808::1", "2606:4700:4700::1111", "1.1.1.1"} {
+		require.True(t, PublicAddress(netip.MustParseAddr(raw)), raw)
+	}
+}
+
+// TestPauseAndResumeAllAgents checks the bulk routes move only agents in the old status, audit each one and change nothing when repeated.
+func TestPauseAndResumeAllAgents(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	admin := s.signIn(t, s.a, authn.RoleAdmin, true)
+	agentsPath := base(s.a) + "/agents"
+	var ids []uuid.UUID
+	for i := range 3 {
+		in := call{method: http.MethodPost, path: agentsPath, token: admin, retry: uuid.NewString(), body: CreateAgentRequest{Name: "bot " + string(rune('a'+i))}}
+		ids = append(ids, fetch[AgentResponse](t, s, in, http.StatusCreated).ID)
+	}
+	fetch[AgentResponse](t, s, call{method: http.MethodPost, path: agentsPath + "/" + ids[2].String() + "/retire", token: admin}, http.StatusOK)
+	other := fetch[AgentResponse](t, s, call{method: http.MethodPost, path: base(s.b) + "/agents", token: s.signIn(t, s.b, authn.RoleAdmin, true), retry: "b1", body: CreateAgentRequest{Name: "other"}}, http.StatusCreated)
+	bulk := func(action string) AgentsMovedResponse {
+		return fetch[AgentsMovedResponse](t, s, call{method: http.MethodPost, path: agentsPath + "/" + action, token: admin}, http.StatusOK)
+	}
+
+	paused := bulk("pause-all")
+	require.Equal(t, 2, paused.Changed)
+	for _, a := range paused.Items {
+		require.Equal(t, AgentPaused, a.Status)
+		require.NotNil(t, a.PausedAt)
+	}
+	again := bulk("pause-all")
+	require.Zero(t, again.Changed)
+	require.Empty(t, again.Items)
+	require.Equal(t, 2, s.auditCount(t, s.a.app.AppID, actionAgentPaused))
+	require.Equal(t, AgentActive, fetch[AgentResponse](t, s, call{method: http.MethodGet, path: base(s.b) + "/agents/" + other.ID.String(), token: s.signIn(t, s.b, authn.RoleAdmin, true)}, http.StatusOK).Status)
+
+	resumed := bulk("resume-all")
+	require.Equal(t, 2, resumed.Changed)
+	require.Zero(t, bulk("resume-all").Changed)
+	require.Equal(t, 2, s.auditCount(t, s.a.app.AppID, actionAgentResumed))
+	retired := fetch[AgentResponse](t, s, call{method: http.MethodGet, path: agentsPath + "/" + ids[2].String(), token: admin}, http.StatusOK)
+	require.Equal(t, AgentRetired, retired.Status)
+}
+
+// TestWebhookTestResendAndDelete checks a test ping and a resend are queued once per retry key and audited once, and a deleted endpoint is gone but answers delete the same.
+func TestWebhookTestResendAndDelete(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ctx := context.Background()
+	admin := s.signIn(t, s.a, authn.RoleAdmin, true)
+	hooksPath := base(s.a) + "/webhooks"
+	create := call{method: http.MethodPost, path: hooksPath, token: admin, retry: "hook-1", body: CreateWebhookRequest{URL: "https://hooks.example.com/in", Events: []string{EventAll}}}
+	hook := fetch[WebhookSecretResponse](t, s, create, http.StatusCreated)
+	hookPath := hooksPath + "/" + hook.ID.String()
+	queued := func(topic string) int {
+		n, err := s.db.NewSelect().Model((*model.Outbox)(nil)).Where("app_id = ?", s.a.app.AppID).Where("topic = ?", topic).Count(ctx)
+		require.NoError(t, err)
+		return int(n)
+	}
+
+	ping := call{method: http.MethodPost, path: hookPath + "/test", token: admin, retry: "ping-1"}
+	first := fetch[QueuedEventResponse](t, s, ping, http.StatusAccepted)
+	require.Equal(t, TopicTestPing, first.EventType)
+	require.Equal(t, hook.ID, first.EndpointID)
+	require.Equal(t, first.EventID, fetch[QueuedEventResponse](t, s, ping, http.StatusAccepted).EventID)
+	require.Equal(t, 1, queued(TopicTestPing))
+	ping.retry = "ping-2"
+	require.NotEqual(t, first.EventID, fetch[QueuedEventResponse](t, s, ping, http.StatusAccepted).EventID)
+	require.Equal(t, 2, queued(TopicTestPing))
+	require.Equal(t, 2, s.auditCount(t, s.a.app.AppID, actionWebhookTested))
+
+	delivery := model.WebhookDelivery{AppID: s.a.app.AppID, ID: store.NewID(), WebhookEndpointID: hook.ID, EventID: first.EventID, EventType: TopicTestPing, Attempt: 1}
+	require.NoError(t, insertRow(ctx, s.db, &delivery))
+	resend := call{method: http.MethodPost, path: hookPath + "/deliveries/" + delivery.ID.String() + "/resend", token: admin, retry: "resend-1"}
+	for range 2 {
+		out := fetch[QueuedEventResponse](t, s, resend, http.StatusAccepted)
+		require.Equal(t, first.EventID, out.EventID)
+		require.Equal(t, TopicTestPing, out.EventType)
+	}
+	require.Equal(t, 1, queued(TopicDeliveryResend))
+	require.Equal(t, 1, s.auditCount(t, s.a.app.AppID, actionDeliveryResent))
+	stranger := call{method: http.MethodPost, path: hookPath + "/deliveries/" + uuid.NewString() + "/resend", token: admin, retry: "resend-2"}
+	require.Equal(t, http.StatusNotFound, s.do(t, stranger).Code)
+
+	del := call{method: http.MethodPost, path: hookPath + "/delete", token: admin}
+	for range 2 {
+		require.Equal(t, WebhookDeleted, fetch[WebhookResponse](t, s, del, http.StatusOK).Status)
+	}
+	require.Equal(t, 1, s.auditCount(t, s.a.app.AppID, actionWebhookDeleted))
+	list := fetch[httpapi.List[WebhookResponse]](t, s, call{method: http.MethodGet, path: hooksPath, token: admin}, http.StatusOK)
+	require.Empty(t, list.Items)
+	for _, in := range []call{
+		{method: http.MethodGet, path: hookPath, token: admin},
+		{method: http.MethodPost, path: hookPath + "/enable", token: admin},
+		{method: http.MethodPost, path: hookPath + "/disable", token: admin},
+		{method: http.MethodPatch, path: hookPath, token: admin, body: map[string]any{"events": []string{EventAll}}},
+		{method: http.MethodPost, path: hookPath + "/test", token: admin, retry: "ping-3"},
+		{method: http.MethodPost, path: hookPath + "/deliveries/" + delivery.ID.String() + "/resend", token: admin, retry: "resend-3"},
+	} {
+		require.Equal(t, http.StatusNotFound, s.do(t, in).Code, in.path)
+	}
+}
+
+// TestNewAgentsMovedResponseNeverNull checks an empty bulk change is sent as an empty list, not null.
+func TestNewAgentsMovedResponseNeverNull(t *testing.T) {
+	out, err := json.Marshal(newAgentsMovedResponse(nil))
+	require.NoError(t, err)
+	require.JSONEq(t, `{"changed":0,"items":[]}`, string(out))
+}

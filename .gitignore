@@ -1,0 +1,6 @@
+.env
+bin/
+# Binaries built with go build at the repo root
+/vendoring
+*.test
+*.out

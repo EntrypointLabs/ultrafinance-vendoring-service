@@ -1,0 +1,349 @@
+// Handlers for the console and for platform staff. The console reads and saves the app's copy trading settings,
+// pages through saved versions by version number, lists traders and follows, and approves, pauses, resumes and
+// delists traders. Staff get read-only lists of an app's traders and follows.
+
+package copytrading
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+)
+
+// getSettings replies with the copy trading settings in force for the app.
+// @Summary Get the copy trading settings in force
+// @Description Returns the saved settings version with the highest number that has already taken effect. Any member of the organization may read it.
+// @Tags copy trading
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Success 200 {object} settingsResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 404 {object} httperror.Response "Unknown app, or no settings saved yet"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/copy/settings [get]
+func (h *handler) getSettings(c *gin.Context) {
+	who, err := h.who(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	settings, err := h.svc.currentSettings(c.Request.Context(), who.appID)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toSettingsResponse(settings))
+}
+
+// listSettingsVersions replies with one page of the app's saved settings versions, newest first.
+// @Summary List copy trading settings versions
+// @Description Returns every saved settings version from the highest version down, including versions that have not taken effect yet. Pass the returned next value as before_version to read the following page.
+// @Tags copy trading
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param limit query int false "Page size, 1 to 200 (default 50)"
+// @Param before_version query int false "Only versions below this one"
+// @Success 200 {object} httpapi.List[copytrading.settingsResponse]
+// @Failure 400 {object} httperror.Response "Invalid limit or before_version"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/copy/settings/versions [get]
+func (h *handler) listSettingsVersions(c *gin.Context) {
+	who, err := h.who(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	page, err := httpapi.PageOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	before, err := httpapi.BeforeVersion(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	rows, err := h.svc.settingsVersions(c.Request.Context(), who.appID, before, page.Limit)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, httpapi.NewVersionList(rows, page.Limit, func(s model.CopySettings) int { return s.Version }, toSettingsResponse))
+}
+
+// saveSettings saves the app's copy trading settings as a new version.
+// @Summary Save copy trading settings
+// @Description Saves the full set of rules as a new immutable version; earlier versions are never changed. Every rule of the settings is checked first, copy_perps, copy_spot and copy_predictions may only be true for products the app has enabled, and max_leverage may not exceed the app's perps leverage ceiling. Leave effective_at out to apply the settings now. Saving rules identical to the latest version returns that version with 200 and adds nothing. Needs the admin role, a recent second factor and an Idempotency-Key.
+// @Tags copy trading
+// @Accept json
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Param request body settingsRequest true "The full settings"
+// @Success 201 {object} settingsResponse "New version saved"
+// @Success 200 {object} settingsResponse "Nothing changed; the latest version is returned"
+// @Failure 400 {object} httperror.Response "Invalid input"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 403 {object} httperror.Response "Not an admin, or a recent second factor check is required"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 409 {object} httperror.Response "Saved by someone else at the same time, or the Idempotency-Key is still running"
+// @Failure 422 {object} httperror.Response "A rule of the settings is broken, or copy trading is not enabled for this app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/copy/settings [post]
+func (h *handler) saveSettings(c *gin.Context) {
+	who, err := h.who(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	var req settingsRequest
+	if err := httpapi.Bind(c, &req); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	settings, isNew, err := h.svc.saveSettings(c.Request.Context(), who, req)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	created(c, isNew, toSettingsResponse(settings))
+}
+
+// consoleListTraders replies with one page of the app's traders for the console.
+// @Summary List traders
+// @Description Lists the app's traders in every state, newest first, optionally narrowed to one status.
+// @Tags copy trading
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param status query string false "Only traders in this state" Enums(in_review, listed, paused, delisted)
+// @Param limit query int false "Page size, 1 to 200 (default 50)"
+// @Param after query string false "The next value of the previous page"
+// @Success 200 {object} httpapi.List[copytrading.traderResponse]
+// @Failure 400 {object} httperror.Response "Invalid filter or page"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/copy/traders [get]
+func (h *handler) consoleListTraders(c *gin.Context) {
+	h.listTradersByStatus(c)
+}
+
+// consoleGetTrader replies with one of the app's traders for the console.
+// @Summary Get a trader
+// @Description Returns one trader of the app in any state.
+// @Tags copy trading
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param trader_id path string true "Trader id"
+// @Success 200 {object} traderResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 404 {object} httperror.Response "Unknown app or trader"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/copy/traders/{trader_id} [get]
+func (h *handler) consoleGetTrader(c *gin.Context) {
+	h.showTrader(c)
+}
+
+// approveTrader lists a trader who was waiting for review.
+// @Summary Approve a trader
+// @Description Moves a trader from in_review to listed and stamps listed_at. Approving a trader who is already listed changes nothing and returns it. Needs the operator role.
+// @Tags copy trading
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param trader_id path string true "Trader id"
+// @Success 200 {object} traderResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 403 {object} httperror.Response "Not an operator"
+// @Failure 404 {object} httperror.Response "Unknown app or trader"
+// @Failure 409 {object} httperror.Response "The trader is paused or delisted"
+// @Failure 422 {object} httperror.Response "Copy trading is not enabled for this app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/copy/traders/{trader_id}/approve [post]
+func (h *handler) approveTrader(c *gin.Context) {
+	act(h, c, traderParam, toTraderResponse, h.svc.approveTrader)
+}
+
+// rejectTrader turns down a trader who applied and is waiting for review.
+// @Summary Reject a trader
+// @Description Moves a trader from in_review to delisted, which is final: the customer cannot register as a trader again. Rejecting a trader who is already delisted changes nothing and returns it. Needs the operator role.
+// @Tags copy trading
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param trader_id path string true "Trader id"
+// @Success 200 {object} traderResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 403 {object} httperror.Response "Not an operator"
+// @Failure 404 {object} httperror.Response "Unknown app or trader"
+// @Failure 409 {object} httperror.Response "The trader is listed or paused"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/copy/traders/{trader_id}/reject [post]
+func (h *handler) rejectTrader(c *gin.Context) {
+	act(h, c, traderParam, toTraderResponse, h.svc.rejectTrader)
+}
+
+// pauseTrader hides a listed trader from new copiers.
+// @Summary Pause a trader
+// @Description Moves a trader from listed to paused, stamps paused_at and keeps the reason code. Existing follows are left as they are; new ones are refused. Pausing a trader who is already paused changes nothing and returns it. Needs the operator role.
+// @Tags copy trading
+// @Accept json
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param trader_id path string true "Trader id"
+// @Param request body reasonRequest true "Why the trader is paused"
+// @Success 200 {object} traderResponse
+// @Failure 400 {object} httperror.Response "Invalid input"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 403 {object} httperror.Response "Not an operator"
+// @Failure 404 {object} httperror.Response "Unknown app or trader"
+// @Failure 409 {object} httperror.Response "The trader is in review or delisted"
+// @Failure 422 {object} httperror.Response "Invalid reason code"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/copy/traders/{trader_id}/pause [post]
+func (h *handler) pauseTrader(c *gin.Context) {
+	actWithReason(h, c, traderParam, toTraderResponse, h.svc.pauseTrader)
+}
+
+// resumeTrader lists a paused trader again.
+// @Summary Resume a trader
+// @Description Moves a trader from paused back to listed and clears the pause. Resuming a trader who is already listed changes nothing and returns it. Needs the operator role.
+// @Tags copy trading
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param trader_id path string true "Trader id"
+// @Success 200 {object} traderResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 403 {object} httperror.Response "Not an operator"
+// @Failure 404 {object} httperror.Response "Unknown app or trader"
+// @Failure 409 {object} httperror.Response "The trader is in review or delisted"
+// @Failure 422 {object} httperror.Response "Copy trading is not enabled for this app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/copy/traders/{trader_id}/resume [post]
+func (h *handler) resumeTrader(c *gin.Context) {
+	act(h, c, traderParam, toTraderResponse, h.svc.resumeTrader)
+}
+
+// delistTrader takes a trader off the list for good.
+// @Summary Delist a trader
+// @Description Moves a trader from any state to delisted, which is final, and in the same step stops every follow of that trader with the stop reason trader_delisted. Delisting a trader who is already delisted changes nothing and returns it. Needs the operator role.
+// @Tags copy trading
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param trader_id path string true "Trader id"
+// @Success 200 {object} traderResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 403 {object} httperror.Response "Not an operator"
+// @Failure 404 {object} httperror.Response "Unknown app or trader"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/copy/traders/{trader_id}/delist [post]
+func (h *handler) delistTrader(c *gin.Context) {
+	act(h, c, traderParam, toTraderResponse, func(ctx context.Context, who caller, id uuid.UUID) (model.CopyTrader, error) {
+		return h.svc.delistTrader(ctx, who, id, "copy_trader.delisted")
+	})
+}
+
+// consoleListFollows replies with one page of the app's follows for the console.
+// @Summary List follows
+// @Description Lists the app's follows, newest first, optionally narrowed by trader, copier and status.
+// @Tags copy trading
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param copy_trader_id query string false "Only follows of this trader"
+// @Param copier_customer_id query string false "Only follows by this customer"
+// @Param status query string false "Only follows in this state" Enums(active, paused, stopped)
+// @Param limit query int false "Page size, 1 to 200 (default 50)"
+// @Param after query string false "The next value of the previous page"
+// @Success 200 {object} httpapi.List[copytrading.followResponse]
+// @Failure 400 {object} httperror.Response "Invalid filter or page"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/copy/follows [get]
+func (h *handler) consoleListFollows(c *gin.Context) {
+	h.listFollows(c, false)
+}
+
+// adminListTraders replies with one page of an app's traders for platform staff.
+// @Summary List an app's traders (staff)
+// @Description Lists the app's traders in every state, newest first, optionally narrowed to one status. Needs a live read access grant on the app.
+// @Tags copy trading
+// @Produce json
+// @Security StaffAuth
+// @Param app_id path string true "App id"
+// @Param status query string false "Only traders in this state" Enums(in_review, listed, paused, delisted)
+// @Param limit query int false "Page size, 1 to 200 (default 50)"
+// @Param after query string false "The next value of the previous page"
+// @Success 200 {object} httpapi.List[copytrading.traderResponse]
+// @Failure 400 {object} httperror.Response "Invalid filter or page"
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "No live access grant for this app"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /admin/v1/apps/{app_id}/data/copy/traders [get]
+func (h *handler) adminListTraders(c *gin.Context) {
+	h.listTradersByStatus(c)
+}
+
+// adminListFollows replies with one page of an app's follows for platform staff.
+// @Summary List an app's follows (staff)
+// @Description Lists the app's follows, newest first, optionally narrowed by trader, copier and status. Needs a live read access grant on the app.
+// @Tags copy trading
+// @Produce json
+// @Security StaffAuth
+// @Param app_id path string true "App id"
+// @Param copy_trader_id query string false "Only follows of this trader"
+// @Param copier_customer_id query string false "Only follows by this customer"
+// @Param status query string false "Only follows in this state" Enums(active, paused, stopped)
+// @Param limit query int false "Page size, 1 to 200 (default 50)"
+// @Param after query string false "The next value of the previous page"
+// @Success 200 {object} httpapi.List[copytrading.followResponse]
+// @Failure 400 {object} httperror.Response "Invalid filter or page"
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "No live access grant for this app"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /admin/v1/apps/{app_id}/data/copy/follows [get]
+func (h *handler) adminListFollows(c *gin.Context) {
+	h.listFollows(c, false)
+}

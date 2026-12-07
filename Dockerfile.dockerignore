@@ -1,0 +1,10 @@
+*
+!ultrafinance-kit
+!ultrafinance-vendoring-service
+**/.env
+**/.env.*
+!**/.env.example
+**/bin
+**/.git
+**/*.test
+ultrafinance-vendoring-service/vendoring

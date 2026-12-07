@@ -1,0 +1,183 @@
+// Holds the handlers every kind of caller shares: create, get, list, update, freeze and risk state. The app comes from the sign-in checks, or, for another backend service, from the app id in
+// the URL. Each handler reads the id and body, calls the one shared service and writes the customer back.
+
+package customer
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/EntrypointLabs/ultrafinance-kit/audit"
+	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
+)
+
+// customerParam is the URL parameter name that carries the customer id.
+const customerParam = "customer_id"
+
+// handler serves the customer routes for every kind of caller on top of the one shared service.
+type handler struct {
+	d   httpapi.Deps
+	svc *Service
+}
+
+// transition is a customer change that needs nothing but the customer's id.
+type transition func(ctx context.Context, app model.App, actor audit.Actor, id uuid.UUID) (model.Customer, error)
+
+// app returns the app the request is about: the one the guards loaded, or the one a backend service named in the URL.
+func (h handler) app(c *gin.Context) (model.App, error) {
+	if app, ok := authn.App(c); ok {
+		return app, nil
+	}
+	notFound := httperror.NotFound("app not found")
+	publicID, err := uuid.Parse(c.Param(authn.AppParam))
+	if err != nil {
+		return model.App{}, notFound
+	}
+	app, err := h.svc.AppByPublicID(c.Request.Context(), publicID)
+	if errors.Is(err, store.ErrNotFound) {
+		return model.App{}, notFound
+	}
+	return app, err
+}
+
+// target returns the app the request is about and the row id named by the given URL parameter.
+func (h handler) target(c *gin.Context, param string) (model.App, uuid.UUID, error) {
+	app, err := h.app(c)
+	if err != nil {
+		return app, uuid.Nil, err
+	}
+	id, err := httpapi.ParamID(c, param)
+	return app, id, err
+}
+
+// create registers a customer and replies 201, or 200 with the open customer that already has the reference.
+func (h handler) create(c *gin.Context) {
+	app, err := h.app(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	var req CreateRequest
+	if err := httpapi.Bind(c, &req); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	row, created, err := h.svc.Create(c.Request.Context(), app, authn.Actor(c), req)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(httpapi.CreatedStatus(created), toView(row))
+}
+
+// get replies with one customer.
+func (h handler) get(c *gin.Context) {
+	app, id, err := h.target(c, customerParam)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	row, err := h.svc.Get(c.Request.Context(), app, id)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toView(row))
+}
+
+// list replies with one page of customers, looking up by the business's reference only where byRef allows it.
+func (h handler) list(c *gin.Context, byRef bool) {
+	app, err := h.app(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	page, err := httpapi.PageOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	list, err := h.page(c.Request.Context(), app, filterOf(c, byRef), page)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, list)
+}
+
+// page returns one page of the app's customers that match the filter, in their reply shape.
+func (h handler) page(ctx context.Context, app model.App, f Filter, page store.Page) (httpapi.List[CustomerView], error) {
+	rows, err := h.svc.List(ctx, app, f, page)
+	if err != nil {
+		return httpapi.List[CustomerView]{}, err
+	}
+	return httpapi.NewList(rows, page, customerID, toView), nil
+}
+
+// filterOf reads the status, risk state and, where byRef allows it, reference filters of a customer list.
+func filterOf(q httpapi.Query, byRef bool) Filter {
+	f := Filter{Status: q.Query("status"), RiskState: q.Query("risk_state")}
+	if byRef {
+		f.Ref = q.Query("ref")
+	}
+	return f
+}
+
+// update changes a customer's tier.
+func (h handler) update(c *gin.Context) {
+	var req UpdateRequest
+	if err := httpapi.Bind(c, &req); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	h.change(c, func(ctx context.Context, app model.App, actor audit.Actor, id uuid.UUID) (model.Customer, error) {
+		return h.svc.Update(ctx, app, actor, id, req)
+	})
+}
+
+// freeze freezes a customer for the reason in the request body.
+func (h handler) freeze(c *gin.Context) {
+	var req FreezeRequest
+	if err := httpapi.Bind(c, &req); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	h.change(c, func(ctx context.Context, app model.App, actor audit.Actor, id uuid.UUID) (model.Customer, error) {
+		return h.svc.Freeze(ctx, app, actor, id, req.ReasonCode)
+	})
+}
+
+// riskState sets a customer's risk state for the reason in the request body.
+func (h handler) riskState(c *gin.Context) {
+	var req RiskStateRequest
+	if err := httpapi.Bind(c, &req); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	h.change(c, func(ctx context.Context, app model.App, actor audit.Actor, id uuid.UUID) (model.Customer, error) {
+		return h.svc.SetRiskState(ctx, app, actor, id, req)
+	})
+}
+
+// change runs one customer change for the caller and replies with the customer as it is afterwards.
+func (h handler) change(c *gin.Context, run transition) {
+	app, id, err := h.target(c, customerParam)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	row, err := run(c.Request.Context(), app, authn.Actor(c), id)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toView(row))
+}

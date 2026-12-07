@@ -1,0 +1,152 @@
+// The rules that depend on how a console session was started: by passkey, emailed code, Google or an
+// organization's single sign-on. NoSSO keeps single sign-on sessions away from a person's own credentials and
+// sessions. MFAOrFirstFactor lets someone with no second factor yet add their first one, but only on a session
+// started minutes ago by an emailed code or Google. ssoAllowed is the check Member runs for an organization
+// that requires single sign-on.
+
+package authn
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/uptrace/bun"
+
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+)
+
+// These are the ways a console session can be started, as stored in console_session.auth_method.
+const (
+	MethodPasskey   = "passkey"
+	MethodEmailCode = "email_code"
+	MethodGoogle    = "google"
+	MethodSSO       = "sso"
+)
+
+// These are the second factor kind that counts as a factor, the error codes of this file and the first factor window.
+const (
+	FactorTOTP        = "totp"
+	CodeSSORequired   = "sso_required"
+	CodeSSOSession    = "sso_session"
+	FirstFactorWindow = 10 * time.Minute
+)
+
+var ErrMFARequired = httperror.New(http.StatusForbidden, CodeMFARequired, "a recent second factor check is required")
+
+var errSSORequired = httperror.New(http.StatusForbidden, CodeSSORequired, "this organization requires single sign-on")
+
+var errSSOSession = httperror.New(http.StatusForbidden, CodeSSOSession, "a single sign-on session cannot manage the account's own credentials or sessions")
+
+// NoSSO lets a console request through only if the session was not started through an organization's single sign-on.
+func (g *Guards) NoSSO() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		caller, ok := Console(c)
+		if !ok {
+			deny(c, errDenied)
+			return
+		}
+		if ViaSSO(caller.Session) {
+			deny(c, errSSOSession)
+			return
+		}
+		c.Next()
+	}
+}
+
+// MFAOrFirstFactor lets a request through after a recent second factor check, or when a person with no factor yet is adding their first on a fresh email or Google session.
+func (g *Guards) MFAOrFirstFactor() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		caller, ok := Console(c)
+		if ok && g.mfaFresh(caller.Session) {
+			c.Next()
+			return
+		}
+		if !ok || !freshVerifiedSignIn(caller.Session) {
+			deny(c, ErrMFARequired)
+			return
+		}
+		has, err := HasSecondFactor(c.Request.Context(), g.db, caller.User.ID)
+		if failed(c, err, ErrMFARequired) {
+			return
+		}
+		if has {
+			deny(c, ErrMFARequired)
+			return
+		}
+		caller.FirstFactor = true
+		c.Set(consoleKey{}, caller)
+		c.Next()
+	}
+}
+
+// HasSecondFactor reports whether a console user has a live passkey or a confirmed authenticator app.
+func HasSecondFactor(ctx context.Context, db bun.IDB, userID uuid.UUID) (bool, error) {
+	hasPasskey, err := db.NewSelect().Model((*model.ConsolePasskey)(nil)).
+		Where("console_user_id = ?", userID).
+		Where("revoked_at is null").
+		Exists(ctx)
+	if err != nil {
+		return false, fmt.Errorf("authn: look for a passkey: %w", err)
+	}
+	if hasPasskey {
+		return true, nil
+	}
+	hasApp, err := db.NewSelect().Model((*model.ConsoleMFA)(nil)).
+		Where("console_user_id = ?", userID).
+		Where("kind = ?", FactorTOTP).
+		Where("confirmed_at is not null").
+		Where("revoked_at is null").
+		Exists(ctx)
+	if err != nil {
+		return false, fmt.Errorf("authn: look for an authenticator app: %w", err)
+	}
+	return hasApp, nil
+}
+
+// mfaFresh reports whether the session passed a second factor check within the configured window.
+func (g *Guards) mfaFresh(session model.ConsoleSession) bool {
+	at := session.MFASatisfiedAt
+	return at != nil && time.Since(*at) <= g.cfg.MFAWindow
+}
+
+// ssoAllowed reports whether a seat may be used with this session: a single sign-on session only while its own configuration is live, any other session unless the organization requires single sign-on; owners are never held to that requirement.
+func (g *Guards) ssoAllowed(ctx context.Context, org model.Organization, member model.OrgMember, session model.ConsoleSession) (bool, error) {
+	if member.Role == RoleOwner && !ViaSSO(session) {
+		return true, nil
+	}
+	var live []model.SSOConnection
+	err := g.db.NewSelect().Model(&live).
+		Column("id", "enforced").
+		Where("organization_id = ?", org.ID).
+		Where("disabled_at is null").
+		Where("stytch_connection_id is not null").
+		Scan(ctx)
+	if err != nil {
+		return false, fmt.Errorf("authn: list live sso connections: %w", err)
+	}
+	cameThroughLive := slices.ContainsFunc(live, func(conn model.SSOConnection) bool {
+		return session.SSOConnectionID != nil && conn.ID == *session.SSOConnectionID
+	})
+	if ViaSSO(session) {
+		return cameThroughLive, nil
+	}
+	isEnforced := slices.ContainsFunc(live, func(conn model.SSOConnection) bool { return conn.Enforced })
+	return !isEnforced, nil
+}
+
+// ViaSSO reports whether a session was started through an organization's single sign-on.
+func ViaSSO(session model.ConsoleSession) bool {
+	return session.AuthMethod == MethodSSO || session.SSOConnectionID != nil
+}
+
+// freshVerifiedSignIn reports whether a session was started by an emailed code or Google within the first factor window.
+func freshVerifiedSignIn(session model.ConsoleSession) bool {
+	byVerifiedEmail := session.AuthMethod == MethodEmailCode || session.AuthMethod == MethodGoogle
+	return byVerifiedEmail && time.Since(session.CreatedAt) < FirstFactorWindow
+}
