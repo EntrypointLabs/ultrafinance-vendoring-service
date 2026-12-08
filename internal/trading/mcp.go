@@ -7,6 +7,7 @@ package trading
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
+	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/marketsync"
@@ -325,7 +327,27 @@ func (c caller) do(ctx context.Context, req upstream.Request) (upstream.Reply, e
 	if creds.IP != "" {
 		req.Header.Set("X-Forwarded-For", creds.IP)
 	}
-	return c.routing.Do(ctx, req)
+	reply, err := c.routing.Do(ctx, req)
+	if he, ok := errors.AsType[*httperror.Error](err); ok && he.Code == middleware.CodeOutcomeUnknown {
+		return reply, outcomeUnknown(he.Message)
+	}
+	if err != nil {
+		return reply, err
+	}
+	if reply.Status == http.StatusAccepted {
+		var parsed httperror.Response
+		_ = json.Unmarshal(reply.Body, &parsed)
+		return reply, outcomeUnknown(parsed.Error.Message)
+	}
+	return reply, nil
+}
+
+// outcomeUnknown is the error an agent gets when the venue may have received a write but routing could not confirm what happened.
+func outcomeUnknown(msg string) error {
+	if msg == "" {
+		msg = "the venue received the request but the result is unclear"
+	}
+	return httperror.New(http.StatusAccepted, middleware.CodeOutcomeUnknown, msg+"; check open orders, fills or the account before you retry, and retry only with the same idempotency_key")
 }
 
 // venueOf reads the venue argument and refuses one routing does not serve.

@@ -252,24 +252,42 @@ func TestBadArgumentsNeverReachRouting(t *testing.T) {
 	require.Zero(t, fake.count())
 }
 
-// TestRoutingRefusalsReachTheAgent checks routing's refusals about the caller's key keep their status and code, and its failures become 502.
+// TestRoutingRefusalsReachTheAgent checks routing's refusals and failures keep their status and code, and an unconfirmed write is an error, not a success.
 func TestRoutingRefusalsReachTheAgent(t *testing.T) {
 	fake, tools := newTools(t, `{"error":{"code":"test_key_read_only","message":"test keys cannot trade"}}`)
 	order := mcp.Args{"venue": "hyperliquid", "account": "0xabc", "symbol": "BTC", "side": "buy", "type": "market", "size": "1", "idempotency_key": "k"}
-	for in, want := range map[int]int{
-		http.StatusForbidden:           http.StatusForbidden,
-		http.StatusUnauthorized:        http.StatusUnauthorized,
-		http.StatusTooManyRequests:     http.StatusTooManyRequests,
-		http.StatusInternalServerError: http.StatusBadGateway,
-	} {
+	for _, in := range []int{http.StatusForbidden, http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusGatewayTimeout} {
 		fake.mu.Lock()
 		fake.status = in
 		fake.mu.Unlock()
 		_, err := run(t, tools["place_order"], order)
 		status, code := statusOf(t, err)
-		require.Equal(t, want, status, "routing %d", in)
-		if want != http.StatusBadGateway {
-			require.Equal(t, "test_key_read_only", code)
-		}
+		require.Equal(t, in, status, "routing %d", in)
+		require.Equal(t, "test_key_read_only", code, "routing %d", in)
 	}
+
+	fake.mu.Lock()
+	fake.status = http.StatusAccepted
+	fake.reply = `{"error":{"code":"outcome_unknown","message":"order submitted but not confirmed"}}`
+	fake.mu.Unlock()
+	for _, name := range []string{"place_order", "cancel_order"} {
+		args := maps.Clone(order)
+		args["order_id"] = "9"
+		_, err := run(t, tools[name], args)
+		status, code := statusOf(t, err)
+		require.Equal(t, http.StatusAccepted, status, name)
+		require.Equal(t, middleware.CodeOutcomeUnknown, code, name)
+		require.ErrorContains(t, err, "order submitted but not confirmed", name)
+		require.ErrorContains(t, err, "before you retry", name)
+	}
+
+	fake.mu.Lock()
+	fake.status = http.StatusInternalServerError
+	fake.reply = `{"error":{"code":"outcome_unknown","message":"an earlier attempt crashed after it started"}}`
+	fake.mu.Unlock()
+	_, err := run(t, tools["place_order"], order)
+	status, code := statusOf(t, err)
+	require.Equal(t, http.StatusAccepted, status, "a crashed write is shown to the agent, not hidden as a 500")
+	require.Equal(t, middleware.CodeOutcomeUnknown, code)
+	require.ErrorContains(t, err, "crashed after it started")
 }

@@ -1,6 +1,6 @@
 // Tests the upstream client against a fake service: a missing address answers 503 with a clear code, a good reply is
 // decoded with the query, body, headers and retry key sent, upstream errors are mapped so the console never sees the
-// upstream's 401, 403 or 429 while a forwarding client passes every 4xx on, and forwarded keys differ per caller.
+// upstream's 401, 403 or 429 while a forwarding client passes every 4xx and 5xx on, and forwarded keys differ per caller.
 
 package upstream
 
@@ -110,7 +110,7 @@ func TestErrorMapping(t *testing.T) {
 	require.Equal(t, http.StatusBadGateway, statusOf(t, err).Status, "a service that cannot be reached is a 502")
 }
 
-// TestForwardingPassesCallerErrors checks a forwarding client keeps every 4xx, including 401, 403 and 429, while 5xx still become 502.
+// TestForwardingPassesCallerErrors checks a forwarding client keeps every 4xx and 5xx status with its code, including 401, 403, 429, 500 and 504.
 func TestForwardingPassesCallerErrors(t *testing.T) {
 	status := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -125,17 +125,21 @@ func TestForwardingPassesCallerErrors(t *testing.T) {
 		http.StatusTooManyRequests:     http.StatusTooManyRequests,
 		http.StatusNotFound:            http.StatusNotFound,
 		http.StatusServiceUnavailable:  http.StatusServiceUnavailable,
-		http.StatusInternalServerError: http.StatusBadGateway,
+		http.StatusInternalServerError: http.StatusInternalServerError,
 		http.StatusBadGateway:          http.StatusBadGateway,
+		http.StatusGatewayTimeout:      http.StatusGatewayTimeout,
 	} {
 		status = in
 		_, err := c.Do(context.Background(), Request{Method: http.MethodGet, Path: "/v1/venues"})
 		he := statusOf(t, err)
 		require.Equal(t, want, he.Status, "upstream %d", in)
-		if want != http.StatusBadGateway {
-			require.Equal(t, "test_key_read_only", he.Code)
-		}
+		require.Equal(t, "test_key_read_only", he.Code, "upstream %d", in)
 	}
+
+	status = http.StatusAccepted
+	reply, err := c.Do(context.Background(), Request{Method: http.MethodGet, Path: "/v1/venues"})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusAccepted, reply.Status, "a 2xx reply keeps its status")
 }
 
 // TestUnreadableReply checks a 200 that is not the expected JSON is a 502.

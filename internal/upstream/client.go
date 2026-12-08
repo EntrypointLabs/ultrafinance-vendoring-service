@@ -48,7 +48,7 @@ func New(name, baseURL string, h *http.Client) *Client {
 	return &Client{name: name, base: strings.TrimRight(baseURL, "/"), http: h}
 }
 
-// Forwarding returns a client for the named service that sends the caller's own credentials, so every 4xx reply is about the caller and keeps its status, code and message; with an empty baseURL every call answers 503.
+// Forwarding returns a client for the named service that sends the caller's own credentials, so every 4xx and 5xx reply keeps its status, code and message; with an empty baseURL every call answers 503.
 func Forwarding(name, baseURL string, h *http.Client) *Client {
 	c := New(name, baseURL, h)
 	c.forward = true
@@ -72,6 +72,7 @@ type Request struct {
 
 // Reply is a successful answer: its body and headers.
 type Reply struct {
+	Status int
 	Body   []byte
 	Header http.Header
 }
@@ -104,7 +105,7 @@ func (c *Client) Do(ctx context.Context, r Request) (Reply, error) {
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		return Reply{}, c.mapStatus(res.StatusCode, body)
 	}
-	return Reply{Body: body, Header: res.Header}, nil
+	return Reply{Status: res.StatusCode, Body: body, Header: res.Header}, nil
 }
 
 // JSON sends the request and decodes a 2xx reply into out.
@@ -154,7 +155,7 @@ func (c *Client) build(ctx context.Context, r Request) (*http.Request, error) {
 
 // mapStatus turns a failed upstream reply into the error the caller gets.
 func (c *Client) mapStatus(status int, body []byte) *httperror.Error {
-	if !passed[status] && (!c.forward || status < 400 || status > 499) {
+	if !passed[status] && (!c.forward || status < 400) {
 		return c.failed(fmt.Sprintf("answered %d", status))
 	}
 	var parsed httperror.Response
