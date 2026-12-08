@@ -66,6 +66,14 @@ func (c Caller) event(action, target string, id uuid.UUID) audit.Event {
 	return audit.App(c.AppID, c.Actor, action, target, id.String())
 }
 
+// consoleUser returns the console user behind a change only a person in the console may make, and refuses an API key.
+func (c Caller) consoleUser() (uuid.UUID, error) {
+	if c.UserID == nil {
+		return uuid.Nil, httperror.Forbidden("only a signed-in console user can do this")
+	}
+	return *c.UserID, nil
+}
+
 // lockAgentForKeys locks an agent so it cannot be retired while a key is made for it, and refuses a missing or retired one.
 func lockAgentForKeys(ctx context.Context, tx bun.IDB, appID int, agentID uuid.UUID) error {
 	agent, err := findRow[model.Agent](ctx, tx, appID, agentID, true)

@@ -251,6 +251,19 @@ func (w *Wallet) Validate() error {
 	return errors.Join(errs...)
 }
 
+// MCP holds where the MCP server's trading tools reach routing, which they call with the caller's own API key.
+type MCP struct {
+	RoutingURL string `env:"MCP_ROUTING_URL" envDefault:"http://localhost:8080"`
+}
+
+// Validate checks that the routing address for the trading tools is set and is https, or http on localhost.
+func (m *MCP) Validate() error {
+	if m.RoutingURL == "" {
+		return errors.New("MCP_ROUTING_URL must not be empty")
+	}
+	return checkServiceURL("MCP_ROUTING_URL", m.RoutingURL)
+}
+
 // MarketPolicy holds how new markets are checked against app policies and how many notices an app gets.
 type MarketPolicy struct {
 	WatchDays        int           `env:"MARKET_POLICY_WATCH_DAYS" envDefault:"7"`
@@ -297,6 +310,7 @@ type Config struct {
 	Webhooks  Webhooks
 	Sync      MarketSync
 	Wallet    Wallet
+	MCP       MCP
 	Policy    MarketPolicy
 	APILog    APILog
 	Abuse     abuse.Settings
@@ -310,7 +324,7 @@ type validator interface {
 // Load reads all settings from the environment and checks that each section is valid.
 func Load() (Config, error) {
 	var cfg Config
-	if err := load(&cfg.Server, &cfg.Postgres, &cfg.Auth, &cfg.Console, &cfg.Stytch, &cfg.Secrets, &cfg.Bootstrap, &cfg.Webhooks, &cfg.Sync, &cfg.Wallet, &cfg.Policy, &cfg.APILog, &cfg.Abuse); err != nil {
+	if err := load(&cfg.Server, &cfg.Postgres, &cfg.Auth, &cfg.Console, &cfg.Stytch, &cfg.Secrets, &cfg.Bootstrap, &cfg.Webhooks, &cfg.Sync, &cfg.Wallet, &cfg.MCP, &cfg.Policy, &cfg.APILog, &cfg.Abuse); err != nil {
 		return cfg, err
 	}
 	if err := cfg.requireRouting(); err != nil {

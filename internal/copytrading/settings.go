@@ -19,6 +19,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/uptrace/bun"
 
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
@@ -136,6 +137,7 @@ func newSettings(who caller, req settingsRequest) (model.CopySettings, error) {
 	row := model.CopySettings{
 		AppID:             who.appID,
 		ChangedBy:         who.userID,
+		ChangedByActor:    authn.ActorText(who.actor),
 		PerformanceFeePct: *req.PerformanceFeePct,
 		TraderSharePct:    *req.TraderSharePct,
 		SubscriptionUSD:   req.SubscriptionUSD,
@@ -216,7 +218,7 @@ func sameTerms(latest, next model.CopySettings, scheduled bool) (bool, error) {
 	if !scheduled && latest.EffectiveAt.After(store.Now()) {
 		return false, nil
 	}
-	next.Version, next.EffectiveAt, next.ChangedBy, next.CreatedAt = latest.Version, latest.EffectiveAt, latest.ChangedBy, latest.CreatedAt
+	next.Version, next.EffectiveAt, next.ChangedBy, next.ChangedByActor, next.CreatedAt = latest.Version, latest.EffectiveAt, latest.ChangedBy, latest.ChangedByActor, latest.CreatedAt
 	old, err := json.Marshal(toSettingsResponse(latest))
 	if err != nil {
 		return false, fmt.Errorf("copytrading: comparing settings: %w", err)

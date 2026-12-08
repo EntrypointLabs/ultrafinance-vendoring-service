@@ -564,13 +564,14 @@ func newServer(t *testing.T, f *fixture) server {
 	return server{fixture: f, engine: engine, signer: signer, app: app, path: path}
 }
 
-// session gives a new member of the organization the role and returns their session token.
+// session gives a new member of the organization the role and returns their session token, second factor checked.
 func (s server) session(t *testing.T, role string) string {
 	t.Helper()
 	user := testdb.ConsoleUser(t, s.db)
 	testdb.Member(t, s.db, s.org, user, role)
 	token := authn.SessionTokenPrefix + secret.Token(32)
-	row := model.ConsoleSession{ID: store.NewID(), ConsoleUserID: user.ID, TokenHash: secret.Hash(token), ExpiresAt: time.Now().Add(time.Hour)}
+	now := time.Now()
+	row := model.ConsoleSession{ID: store.NewID(), ConsoleUserID: user.ID, TokenHash: secret.Hash(token), ExpiresAt: now.Add(time.Hour), MFASatisfiedAt: &now}
 	_, err := s.db.NewInsert().Model(&row).Exec(s.ctx)
 	require.NoError(t, err)
 	return token

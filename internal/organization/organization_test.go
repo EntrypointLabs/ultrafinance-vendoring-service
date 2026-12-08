@@ -562,7 +562,10 @@ func TestSSOConnectionLifecycle(t *testing.T) {
 	s := newServer(t)
 	org := s.business(t)
 	owner := s.seat(t, org, authn.RoleOwner)
+	admin := s.seat(t, org, authn.RoleAdmin)
 	path, body := orgPath(org, "/sso-connections"), validSSO(t)
+	require.Equal(t, http.StatusForbidden, s.do(t, http.MethodGet, path, admin.mfa, nil).Code, "only owners list connections")
+	require.Equal(t, http.StatusOK, s.do(t, http.MethodGet, path, owner.token, nil).Code)
 
 	plain, forged, oidc, eager, foreign, public := body, body, body, body, body, body
 	plain.SSOURL, forged.Certificate, oidc.Protocol, eager.Enforced = "http://idp.example.com/sso", "not a certificate", idp.ProtocolOIDC, true

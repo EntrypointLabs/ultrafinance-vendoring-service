@@ -1,6 +1,6 @@
-// The read-only referral tools the MCP server offers: the settings in force, and listing or reading codes and
-// referrals. Each needs a secret key with the referral:read scope, like the matching REST routes, and runs the
-// same service and filters in process.
+// The referral tools the MCP server offers: the settings in force, and listing or reading codes and referrals with a
+// secret key and referral:read, and approving a referral with a live secret server key and referral:write. Each
+// runs the same service and filters in process.
 
 package referral
 
@@ -8,13 +8,14 @@ import (
 	"context"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
+	"github.com/google/uuid"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/mcp"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 )
 
-// Tools returns the read-only referral tools for the MCP server.
+// Tools returns the referral tools for the MCP server.
 func Tools(d httpapi.Deps) []mcp.Tool {
 	h := &handler{d: d, svc: &service{db: d.DB.DB}}
 	tool := func(name, description string, params []mcp.Param, call func(ctx context.Context, app model.App, args mcp.Args) (any, error)) mcp.Tool {
@@ -62,6 +63,11 @@ func Tools(d httpapi.Deps) []mcp.Tool {
 					return nil, err
 				}
 				row, err := h.svc.referral(ctx, app.AppID, id)
+				return toReferralResponse(row), err
+			}),
+		mcp.OnID("approve_referral", "Lets a referral that waits in review count from now on; approving an active referral changes nothing.", apikey.ScopeReferralWrite, referralParam, nil,
+			func(ctx context.Context, app model.App, id uuid.UUID, _ mcp.Args) (referralResponse, error) {
+				row, err := h.svc.approve(ctx, caller{appID: app.AppID, actor: mcp.Actor(ctx)}, id)
 				return toReferralResponse(row), err
 			}),
 	}

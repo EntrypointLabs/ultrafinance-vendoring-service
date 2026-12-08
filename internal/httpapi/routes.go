@@ -1,7 +1,7 @@
-// Builds one router per kind of caller and hands them to each module. Every group runs a rate limit by address, the
-// lockout, a timeout and a body limit, then its sign-in guard and a rate limit by caller; narrower groups add the seat,
-// app and staff checks, and Deps hooks run first on /v1. Also serves health, readiness, liveness, the API reference and,
-// when this service signs tokens, its public keys.
+// One router per kind of caller, handed to each module. Every group runs a rate limit by address, the lockout (not
+// KeyCheck, whose 401s are about a key another service passed on), a timeout and a body limit, then its sign-in guard
+// and a rate limit by caller; narrower groups add seat, app and staff checks, and Deps hooks run first on /v1. Also
+// serves health, readiness, liveness, the API reference and, when this service signs tokens, its public keys.
 
 package httpapi
 
@@ -56,6 +56,7 @@ type Routes struct {
 	AdminApp  gin.IRouter
 	AdminData gin.IRouter
 	Internal  gin.IRouter
+	KeyCheck  gin.IRouter
 	Guards    *authn.Guards
 }
 
@@ -96,6 +97,7 @@ func Register(r gin.IRouter, d Deps, g *authn.Guards, spec string, modules ...Mo
 		AdminApp:  admin.Group("/apps/:"+authn.AppParam, g.StaffApp()),
 		AdminData: admin.Group("/apps/:"+authn.AppParam+"/data", g.Grant(authn.GrantRead)),
 		Internal:  r.Group("/internal/v1", append(common, g.Service(ScopeInternalRead), limit)...),
+		KeyCheck:  r.Group("/internal/v1", g.RateLimit(), Timeout(d.Cfg.Server.RequestTimeout), BodyLimit(d.Cfg.Server.MaxBodyBytes), g.Service(ScopeInternalRead), limit),
 		Guards:    g,
 	}
 	for _, module := range modules {

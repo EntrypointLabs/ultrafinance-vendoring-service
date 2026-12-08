@@ -48,7 +48,8 @@ type settingsRequest struct {
 type settingsResponse struct {
 	Version           int              `json:"version"`
 	EffectiveAt       time.Time        `json:"effective_at"`
-	ChangedBy         uuid.UUID        `json:"changed_by"`
+	ChangedBy         *uuid.UUID       `json:"changed_by"`
+	ChangedByActor    *string          `json:"changed_by_actor"`
 	PerformanceFeePct decimal.Decimal  `json:"performance_fee_pct" swaggertype:"string"`
 	TraderSharePct    decimal.Decimal  `json:"trader_share_pct" swaggertype:"string"`
 	SubscriptionUSD   decimal.Decimal  `json:"subscription_usd" swaggertype:"string"`
@@ -178,6 +179,7 @@ func toSettingsResponse(s model.CopySettings) settingsResponse {
 		Version:           s.Version,
 		EffectiveAt:       s.EffectiveAt,
 		ChangedBy:         s.ChangedBy,
+		ChangedByActor:    s.ChangedByActor,
 		PerformanceFeePct: s.PerformanceFeePct,
 		TraderSharePct:    s.TraderSharePct,
 		SubscriptionUSD:   s.SubscriptionUSD,

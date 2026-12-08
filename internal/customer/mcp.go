@@ -1,5 +1,5 @@
-// The read-only customer tools the MCP server offers: list the app's customers and read one. Each needs the
-// customers:read scope, like the matching REST routes, and runs the same service and filters in process.
+// The customer tools the MCP server offers: list the app's customers and read one with customers:read, and set a
+// customer's risk state with a live secret server key and customers:write. Each runs the same service in process.
 
 package customer
 
@@ -7,13 +7,14 @@ import (
 	"context"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
+	"github.com/google/uuid"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/mcp"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 )
 
-// Tools returns the read-only customer tools for the MCP server.
+// Tools returns the customer tools for the MCP server.
 func Tools(d httpapi.Deps) []mcp.Tool {
 	h := handler{d: d, svc: NewService(d.DB.DB, d.Cfg.Secrets)}
 	filters := []mcp.Param{
@@ -49,5 +50,14 @@ func Tools(d httpapi.Deps) []mcp.Tool {
 				return toView(row), err
 			},
 		},
+		mcp.OnID("set_customer_risk_state", "Sets a customer's risk state to clear, review or blocked and records the reason; setting the current state changes nothing.", apikey.ScopeCustomersWrite, customerParam,
+			[]mcp.Param{
+				{Name: "risk_state", Description: "The new risk state", Required: true, Enum: []string{riskClear, riskReview, riskBlocked}},
+				{Name: "reason", Description: "Why, at most 500 bytes", Required: true},
+			},
+			func(ctx context.Context, app model.App, id uuid.UUID, args mcp.Args) (CustomerView, error) {
+				row, err := h.svc.SetRiskState(ctx, app, mcp.Actor(ctx), id, RiskStateRequest{RiskState: args.Query("risk_state"), Reason: args.Query("reason")})
+				return toView(row), err
+			}),
 	}
 }

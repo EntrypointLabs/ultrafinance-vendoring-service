@@ -22,13 +22,13 @@ type handler struct {
 	svc *service
 }
 
-// callerOf returns the signed-in console user behind the request.
+// callerOf returns whoever sent the request: a signed-in console user, or an API key with no user.
 func callerOf(c *gin.Context) (caller, error) {
-	u, ok := authn.Console(c)
-	if !ok {
+	actor := authn.Actor(c)
+	if actor.ID == "" {
 		return caller{}, httperror.Unauthorized("unauthorized")
 	}
-	return caller{actor: authn.Actor(c), userID: u.User.ID}, nil
+	return caller{actor: actor, userID: authn.ConsoleUserID(c)}, nil
 }
 
 // appOf returns the app named in the URL, already checked to belong to the caller's organization.
@@ -254,4 +254,59 @@ func (h *handler) resumeSigning(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, newAppResponse(out))
+}
+
+// keyGetApp answers GET /v1/app for an API key with the same rules as the console route.
+// @Summary Get an app
+// @Description Returns one app of the organization, including whether its signing is paused. With an API key it needs a secret key with the apps:read scope.
+// @Tags apps
+// @Produce json
+// @Success 200 {object} appResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the apps:read scope"
+// @Failure 404 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/app [get]
+func (h *handler) keyGetApp(c *gin.Context) {
+	h.getApp(c)
+}
+
+// keyUpdateApp answers PATCH /v1/app for an API key with the same rules as the console route.
+// @Summary Update an app
+// @Description Changes the app's name. Status, slug and Privy ids cannot be changed here. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags apps
+// @Accept json
+// @Produce json
+// @Param request body updateAppRequest true "Fields to change"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} appResponse
+// @Failure 400 {object} httperror.Response
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the apps:write scope"
+// @Failure 404 {object} httperror.Response
+// @Failure 409 {object} httperror.Response "The app is closed"
+// @Security APIKeyAuth
+// @Router /v1/app [patch]
+func (h *handler) keyUpdateApp(c *gin.Context) {
+	h.updateApp(c)
+}
+
+// keyPauseSigning answers POST /v1/app/signing/pause for an API key with the same rules as the console route.
+// @Summary Pause signing
+// @Description Kill switch: stops all signing for the app and records who paused it and why. Pausing an app that is already paused succeeds and changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags apps
+// @Accept json
+// @Produce json
+// @Param request body pauseRequest true "Why signing is being paused"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} appResponse
+// @Failure 400 {object} httperror.Response
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the apps:write scope"
+// @Failure 404 {object} httperror.Response
+// @Failure 409 {object} httperror.Response "The app is closed"
+// @Security APIKeyAuth
+// @Router /v1/app/signing/pause [post]
+func (h *handler) keyPauseSigning(c *gin.Context) {
+	h.pauseSigning(c)
 }

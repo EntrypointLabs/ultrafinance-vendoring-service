@@ -38,11 +38,7 @@ func (h *handler) who(c *gin.Context) (caller, error) {
 	if !ok {
 		return caller{}, httperror.Unauthorized("unauthorized")
 	}
-	who := caller{appID: app.AppID, actor: authn.Actor(c)}
-	if console, ok := authn.Console(c); ok {
-		who.userID = console.User.ID
-	}
-	return who, nil
+	return caller{appID: app.AppID, actor: authn.Actor(c), userID: authn.ConsoleUserID(c)}, nil
 }
 
 // act runs one change on the row named in the URL and replies with the changed row.

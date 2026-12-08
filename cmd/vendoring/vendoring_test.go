@@ -12,14 +12,17 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
+	"github.com/EntrypointLabs/ultrafinance-kit/postgres"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -31,6 +34,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/idp/idptest"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/marketpolicy"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/marketsync"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/testdb"
 )
@@ -134,6 +138,8 @@ var audited = map[string]string{
 	"PUT /console/v1/organizations/:org_id/apps/:app_id/prediction-venues/:venue":                             "app.prediction_venue_enabled",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/referral-rewards/:reward_id/paid":                    "referral_reward.marked_paid",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/referral-rewards/:reward_id/cancel":                  "referral_reward.cancelled",
+	"POST /console/v1/organizations/:org_id/apps/:app_id/payout-destinations":                                 "payout_destination.created",
+	"DELETE /console/v1/organizations/:org_id/apps/:app_id/payout-destinations/:destination_id":               "payout_destination.removed",
 
 	"PATCH /v1/copy/traders/:trader_id":         "copy_trader.updated",
 	"PATCH /v1/customers/:customer_id":          "customer.updated",
@@ -154,6 +160,65 @@ var audited = map[string]string{
 	"POST /v1/customers/:customer_id/erase":     "customer.erased",
 	"POST /v1/customers/:customer_id/freeze":    "customer.frozen",
 	"POST /v1/customers/:customer_id/unfreeze":  "customer.unfrozen",
+
+	"PATCH /v1/app":                                                "app.updated",
+	"PATCH /v1/webhooks/:webhook_id":                               "webhook_endpoint.updated",
+	"POST /v1/agents/:agent_id/pause":                              "agent.paused",
+	"POST /v1/agents/:agent_id/retire":                             "agent.retired",
+	"POST /v1/agents/pause-all":                                    "agent.paused",
+	"POST /v1/app/signing/pause":                                   "app.signing_paused",
+	"POST /v1/copy/settings":                                       "copy_settings.saved",
+	"POST /v1/copy/traders/:trader_id/approve":                     "copy_trader.approved",
+	"POST /v1/copy/traders/:trader_id/delist":                      "copy_trader.delisted",
+	"POST /v1/copy/traders/:trader_id/pause":                       "copy_trader.paused",
+	"POST /v1/copy/traders/:trader_id/reject":                      "copy_trader.rejected",
+	"POST /v1/copy/traders/:trader_id/resume":                      "copy_trader.resumed",
+	"POST /v1/referral-settings":                                   "referral_settings.saved",
+	"POST /v1/referrals/:referral_id/approve":                      "referral.approved",
+	"POST /v1/tier-limits/:tier":                                   "app.tier_limit_saved",
+	"POST /v1/trading-fee":                                         "app.trading_fee_saved",
+	"POST /v1/webhooks/:webhook_id/delete":                         "webhook_endpoint.deleted",
+	"POST /v1/webhooks/:webhook_id/deliveries/:delivery_id/resend": "webhook_endpoint.delivery_resent",
+	"POST /v1/webhooks/:webhook_id/disable":                        "webhook_endpoint.disabled",
+	"POST /v1/webhooks/:webhook_id/enable":                         "webhook_endpoint.enabled",
+	"POST /v1/webhooks/:webhook_id/test":                           "webhook_endpoint.test_queued",
+	"PUT /v1/capabilities/:capability":                             "app.capability_requested",
+	"PUT /v1/customers/:customer_id/risk-state":                    "customer.risk_state_set",
+	"PUT /v1/market-policy":                                        "app.market_policy_updated",
+	"PUT /v1/markets/:market_id":                                   "app.market_updated",
+	"PUT /v1/prediction-venues/:venue":                             "app.prediction_venue_enabled",
+	"PUT /v1/products/:product":                                    "app.product_enabled",
+}
+
+// settingsWrites are the API key routes that change the app's everyday settings, which only a live secret server key may call.
+var settingsWrites = []string{
+	"PATCH /v1/app",
+	"PATCH /v1/webhooks/:webhook_id",
+	"POST /v1/agents/:agent_id/pause",
+	"POST /v1/agents/:agent_id/retire",
+	"POST /v1/agents/pause-all",
+	"POST /v1/app/signing/pause",
+	"POST /v1/copy/settings",
+	"POST /v1/copy/traders/:trader_id/approve",
+	"POST /v1/copy/traders/:trader_id/delist",
+	"POST /v1/copy/traders/:trader_id/pause",
+	"POST /v1/copy/traders/:trader_id/reject",
+	"POST /v1/copy/traders/:trader_id/resume",
+	"POST /v1/referral-settings",
+	"POST /v1/referrals/:referral_id/approve",
+	"POST /v1/tier-limits/:tier",
+	"POST /v1/trading-fee",
+	"POST /v1/webhooks/:webhook_id/delete",
+	"POST /v1/webhooks/:webhook_id/deliveries/:delivery_id/resend",
+	"POST /v1/webhooks/:webhook_id/disable",
+	"POST /v1/webhooks/:webhook_id/enable",
+	"POST /v1/webhooks/:webhook_id/test",
+	"PUT /v1/capabilities/:capability",
+	"PUT /v1/customers/:customer_id/risk-state",
+	"PUT /v1/market-policy",
+	"PUT /v1/markets/:market_id",
+	"PUT /v1/prediction-venues/:venue",
+	"PUT /v1/products/:product",
 }
 
 // unaudited names each changing route that writes no audit event, with the reason that was reviewed.
@@ -165,15 +230,21 @@ var unaudited = map[string]string{
 	"POST /console/v1/mfa/verify":           "marks the caller's own session as second-factor checked; a wrong code is a security.mfa_failed event and a recovery code is console_mfa.recovery_code_used",
 	"POST /console/v1/passkeys/begin":       "only returns a passkey challenge; the passkey is added and audited at finish",
 	"POST /console/v1/session/organization": "chooses which organization the caller's own session shows; no data or permission changes",
-	"POST /v1/mcp":                          "MCP JSON-RPC endpoint whose tools only read data; nothing is changed",
+	"POST /v1/mcp":                          "MCP JSON-RPC endpoint; each settings tool records its own audit event through the same service as its REST route, and place_order and cancel_order only call routing with the caller's own key, where the order is recorded",
+	"POST /internal/v1/api-keys/verify":     "read-only key check for routing; only the key's last use is touched and an address or website refusal is a security.access_denied event",
 	"DELETE /v1/mcp":                        "always answers 405 Method Not Allowed; nothing is changed",
 }
 
-// engine builds the real routes of every module on a test database.
+// engine builds the real routes of every module on a fresh test database.
 func engine(t *testing.T) *gin.Engine {
 	t.Helper()
+	return engineOn(t, testdb.New(t))
+}
+
+// engineOn builds the real routes of every module on the given test database.
+func engineOn(t *testing.T, db *postgres.DB) *gin.Engine {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
-	db := testdb.New(t)
 	sealer, err := secret.NewLocalSealer(base64.StdEncoding.EncodeToString([]byte(uuid.NewString()[:32])))
 	require.NoError(t, err)
 	cfg := config.Config{Console: config.Console{
@@ -300,4 +371,61 @@ func TestSharedStoresLiveInPostgres(t *testing.T) {
 		}
 	}
 	require.Equal(t, 3, admitted, "two replicas share one allowance")
+}
+
+// TestSettingsWritesNeedServerKey checks every settings change open to API keys, and the MCP pause_signing tool, refuse agent and test keys, and a live server key needs a retry key on REST.
+func TestSettingsWritesNeedServerKey(t *testing.T) {
+	db := testdb.New(t)
+	e := engineOn(t, db)
+	app := testdb.App(t, db, testdb.Organization(t, db))
+	_, err := db.NewUpdate().Model((*model.App)(nil)).Set("status = ?", "live").Where("app_id = ?", app.AppID).Exec(context.Background())
+	require.NoError(t, err)
+	agent := testdb.Agent(t, db, app)
+	_, server := testdb.APIKey(t, db, app, apikey.KindSecret, "live", nil, apikey.Scopes...)
+	_, test := testdb.APIKey(t, db, app, apikey.KindSecret, "test", nil, apikey.Scopes...)
+	_, agentKey := testdb.APIKey(t, db, app, apikey.KindAgent, "live", &agent.ID, apikey.Scopes...)
+	routes := map[string]bool{}
+	for _, r := range e.Routes() {
+		routes[r.Method+" "+r.Path] = true
+	}
+	param := regexp.MustCompile(`:[a-z_]+`)
+	for _, route := range settingsWrites {
+		require.True(t, routes[route], route)
+		method, path, _ := strings.Cut(route, " ")
+		path = param.ReplaceAllLiteralString(path, uuid.NewString())
+		send := func(token, key string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(method, path, strings.NewReader("{}"))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+token)
+			if key != "" {
+				req.Header.Set(middleware.IdempotencyKeyHeader, key)
+			}
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+			return rec
+		}
+		rec := send(agentKey, uuid.NewString())
+		require.Equal(t, http.StatusForbidden, rec.Code, route)
+		require.Contains(t, rec.Body.String(), authn.CodeServerKeyRequired, route)
+		rec = send(test, uuid.NewString())
+		require.Equal(t, http.StatusForbidden, rec.Code, route)
+		require.Contains(t, rec.Body.String(), authn.CodeTestKeyReadOnly, route)
+		require.Equal(t, http.StatusBadRequest, send(server, "").Code, route)
+	}
+
+	tool := func(token string) string {
+		req := httptest.NewRequest(http.MethodPost, "/v1/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pause_signing","arguments":{"reason":"incident"}}}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		return rec.Body.String()
+	}
+	require.Contains(t, tool(test), authn.CodeTestKeyReadOnly)
+	require.Contains(t, tool(agentKey), authn.CodeServerKeyRequired)
+	require.Contains(t, tool(server), "signing_paused_at")
+	var paused model.App
+	require.NoError(t, db.NewSelect().Model(&paused).Where("app_id = ?", app.AppID).Scan(context.Background()))
+	require.Equal(t, audit.ActorAPIKey, *paused.SigningPausedActorType)
 }

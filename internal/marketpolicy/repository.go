@@ -203,6 +203,7 @@ func savePolicy(ctx context.Context, db bun.IDB, row *model.AppMarketPolicy) err
 		Set("notify_min_liquidity_usd = excluded.notify_min_liquidity_usd").
 		Set("notify_min_open_interest_usd = excluded.notify_min_open_interest_usd").
 		Set("updated_by = excluded.updated_by").
+		Set("updated_by_actor = excluded.updated_by_actor").
 		Set("updated_at = excluded.updated_at").
 		Exec(ctx)
 	return wrap("save policy", err)

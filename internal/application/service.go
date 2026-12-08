@@ -6,12 +6,15 @@ package application
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/EntrypointLabs/ultrafinance-kit/outbox"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/uptrace/bun"
 
@@ -157,11 +160,15 @@ func (s *service) pauseSigning(ctx context.Context, app model.App, by caller, re
 			return nil
 		}
 		now := store.Now()
-		actorType := audit.ActorConsoleUser
+		actorType := by.actor.Type
+		actorID, err := uuid.Parse(by.actor.ID)
+		if err != nil {
+			return fmt.Errorf("application: pause actor id: %w", err)
+		}
 		next := cur
 		next.SigningPausedAt = &now
 		next.SigningPausedActorType = &actorType
-		next.SigningPausedActorID = &by.userID
+		next.SigningPausedActorID = &actorID
 		next.SigningPausedReason = &reason
 		next.UpdatedAt = now
 		if err := s.repo.pauseSigning(ctx, tx, next); err != nil {
@@ -180,6 +187,9 @@ func (s *service) pauseSigning(ctx context.Context, app model.App, by caller, re
 	return out, err
 }
 
+// businessPausers are the actors whose signing pause the business may lift itself: its console users and its API keys.
+var businessPausers = []string{audit.ActorConsoleUser, audit.ActorAPIKey}
+
 // resumeSigning switches the kill switch off; a pause set by platform staff or the system cannot be lifted here.
 func (s *service) resumeSigning(ctx context.Context, app model.App, by caller) (model.App, error) {
 	var out model.App
@@ -195,7 +205,7 @@ func (s *service) resumeSigning(ctx context.Context, app model.App, by caller) (
 		if cur.SigningPausedAt == nil {
 			return nil
 		}
-		if cur.SigningPausedActorType == nil || *cur.SigningPausedActorType != audit.ActorConsoleUser {
+		if cur.SigningPausedActorType == nil || !slices.Contains(businessPausers, *cur.SigningPausedActorType) {
 			return httperror.Forbidden("signing was paused by UltraFinance and only UltraFinance can resume it; contact support")
 		}
 		next := cur

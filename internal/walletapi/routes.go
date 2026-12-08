@@ -1,5 +1,5 @@
-// Wires the wallet-backed routes under an organization's app: reads for any member, and reward writes for
-// operators with a second factor and a retry key.
+// Wires the wallet-backed routes under an organization's app: reads for any member, reward writes for operators,
+// and adding or removing payout destinations for admins, each write with a second factor and a retry key.
 
 package walletapi
 
@@ -9,8 +9,11 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
 )
 
-// rewardParam is the URL parameter naming a referral reward.
-const rewardParam = "reward_id"
+// These are the URL parameters naming a referral reward and a payout destination.
+const (
+	rewardParam      = "reward_id"
+	destinationParam = "destination_id"
+)
 
 // Register returns the module that adds the wallet-backed routes, reading through read and writing through write.
 func Register(read, write *upstream.Client) httpapi.Module {
@@ -24,5 +27,8 @@ func Register(read, write *upstream.Client) httpapi.Module {
 		reward := r.OrgApp.Group("/referral-rewards/:"+rewardParam, g.Role(authn.RoleOperator), g.MFA(), g.Idempotency())
 		reward.POST("/paid", h.markPaid)
 		reward.POST("/cancel", h.cancelReward)
+		destination := r.OrgApp.Group("/payout-destinations", g.Role(authn.RoleAdmin), g.MFA(), g.Idempotency())
+		destination.POST("", h.addDestination)
+		destination.DELETE("/:"+destinationParam, h.removeDestination)
 	}
 }

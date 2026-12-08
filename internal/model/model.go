@@ -234,6 +234,7 @@ type AppCapability struct {
 	Jurisdictions      []string         `bun:"jurisdictions,array"`
 	EvidenceRef        *string          `bun:"evidence_ref"`
 	RequestedBy        *uuid.UUID       `bun:"requested_by"`
+	RequestedByActor   *string          `bun:"requested_by_actor"`
 	RequestedAt        time.Time        `bun:"requested_at,nullzero,default:now()"`
 	DecidedBy          *uuid.UUID       `bun:"decided_by"`
 	DecidedAt          *time.Time       `bun:"decided_at"`
@@ -246,25 +247,27 @@ type AppCapability struct {
 type AppProduct struct {
 	bun.BaseModel `bun:"table:app_product,alias:app_product"`
 
-	AppID     int        `bun:"app_id,pk"`
-	Product   string     `bun:"product,pk"`
-	Enabled   bool       `bun:"enabled"`
-	EnabledAt *time.Time `bun:"enabled_at"`
-	EnabledBy *uuid.UUID `bun:"enabled_by"`
-	CreatedAt time.Time  `bun:"created_at,nullzero,default:now()"`
-	UpdatedAt time.Time  `bun:"updated_at,nullzero,default:now()"`
+	AppID          int        `bun:"app_id,pk"`
+	Product        string     `bun:"product,pk"`
+	Enabled        bool       `bun:"enabled"`
+	EnabledAt      *time.Time `bun:"enabled_at"`
+	EnabledBy      *uuid.UUID `bun:"enabled_by"`
+	EnabledByActor *string    `bun:"enabled_by_actor"`
+	CreatedAt      time.Time  `bun:"created_at,nullzero,default:now()"`
+	UpdatedAt      time.Time  `bun:"updated_at,nullzero,default:now()"`
 }
 
 // AppPredictionVenue is one row of the app_prediction_venue table: whether the business has one prediction venue switched on for its app.
 type AppPredictionVenue struct {
 	bun.BaseModel `bun:"table:app_prediction_venue,alias:app_prediction_venue"`
 
-	AppID     int        `bun:"app_id,pk"`
-	Venue     string     `bun:"venue,pk"`
-	Enabled   bool       `bun:"enabled"`
-	UpdatedBy *uuid.UUID `bun:"updated_by"`
-	CreatedAt time.Time  `bun:"created_at,nullzero,default:now()"`
-	UpdatedAt time.Time  `bun:"updated_at,nullzero,default:now()"`
+	AppID          int        `bun:"app_id,pk"`
+	Venue          string     `bun:"venue,pk"`
+	Enabled        bool       `bun:"enabled"`
+	UpdatedBy      *uuid.UUID `bun:"updated_by"`
+	UpdatedByActor *string    `bun:"updated_by_actor"`
+	CreatedAt      time.Time  `bun:"created_at,nullzero,default:now()"`
+	UpdatedAt      time.Time  `bun:"updated_at,nullzero,default:now()"`
 }
 
 // These say who owns a market's status and leverage: the catalog sync, or staff, whose writes the sync never changes.
@@ -358,6 +361,7 @@ type AppMarketPolicy struct {
 	NotifyMinLiquidityUSD    *decimal.Decimal `bun:"notify_min_liquidity_usd"`
 	NotifyMinOpenInterestUSD *decimal.Decimal `bun:"notify_min_open_interest_usd"`
 	UpdatedBy                *uuid.UUID       `bun:"updated_by"`
+	UpdatedByActor           *string          `bun:"updated_by_actor"`
 	CreatedAt                time.Time        `bun:"created_at,nullzero,default:now()"`
 	UpdatedAt                time.Time        `bun:"updated_at,nullzero,default:now()"`
 }
@@ -403,7 +407,8 @@ type TierLimit struct {
 	MaxLeverage             *decimal.Decimal `bun:"max_leverage"`
 	WithdrawalCooldownHours int              `bun:"withdrawal_cooldown_hours"`
 	EffectiveAt             time.Time        `bun:"effective_at,nullzero,default:now()"`
-	ChangedBy               uuid.UUID        `bun:"changed_by"`
+	ChangedBy               *uuid.UUID       `bun:"changed_by"`
+	ChangedByActor          *string          `bun:"changed_by_actor"`
 	CreatedAt               time.Time        `bun:"created_at,nullzero,default:now()"`
 }
 
@@ -529,7 +534,8 @@ type CopySettings struct {
 	AppID             int              `bun:"app_id,pk"`
 	Version           int              `bun:"version,pk"`
 	EffectiveAt       time.Time        `bun:"effective_at,nullzero,default:now()"`
-	ChangedBy         uuid.UUID        `bun:"changed_by"`
+	ChangedBy         *uuid.UUID       `bun:"changed_by"`
+	ChangedByActor    *string          `bun:"changed_by_actor"`
 	PerformanceFeePct decimal.Decimal  `bun:"performance_fee_pct"`
 	TraderSharePct    decimal.Decimal  `bun:"trader_share_pct"`
 	SubscriptionUSD   decimal.Decimal  `bun:"subscription_usd"`
@@ -645,13 +651,14 @@ type UsageMeter struct {
 type AppTradingFee struct {
 	bun.BaseModel `bun:"table:app_trading_fee,alias:app_trading_fee"`
 
-	AppID           int       `bun:"app_id,pk"`
-	Version         int       `bun:"version,pk"`
-	EffectiveAt     time.Time `bun:"effective_at,nullzero,default:now()"`
-	ChangedBy       uuid.UUID `bun:"changed_by"`
-	PerpFeeTenthBps int       `bun:"perp_fee_tenth_bps"`
-	SpotFeeTenthBps int       `bun:"spot_fee_tenth_bps"`
-	CreatedAt       time.Time `bun:"created_at,nullzero,default:now()"`
+	AppID           int        `bun:"app_id,pk"`
+	Version         int        `bun:"version,pk"`
+	EffectiveAt     time.Time  `bun:"effective_at,nullzero,default:now()"`
+	ChangedBy       *uuid.UUID `bun:"changed_by"`
+	ChangedByActor  *string    `bun:"changed_by_actor"`
+	PerpFeeTenthBps int        `bun:"perp_fee_tenth_bps"`
+	SpotFeeTenthBps int        `bun:"spot_fee_tenth_bps"`
+	CreatedAt       time.Time  `bun:"created_at,nullzero,default:now()"`
 }
 
 // ReferralSettings is one row of the referral_settings table: one saved version of the business's referral rules.
@@ -661,7 +668,8 @@ type ReferralSettings struct {
 	AppID               int              `bun:"app_id,pk"`
 	Version             int              `bun:"version,pk"`
 	EffectiveAt         time.Time        `bun:"effective_at,nullzero,default:now()"`
-	ChangedBy           uuid.UUID        `bun:"changed_by"`
+	ChangedBy           *uuid.UUID       `bun:"changed_by"`
+	ChangedByActor      *string          `bun:"changed_by_actor"`
 	Enabled             bool             `bun:"enabled"`
 	PayoutMode          string           `bun:"payout_mode"`
 	HoldDays            int              `bun:"hold_days"`

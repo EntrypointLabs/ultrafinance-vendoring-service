@@ -53,7 +53,7 @@ func TestRowsRoundTrip(t *testing.T) {
 	require.Equal(t, []byte{1, 2, 3}, got.SecretHash)
 
 	limit := decimal.RequireFromString("2500.50")
-	tier := model.TierLimit{AppID: app.AppID, ID: store.NewID(), Tier: 1, Version: 1, Name: "basic", DepositLimitUSDDay: &limit, ChangedBy: user.ID}
+	tier := model.TierLimit{AppID: app.AppID, ID: store.NewID(), Tier: 1, Version: 1, Name: "basic", DepositLimitUSDDay: &limit, ChangedBy: &user.ID}
 	_, err = db.NewInsert().Model(&tier).Returning("*").Exec(ctx)
 	require.NoError(t, err)
 	var gotTier model.TierLimit

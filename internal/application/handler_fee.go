@@ -35,13 +35,13 @@ func (h *handler) getTradingFee(c *gin.Context) {
 
 // apiGetTradingFee replies with the app's trading fee in force for the business's servers.
 // @Summary Get the trading fee in force
-// @Description Returns the trading fee customers of the app pay on each trade now, in tenths of a basis point (10 is 0.01%). A referred customer may pay less while the referral settings give them a discount. Needs a secret key with the referral:read scope.
+// @Description Returns the trading fee customers of the app pay on each trade now, in tenths of a basis point (10 is 0.01%). A referred customer may pay less while the referral settings give them a discount. Needs a secret key with the apps:read scope.
 // @Tags trading fee
 // @Produce json
 // @Security APIKeyAuth
 // @Success 200 {object} tradingFeeResponse
 // @Failure 401 {object} httperror.Response "Missing or invalid API key"
-// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the referral:read scope"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the apps:read scope"
 // @Failure 404 {object} httperror.Response "No fee saved yet"
 // @Failure 429 {object} httperror.Response "Rate limit exceeded"
 // @Failure 500 {object} httperror.Response "Internal error"
@@ -145,4 +145,48 @@ func (h *handler) saveTradingFee(c *gin.Context) {
 		return
 	}
 	c.JSON(httpapi.CreatedStatus(created), newTradingFeeResponse(row))
+}
+
+// keyListTradingFeeVersions answers GET /v1/trading-fee/versions for an API key with the same rules as the console route.
+// @Summary List trading fee versions
+// @Description Returns every saved trading fee version from the highest down, including versions that have not taken effect yet. Pass the returned next value as before_version to read the following page. With an API key it needs a secret key with the apps:read scope.
+// @Tags trading fee
+// @Produce json
+// @Security APIKeyAuth
+// @Param limit query int false "Page size, 1 to 200 (default 50)"
+// @Param before_version query int false "Only versions below this one"
+// @Success 200 {object} httpapi.List[application.tradingFeeResponse]
+// @Failure 400 {object} httperror.Response "Invalid limit or before_version"
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the apps:read scope"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /v1/trading-fee/versions [get]
+func (h *handler) keyListTradingFeeVersions(c *gin.Context) {
+	h.listTradingFeeVersions(c)
+}
+
+// keySaveTradingFee answers POST /v1/trading-fee for an API key with the same rules as the console route.
+// @Summary Save the trading fee
+// @Description Saves the fee customers pay on each trade as a new immutable version. Fees are Hyperliquid builder fees in tenths of a basis point: perps 0 to 100 (at most 0.1%), spot 0 to 1000 (at most 1%). Leave effective_at out to apply the fee now. The change is audited, sends the app. Saving the fee already in place returns that version with 200 and adds nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags trading fee
+// @Accept json
+// @Produce json
+// @Security APIKeyAuth
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Param request body tradingFeeRequest true "The new fee"
+// @Success 201 {object} tradingFeeResponse "New version saved"
+// @Success 200 {object} tradingFeeResponse "Nothing changed; the latest version is returned"
+// @Failure 400 {object} httperror.Response "Invalid input, or a fee outside its range"
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the apps:write scope"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 409 {object} httperror.Response "The app is closed, or the Idempotency-Key is still running"
+// @Failure 422 {object} httperror.Response "effective_at is in the past"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /v1/trading-fee [post]
+func (h *handler) keySaveTradingFee(c *gin.Context) {
+	h.saveTradingFee(c)
 }

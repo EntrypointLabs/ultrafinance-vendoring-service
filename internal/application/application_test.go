@@ -247,7 +247,7 @@ func appRoutes(market model.Market) []route {
 // TestAppLifecycle creates an app with retries and a slug clash, renames it, and pages the list.
 func TestAppLifecycle(t *testing.T) {
 	w := newWorld(t)
-	admin := w.signIn(t, authn.RoleAdmin, false)
+	admin := w.signIn(t, authn.RoleAdmin, true)
 	viewer := w.signIn(t, authn.RoleViewer, false)
 	body := map[string]any{"name": "Web App", "slug": "web-app"}
 
@@ -462,31 +462,62 @@ func TestTradingFee(t *testing.T) {
 	require.Equal(t, float64(1), items(page)[0]["version"])
 	w.must(t, http.StatusBadRequest, http.MethodGet, path+"/versions?before_version=x", viewer, "", nil)
 
-	readKey := w.apiKey(t, apikey.ScopeReferralRead)
-	noScope := w.apiKey(t, apikey.ScopeCustomersRead)
+	_, readKey := testdb.APIKey(t, w.db, w.app, apikey.KindSecret, "test", nil, apikey.ScopeAppsRead)
+	_, noScope := testdb.APIKey(t, w.db, w.app, apikey.KindSecret, "live", nil, apikey.ScopeReferralRead)
 	viaAPI := w.must(t, http.StatusOK, http.MethodGet, "/v1/trading-fee", readKey, "", nil)
 	require.Equal(t, float64(100), viaAPI["spot_fee_tenth_bps"])
 	w.must(t, http.StatusForbidden, http.MethodGet, "/v1/trading-fee", noScope, "", nil)
 }
 
-// apiKey creates a secret API key with the given scopes for the world's app and returns the token a caller sends.
-func (w world) apiKey(t *testing.T, scopes ...string) string {
-	t.Helper()
-	user := testdb.ConsoleUser(t, w.db)
-	keySecret := secret.Token(40)
-	key := model.APIKey{
-		AppID: w.app.AppID, ID: store.NewID(), Kind: apikey.KindSecret, Label: "test", Scopes: scopes, CreatedBy: user.ID,
-		KeyID: "uf_sk_test_" + secret.Token(20), SecretHash: secret.Hash(keySecret),
-	}
-	_, err := w.db.NewInsert().Model(&key).Exec(context.Background())
+// TestSettingsWithAPIKey checks a live secret server key reads and changes the app's settings with a retry key and is recorded as the actor, while agent, publishable and test keys and keys without the scope are refused.
+func TestSettingsWithAPIKey(t *testing.T) {
+	w := newWorld(t)
+	_, err := w.db.NewUpdate().Model((*model.App)(nil)).Set("status = ?", "live").Where("app_id = ?", w.app.AppID).Exec(context.Background())
 	require.NoError(t, err)
-	return key.KeyID + "." + keySecret
+	agent := testdb.Agent(t, w.db, w.app)
+	server, serverToken := testdb.APIKey(t, w.db, w.app, apikey.KindSecret, "live", nil, apikey.ScopeAppsRead, apikey.ScopeAppsWrite)
+	_, testToken := testdb.APIKey(t, w.db, w.app, apikey.KindSecret, "test", nil, apikey.ScopeAppsRead, apikey.ScopeAppsWrite)
+	_, agentToken := testdb.APIKey(t, w.db, w.app, apikey.KindAgent, "live", &agent.ID, apikey.ScopeAppsRead, apikey.ScopeAppsWrite)
+	_, readOnly := testdb.APIKey(t, w.db, w.app, apikey.KindSecret, "live", nil, apikey.ScopeAppsRead)
+	_, publishable := testdb.APIKey(t, w.db, w.app, apikey.KindPublishable, "live", nil, apikey.ScopeMarketsRead)
+	fee := map[string]any{"perp_fee_tenth_bps": 10, "spot_fee_tenth_bps": 20}
+	code := func(reply map[string]any) string { return reply["error"].(map[string]any)["code"].(string) }
+
+	require.Equal(t, w.app.PublicID.String(), w.must(t, http.StatusOK, http.MethodGet, "/v1/app", testToken, "", nil)["id"])
+	w.must(t, http.StatusOK, http.MethodGet, "/v1/tier-limits", agentToken, "", nil)
+	w.must(t, http.StatusUnauthorized, http.MethodGet, "/v1/app", publishable, "", nil)
+	require.Equal(t, authn.CodeTestKeyReadOnly, code(w.must(t, http.StatusForbidden, http.MethodPost, "/v1/trading-fee", testToken, "k1", fee)))
+	require.Equal(t, authn.CodeServerKeyRequired, code(w.must(t, http.StatusForbidden, http.MethodPost, "/v1/trading-fee", agentToken, "k1", fee)))
+	w.must(t, http.StatusForbidden, http.MethodPost, "/v1/trading-fee", readOnly, "k1", fee)
+	w.must(t, http.StatusBadRequest, http.MethodPost, "/v1/trading-fee", serverToken, "", fee)
+
+	first := w.must(t, http.StatusCreated, http.MethodPost, "/v1/trading-fee", serverToken, "k1", fee)
+	require.Nil(t, first["changed_by"])
+	require.Equal(t, "api_key:"+server.ID.String(), first["changed_by_actor"])
+	require.Equal(t, first, w.must(t, http.StatusCreated, http.MethodPost, "/v1/trading-fee", serverToken, "k1", fee))
+	limits := w.must(t, http.StatusCreated, http.MethodPost, "/v1/tier-limits/1", serverToken, "k2", map[string]any{"name": "Basic"})
+	require.Nil(t, limits["changed_by"])
+	require.Equal(t, "api_key:"+server.ID.String(), limits["changed_by_actor"])
+
+	paused := w.must(t, http.StatusOK, http.MethodPost, "/v1/app/signing/pause", serverToken, "k3", map[string]any{"reason": "incident"})
+	require.NotNil(t, paused["signing_paused_at"])
+	w.must(t, http.StatusOK, http.MethodPost, "/v1/app/signing/pause", serverToken, "k4", map[string]any{"reason": "again"})
+	var app model.App
+	require.NoError(t, w.db.NewSelect().Model(&app).Where("app_id = ?", w.app.AppID).Scan(context.Background()))
+	require.Equal(t, audit.ActorAPIKey, *app.SigningPausedActorType)
+	require.Equal(t, server.ID, *app.SigningPausedActorID)
+	resumed := w.must(t, http.StatusOK, http.MethodPost, w.appPath+"/signing/resume", w.signIn(t, authn.RoleAdmin, true), "", nil)
+	require.Nil(t, resumed["signing_paused_at"])
+
+	console := w.must(t, http.StatusCreated, http.MethodPost, w.appPath+"/trading-fee", w.signIn(t, authn.RoleAdmin, true), "c1", map[string]any{"perp_fee_tenth_bps": 11, "spot_fee_tenth_bps": 20})
+	require.NotNil(t, console["changed_by"])
+	require.Contains(t, console["changed_by_actor"], "console_user:")
 }
 
 // TestOfferingLifecycle walks a capability from request to approval, switches its product on, lists a market within both leverage limits, and reopens a rejected request.
 func TestOfferingLifecycle(t *testing.T) {
 	w := newWorld(t)
-	admin := w.signIn(t, authn.RoleAdmin, false)
+	admin := w.signIn(t, authn.RoleAdmin, true)
 	viewer := w.signIn(t, authn.RoleViewer, false)
 	market, delisted := addMarket(t, w.db, "listed"), addMarket(t, w.db, marketDelisted)
 	capability, product := w.appPath+"/capabilities/perps", w.appPath+"/products/perps"
@@ -546,7 +577,7 @@ func TestOfferingLifecycle(t *testing.T) {
 // TestJupiterSpotCatalog checks the Jupiter spot markets the initial schema seeds are listed with routing's exact symbols and can be enabled for an app at leverage 1.
 func TestJupiterSpotCatalog(t *testing.T) {
 	w := newWorld(t)
-	admin := w.signIn(t, authn.RoleAdmin, false)
+	admin := w.signIn(t, authn.RoleAdmin, true)
 	viewer := w.signIn(t, authn.RoleViewer, false)
 	const catalogPath = "/console/v1/markets?venue=jupiter&product=spot&status=listed&limit=200"
 	rows := items(w.must(t, http.StatusOK, http.MethodGet, catalogPath, viewer, "", nil))
@@ -665,6 +696,10 @@ func TestWhoMayCall(t *testing.T) {
 		{name: "operator lists a market", method: http.MethodPut, path: w.appPath + "/markets/" + market.ID.String(), token: operator, body: map[string]any{"enabled": true}, status: http.StatusForbidden},
 		{name: "operator saves limits", method: http.MethodPost, path: w.appPath + "/tier-limits/1", token: operator, key: "a2", body: limits, status: http.StatusForbidden},
 		{name: "admin resumes without a second factor", method: http.MethodPost, path: w.appPath + "/signing/resume", token: admin, status: http.StatusForbidden, code: authn.CodeMFARequired},
+		{name: "admin renames without a second factor", method: http.MethodPatch, path: w.appPath, token: admin, body: map[string]any{"name": "New"}, status: http.StatusForbidden, code: authn.CodeMFARequired},
+		{name: "admin requests a capability without a second factor", method: http.MethodPut, path: w.appPath + "/capabilities/perps", token: admin, status: http.StatusForbidden, code: authn.CodeMFARequired},
+		{name: "admin sets a product without a second factor", method: http.MethodPut, path: w.appPath + "/products/perps", token: admin, body: map[string]any{"enabled": true}, status: http.StatusForbidden, code: authn.CodeMFARequired},
+		{name: "admin lists a market without a second factor", method: http.MethodPut, path: w.appPath + "/markets/" + market.ID.String(), token: admin, body: map[string]any{"enabled": true}, status: http.StatusForbidden, code: authn.CodeMFARequired},
 		{name: "admin saves limits without a second factor", method: http.MethodPost, path: w.appPath + "/tier-limits/1", token: admin, key: "a3", body: limits, status: http.StatusForbidden, code: authn.CodeMFARequired},
 		{name: "admin creates an app without a key", method: http.MethodPost, path: w.orgPath + "/apps", token: admin, body: newApp, status: http.StatusBadRequest},
 		{name: "admin saves limits without a key", method: http.MethodPost, path: w.appPath + "/tier-limits/1", token: adminMFA, body: limits, status: http.StatusBadRequest},

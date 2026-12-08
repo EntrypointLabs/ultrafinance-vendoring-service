@@ -356,3 +356,67 @@ func (h *handler) adminListCodes(c *gin.Context) {
 func (h *handler) adminListReferrals(c *gin.Context) {
 	h.listReferrals(c)
 }
+
+// keyListSettingsVersions answers GET /v1/referral-settings/versions for an API key with the same rules as the console route.
+// @Summary List referral settings versions
+// @Description Returns every saved settings version from the highest down, including versions that have not taken effect yet. Pass the returned next value as before_version to read the following page. With an API key it needs a secret key with the referral:read scope.
+// @Tags referrals
+// @Produce json
+// @Security APIKeyAuth
+// @Param limit query int false "Page size, 1 to 200 (default 50)"
+// @Param before_version query int false "Only versions below this one"
+// @Success 200 {object} httpapi.List[referral.settingsResponse]
+// @Failure 400 {object} httperror.Response "Invalid limit or before_version"
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the referral:read scope"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /v1/referral-settings/versions [get]
+func (h *handler) keyListSettingsVersions(c *gin.Context) {
+	h.listSettingsVersions(c)
+}
+
+// keySaveSettings answers POST /v1/referral-settings for an API key with the same rules as the console route.
+// @Summary Save referral settings
+// @Description Saves the full set of referral rules as a new immutable version; earlier versions are never changed and each referral keeps the version it was made under. A reward left out is switched off. payout_mode auto has UltraFinance pay rewards into the customer's balance, from the app's fee revenue first and then its treasury; business has the app told by webhook so it pays its customers itself. Rewards wait hold_days before they are paid, so the business can cancel them. fee_share_pct is the referrer's share of the trading fee each referee pays, for fee_share_days (left out means for good); referee_discount_pct is taken off that fee for the referee for referee_discount_days. Fixed bonuses go to bonus_recipient (referrer by default). referrer_cap_usd caps what one referrer earns for good; app_monthly_cap_usd caps what the app pays in one calendar month (UTC). Leave effective_at out to apply the settings now. Saving rules identical to the latest version returns that version with 200 and adds nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the referral:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags referrals
+// @Accept json
+// @Produce json
+// @Security APIKeyAuth
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Param request body settingsRequest true "The full settings"
+// @Success 201 {object} settingsResponse "New version saved"
+// @Success 200 {object} settingsResponse "Nothing changed; the latest version is returned"
+// @Failure 400 {object} httperror.Response "Invalid input"
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the referral:write scope"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 409 {object} httperror.Response "Saved by someone else at the same time, or the Idempotency-Key is still running"
+// @Failure 422 {object} httperror.Response "A rule of the settings is broken"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /v1/referral-settings [post]
+func (h *handler) keySaveSettings(c *gin.Context) {
+	h.saveSettings(c)
+}
+
+// keyApproveReferral answers POST /v1/referrals/{referral_id}/approve for an API key with the same rules as the console route.
+// @Summary Approve a referral
+// @Description Moves a referral from review to active, so it earns from now on, and sends referral.linked. Approving a referral that is already active changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the referral:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags referrals
+// @Produce json
+// @Security APIKeyAuth
+// @Param referral_id path string true "Referral id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} referralResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the referral:write scope"
+// @Failure 404 {object} httperror.Response "Unknown app or referral"
+// @Failure 409 {object} httperror.Response "The referral is void, or was changed by someone else at the same time"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /v1/referrals/{referral_id}/approve [post]
+func (h *handler) keyApproveReferral(c *gin.Context) {
+	h.approveReferral(c)
+}

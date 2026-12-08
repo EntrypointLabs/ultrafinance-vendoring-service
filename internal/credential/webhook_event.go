@@ -18,9 +18,9 @@ const (
 
 // TestPingEvent is the payload of a test ping, which is sent as the event's data.
 type TestPingEvent struct {
-	EndpointID uuid.UUID `json:"endpoint_id"`
-	Message    string    `json:"message"`
-	SentBy     uuid.UUID `json:"sent_by"`
+	EndpointID uuid.UUID  `json:"endpoint_id"`
+	Message    string     `json:"message"`
+	SentBy     *uuid.UUID `json:"sent_by"`
 }
 
 // ResendEvent is the payload asking for one more attempt of an earlier event to one endpoint.

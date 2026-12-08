@@ -67,6 +67,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/predictions"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/referral"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/trading"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/walletapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/webhook"
@@ -171,7 +172,7 @@ func modules(sync *marketsync.Syncer, policy *marketpolicy.Worker, up upstreams)
 		marketpolicy.Register(policy),
 		walletapi.Register(up.walletRead, up.walletWrite),
 		predictions.Register(up.routing),
-		mcp.Register(customer.Tools, referral.Tools, copytrading.Tools),
+		mcp.Register(application.Tools, credential.Tools, customer.Tools, referral.Tools, copytrading.Tools, trading.Tools(up.trading)),
 	}
 }
 
@@ -203,14 +204,15 @@ func newMarketSync(cfg config.Config, db *postgres.DB, log *zap.Logger) (*auth.S
 	return tokens, syncer, nil
 }
 
-// upstreams holds the clients the console routes call the wallet and routing services with.
+// upstreams holds the clients the console routes call the wallet and routing services with, and the one the MCP trading tools call routing with.
 type upstreams struct {
 	walletRead  *upstream.Client
 	walletWrite *upstream.Client
 	routing     *upstream.Client
+	trading     *upstream.Client
 }
 
-// newUpstreams builds the wallet and routing clients, each carrying this service's own service token; a service without an address gets a client that answers 503.
+// newUpstreams builds the wallet and routing clients, each carrying this service's own service token, plus the MCP trading client, which carries the caller's own key instead; a service without an address gets a client that answers 503.
 func newUpstreams(cfg config.Config, tokens *auth.Signer) upstreams {
 	client := func(name, baseURL, audience string, scopes ...string) *upstream.Client {
 		if baseURL == "" {
@@ -222,6 +224,7 @@ func newUpstreams(cfg config.Config, tokens *auth.Signer) upstreams {
 		walletRead:  client("wallet", cfg.Wallet.URL, cfg.Wallet.Audience, walletScopeRead),
 		walletWrite: client("wallet", cfg.Wallet.URL, cfg.Wallet.Audience, walletScopeRead, walletScopeWrite),
 		routing:     client("routing", cfg.Sync.RoutingURL, cfg.Sync.RoutingAudience),
+		trading:     upstream.Forwarding("routing", cfg.MCP.RoutingURL, &http.Client{}),
 	}
 }
 
@@ -324,6 +327,9 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, log *zap.Log
 	}()
 	if err := fetcher.FetchOnStartup(ctx); err != nil {
 		return err
+	}
+	if pending := fetcher.Pending(); len(pending) > 0 {
+		log.Warn("service signing keys not reachable yet; they load on first use", zap.Strings("jwks", pending))
 	}
 	go pqtls.Report(ctx, log, fetcher.Upstreams())
 	verifier := auth.NewVerifier(fetcher, auth.WithClockSkew(cfg.Auth.ClockSkew), auth.WithLogger(log))

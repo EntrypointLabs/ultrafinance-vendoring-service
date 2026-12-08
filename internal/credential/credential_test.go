@@ -1,7 +1,7 @@
-// End-to-end tests for agents, API keys and webhook endpoints. Every step is an HTTP request through the real
-// router and sign-in checks on a real Postgres with two tenants. Keys made through the console are then used
-// on a probe route behind the real API key check. Each test walks one full flow and reads the database and
-// the audit trail where it matters: lifecycles, who may call, tenant isolation, safe retries and secrets.
+// End-to-end tests for agents, API keys, webhook endpoints and the internal key check. Every step is an HTTP request
+// through the real router and sign-in checks on a real Postgres with two tenants. Keys made through the console are
+// used on a probe route behind the real API key check and on the key check another service calls. Each test walks
+// one flow and reads the database and audit trail where it matters: lifecycles, access, isolation, retries, secrets.
 
 package credential
 
@@ -18,9 +18,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/EntrypointLabs/ultrafinance-kit/abuse"
 	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
+	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
 	"github.com/EntrypointLabs/ultrafinance-kit/postgres"
 	"github.com/gin-gonic/gin"
@@ -43,6 +45,8 @@ const (
 	probePath       = "/v1/probe"
 	testAudience    = "vendoring-test"
 	testStaffIssuer = "staff-test"
+	testService     = "ultrafinance-routing-service"
+	verifyPath      = "/internal/v1/api-keys/verify"
 	testGrace       = 24 * time.Hour
 )
 
@@ -55,10 +59,11 @@ type tenant struct {
 
 // site is the service's real routes and guards on a fresh database holding two separate tenants.
 type site struct {
-	db     *postgres.DB
-	sealer secret.Sealer
-	engine *gin.Engine
-	a, b   tenant
+	db      *postgres.DB
+	sealer  secret.Sealer
+	engine  *gin.Engine
+	service *auth.Signer
+	a, b    tenant
 }
 
 // call describes one HTTP request made in a test.
@@ -70,7 +75,15 @@ type call struct {
 // newSite builds a fresh database, two tenants and the real router with this package's routes and the probe route.
 func newSite(t *testing.T) site {
 	t.Helper()
+	return newSiteWith(t, abuse.Settings{})
+}
+
+// newSiteWith builds a site whose guards use the given lockout and strict limits.
+func newSiteWith(t *testing.T, limits abuse.Settings) site {
+	t.Helper()
 	db := testdb.New(t)
+	service, err := auth.NewSigner(testService, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)), testService+"-1")
+	require.NoError(t, err)
 	sealer, err := secret.NewLocalSealer(base64.StdEncoding.EncodeToString(make([]byte, 32)))
 	require.NoError(t, err)
 	gin.SetMode(gin.TestMode)
@@ -78,7 +91,7 @@ func newSite(t *testing.T) site {
 	cfg.Server.RequestTimeout = 10 * time.Second
 	cfg.Server.MaxBodyBytes = 1 << 20
 	cfg.Secrets.WebhookSecretGrace = testGrace
-	guards := authn.NewGuards(db.DB, newVerifier(t), authn.Config{
+	guards := authn.NewGuards(db.DB, newVerifier(t, service), authn.Config{
 		Audience:       testAudience,
 		StaffIssuer:    testStaffIssuer,
 		MFAWindow:      15 * time.Minute,
@@ -87,16 +100,19 @@ func newSite(t *testing.T) site {
 		RateLimitBurst: 1000,
 		IdempotencyTTL: time.Hour,
 		KeyStore:       middleware.NewMemoryIdempotencyStore(1000),
+		Abuse:          limits,
 	})
 	deps := httpapi.Deps{DB: db, Log: zap.NewNop(), Sealer: sealer, Cfg: cfg, Errors: httpapi.NewErrorMapper()}
 	engine := gin.New()
 	httpapi.Register(engine, deps, guards, "{}", Register, probe)
-	return site{db: db, sealer: sealer, engine: engine, a: newTenant(t, db), b: newTenant(t, db)}
+	return site{db: db, sealer: sealer, engine: engine, service: service, a: newTenant(t, db), b: newTenant(t, db)}
 }
 
-// newVerifier returns a staff token checker that trusts a local, empty key set, since the guards cannot be built without one.
-func newVerifier(t *testing.T) *auth.Verifier {
+// newVerifier returns a token checker that trusts a local, empty staff key set and the given service signer's keys.
+func newVerifier(t *testing.T, service *auth.Signer) *auth.Verifier {
 	t.Helper()
+	serviceKeys := httptest.NewServer(service.JWKSHandler())
+	t.Cleanup(serviceKeys.Close)
 	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if _, err := w.Write([]byte(`{"keys":[]}`)); err != nil {
@@ -104,9 +120,13 @@ func newVerifier(t *testing.T) *auth.Verifier {
 		}
 	}))
 	t.Cleanup(keys.Close)
-	fetcher, err := auth.NewJWKSFetcher(auth.Issuer{Name: testStaffIssuer, JWKSURL: keys.URL, Kind: auth.User})
+	fetcher, err := auth.NewJWKSFetcher(
+		auth.Issuer{Name: testStaffIssuer, JWKSURL: keys.URL, Kind: auth.User},
+		auth.Issuer{Name: testService, JWKSURL: serviceKeys.URL + auth.JWKSPath, Kind: auth.Service},
+	)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, fetcher.Close()) })
+	require.NoError(t, fetcher.FetchOnStartup(context.Background()))
 	return auth.NewVerifier(fetcher)
 }
 
@@ -683,6 +703,43 @@ func TestPublicAddressRefusesHiddenInternalTargets(t *testing.T) {
 	}
 }
 
+// TestWebhooksAndAgentsWithAPIKey checks a live secret server key reads and manages webhooks and agents with a retry key and is recorded as the actor, and a console webhook change now needs a second factor.
+func TestWebhooksAndAgentsWithAPIKey(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	_, err := s.db.NewUpdate().Model((*model.App)(nil)).Set("status = ?", "live").Where("app_id = ?", s.a.app.AppID).Exec(context.Background())
+	require.NoError(t, err)
+	s.a.app.Status = "live"
+	admin := s.signIn(t, s.a, authn.RoleAdmin, true)
+	adminNoMFA := s.signIn(t, s.a, authn.RoleAdmin, false)
+	key, token := testdb.APIKey(t, s.db, s.a.app, apikey.KindSecret, ModeLive, nil, apikey.ScopeWebhooksRead, apikey.ScopeWebhooksWrite, apikey.ScopeAgentsRead, apikey.ScopeAgentsWrite)
+	_, readOnly := testdb.APIKey(t, s.db, s.a.app, apikey.KindSecret, ModeLive, nil, apikey.ScopeWebhooksRead)
+	hook := fetch[WebhookSecretResponse](t, s, call{method: http.MethodPost, path: base(s.a) + "/webhooks", token: admin, retry: "h1", body: CreateWebhookRequest{URL: "https://hooks.example.com/in", Events: []string{EventAll}}}, http.StatusCreated)
+	agent := fetch[AgentResponse](t, s, call{method: http.MethodPost, path: base(s.a) + "/agents", token: admin, retry: "a1", body: map[string]any{"name": "Bot"}}, http.StatusCreated)
+	hookPath, agentPath := "/v1/webhooks/"+hook.ID.String(), "/v1/agents/"+agent.ID.String()
+
+	rec := s.do(t, call{method: http.MethodPatch, path: base(s.a) + "/webhooks/" + hook.ID.String(), token: adminNoMFA, body: map[string]any{"url": "https://evil.example.com/in"}})
+	require.Equal(t, authn.CodeMFARequired, errorCode(t, rec))
+	require.Len(t, fetch[httpapi.List[WebhookResponse]](t, s, call{method: http.MethodGet, path: "/v1/webhooks", token: readOnly}, http.StatusOK).Items, 1)
+	require.Equal(t, http.StatusForbidden, s.do(t, call{method: http.MethodPost, path: hookPath + "/disable", token: readOnly, retry: "d0"}).Code)
+	require.Equal(t, http.StatusBadRequest, s.do(t, call{method: http.MethodPost, path: hookPath + "/disable", token: token}).Code)
+
+	patch := call{method: http.MethodPatch, path: hookPath, token: token, retry: "p1", body: map[string]any{"events": []string{EventCustomerCreated}}}
+	require.Equal(t, []string{EventCustomerCreated}, fetch[WebhookResponse](t, s, patch, http.StatusOK).Events)
+	require.Equal(t, WebhookDisabled, fetch[WebhookResponse](t, s, call{method: http.MethodPost, path: hookPath + "/disable", token: token, retry: "d1"}, http.StatusOK).Status)
+	ping := call{method: http.MethodPost, path: hookPath + "/test", token: token, retry: "t1"}
+	first := fetch[QueuedEventResponse](t, s, ping, http.StatusAccepted)
+	require.Equal(t, first, fetch[QueuedEventResponse](t, s, ping, http.StatusAccepted))
+	byKey, err := s.db.NewSelect().Table("audit_event").Where("scope_id = ?", s.a.app.AppID).Where("actor_type = ?", "api_key").Where("actor_id = ?", key.ID.String()).Count(context.Background())
+	require.NoError(t, err)
+	require.EqualValues(t, 3, byKey)
+
+	require.Equal(t, AgentPaused, fetch[AgentResponse](t, s, call{method: http.MethodPost, path: agentPath + "/pause", token: token, retry: "a2"}, http.StatusOK).Status)
+	require.Equal(t, AgentPaused, fetch[AgentResponse](t, s, call{method: http.MethodGet, path: agentPath, token: token}, http.StatusOK).Status)
+	require.Equal(t, AgentRetired, fetch[AgentResponse](t, s, call{method: http.MethodPost, path: agentPath + "/retire", token: token, retry: "a3"}, http.StatusOK).Status)
+	require.Equal(t, http.StatusNotFound, s.do(t, call{method: http.MethodPost, path: agentPath + "/resume", token: token, retry: "a4"}).Code, "resuming stays in the console")
+}
+
 // TestPauseAndResumeAllAgents checks the bulk routes move only agents in the old status, audit each one and change nothing when repeated.
 func TestPauseAndResumeAllAgents(t *testing.T) {
 	t.Parallel()
@@ -784,4 +841,92 @@ func TestNewAgentsMovedResponseNeverNull(t *testing.T) {
 	out, err := json.Marshal(newAgentsMovedResponse(nil))
 	require.NoError(t, err)
 	require.JSONEq(t, `{"changed":0,"items":[]}`, string(out))
+}
+
+// verify asks the internal key check about a token as the routing service would, and returns the recorded answer.
+func (s site) verify(t *testing.T, serviceToken string, body VerifyAPIKeyRequest) *httptest.ResponseRecorder {
+	t.Helper()
+	return s.do(t, call{method: http.MethodPost, path: verifyPath, token: serviceToken, body: body})
+}
+
+// errorCode returns the error code of a recorded error reply.
+func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var reply httperror.Response
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &reply), rec.Body.String())
+	return reply.Error.Code
+}
+
+// TestVerifyAPIKeyForAnotherService checks the internal key check answers exactly like the /v1 key guard, refuses callers without the service scope, and never locks the calling service out.
+func TestVerifyAPIKeyForAnotherService(t *testing.T) {
+	t.Parallel()
+	s := newSiteWith(t, abuse.Settings{IPFailures: 2, Window: time.Minute})
+	admin := s.signIn(t, s.a, authn.RoleAdmin, true)
+	service, err := s.service.ServiceTokenWithScopes(testAudience, httpapi.ScopeInternalRead)
+	require.NoError(t, err)
+
+	req := secretKey()
+	req.Scopes = []string{apikey.ScopeMarketsRead, apikey.ScopeTradingRead, apikey.ScopeTradingWrite}
+	req.AllowedIPs = []string{"203.0.113.0/24"}
+	made := s.mint(t, admin, req)
+	got := fetch[VerifiedAPIKeyResponse](t, s, call{method: http.MethodPost, path: verifyPath, token: service, body: VerifyAPIKeyRequest{Token: made.Token, IP: "203.0.113.7"}}, http.StatusOK)
+	require.Equal(t, VerifiedAPIKeyResponse{KeyID: made.KeyID, AppID: s.a.app.AppID, AppPublicID: s.a.app.PublicID, Kind: apikey.KindSecret, Mode: ModeTest, Scopes: req.Scopes}, got)
+	var stored model.APIKey
+	require.NoError(t, s.db.NewSelect().Model(&stored).Where("id = ?", made.ID).Scan(context.Background()))
+	require.NotNil(t, stored.LastUsedAt, "a verified key records its last use")
+	require.Equal(t, "203.0.113.7", *stored.LastUsedIP)
+
+	far := s.verify(t, service, VerifyAPIKeyRequest{Token: made.Token, IP: "198.51.100.1"})
+	require.Equal(t, http.StatusForbidden, far.Code)
+	require.Equal(t, apikey.CodeIPNotAllowed, errorCode(t, far))
+	denied, err := s.db.NewSelect().Model((*model.AuditEvent)(nil)).Where("action = ?", audit.ActionDenied).Where("target_id = ?", made.KeyID).Where("reason = ?", apikey.CodeIPNotAllowed).Count(context.Background())
+	require.NoError(t, err)
+	require.EqualValues(t, 1, denied, "an address refusal is recorded like at the guard")
+
+	for range 5 {
+		wrong := s.verify(t, service, VerifyAPIKeyRequest{Token: made.KeyID + ".wrong", IP: "203.0.113.7"})
+		require.Equal(t, http.StatusUnauthorized, wrong.Code)
+		require.Equal(t, CodeInvalidAPIKey, errorCode(t, wrong))
+	}
+	require.Equal(t, CodeInvalidAPIKey, errorCode(t, s.verify(t, service, VerifyAPIKeyRequest{Token: "uf_sk_test_unknown.x", IP: "203.0.113.7"})))
+	require.Equal(t, CodeInvalidAPIKey, errorCode(t, s.verify(t, service, VerifyAPIKeyRequest{Token: "not-a-key", IP: "203.0.113.7"})))
+	require.Equal(t, http.StatusOK, s.verify(t, service, VerifyAPIKeyRequest{Token: made.Token, IP: "203.0.113.7"}).Code, "refused keys never lock the calling service out")
+
+	pub := CreateAPIKeyRequest{Kind: apikey.KindPublishable, Mode: ModeTest, Label: "web", Scopes: []string{apikey.ScopeMarketsRead}, AllowedOrigins: []string{"https://app.example"}}
+	web := s.mint(t, admin, pub)
+	seen := fetch[VerifiedAPIKeyResponse](t, s, call{method: http.MethodPost, path: verifyPath, token: service, body: VerifyAPIKeyRequest{Token: web.Token, IP: "198.51.100.1", Origin: "https://app.example"}}, http.StatusOK)
+	require.Equal(t, apikey.KindPublishable, seen.Kind)
+	other := s.verify(t, service, VerifyAPIKeyRequest{Token: web.Token, IP: "198.51.100.1", Origin: "https://evil.example"})
+	require.Equal(t, http.StatusForbidden, other.Code)
+	require.Equal(t, apikey.CodeOriginNotAllowed, errorCode(t, other))
+
+	revoke := call{method: http.MethodPost, path: base(s.a) + "/api-keys/" + made.ID.String() + "/revoke", token: admin, body: RevokeAPIKeyRequest{Reason: "done"}}
+	require.Equal(t, http.StatusOK, s.do(t, revoke).Code)
+	require.Equal(t, CodeInvalidAPIKey, errorCode(t, s.verify(t, service, VerifyAPIKeyRequest{Token: made.Token, IP: "203.0.113.7"})))
+
+	require.Equal(t, http.StatusUnauthorized, s.verify(t, "", VerifyAPIKeyRequest{Token: web.Token, IP: "198.51.100.1"}).Code)
+	require.Equal(t, http.StatusUnauthorized, s.verify(t, made.Token, VerifyAPIKeyRequest{Token: web.Token, IP: "198.51.100.1"}).Code, "an API key is not a service token")
+	noScope, err := s.service.ServiceTokenWithScopes(testAudience)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, s.verify(t, noScope, VerifyAPIKeyRequest{Token: web.Token, IP: "198.51.100.1"}).Code)
+	require.Equal(t, http.StatusBadRequest, s.verify(t, service, VerifyAPIKeyRequest{Token: web.Token, IP: "nowhere"}).Code)
+}
+
+// TestTradingScopesOnNewKeys checks secret keys may hold the market and trading scopes while publishable keys may only hold markets:read.
+func TestTradingScopesOnNewKeys(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	server := secretKey()
+	server.Scopes = []string{apikey.ScopeMarketsRead, apikey.ScopeTradingRead, apikey.ScopeTradingWrite}
+	spec, err := newKeySpec(server, now)
+	require.NoError(t, err)
+	require.Equal(t, server.Scopes, spec.scopes)
+	pub := CreateAPIKeyRequest{Kind: apikey.KindPublishable, Mode: ModeTest, Label: "web", Scopes: []string{apikey.ScopeMarketsRead}, AllowedOrigins: []string{"https://app.example"}}
+	_, err = newKeySpec(pub, now)
+	require.NoError(t, err)
+	for _, scope := range []string{apikey.ScopeTradingRead, apikey.ScopeTradingWrite} {
+		pub.Scopes = []string{apikey.ScopeMarketsRead, scope}
+		_, err = newKeySpec(pub, now)
+		require.ErrorContains(t, err, "scopes", scope)
+	}
 }

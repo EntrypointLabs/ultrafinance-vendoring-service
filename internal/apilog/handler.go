@@ -117,3 +117,40 @@ func filterOf(c *gin.Context) (logFilter, error) {
 	}
 	return f, nil
 }
+
+// keyListLogs answers GET /v1/logs for an API key with the same rules as the console route.
+// @Summary List API request logs
+// @Description Lists the app's API requests, newest first: method, path, status, time taken and the key used. Requests older than API_LOG_RETENTION (30 days by default) are deleted. With an API key it needs a secret key with the logs:read scope.
+// @Tags logs
+// @Produce json
+// @Param status query string false "Status class: 2xx, 3xx, 4xx or 5xx"
+// @Param path query string false "Only paths that start with this"
+// @Param limit query int false "Page size, 1 to 200 (default 50)"
+// @Param after query string false "Cursor returned as next by the previous page"
+// @Success 200 {object} httpapi.List[apilog.logResponse]
+// @Failure 400 {object} httperror.Response
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the logs:read scope"
+// @Failure 404 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/logs [get]
+func (h *handler) keyListLogs(c *gin.Context) {
+	h.listLogs(c)
+}
+
+// keyAnalytics answers GET /v1/analytics for an API key with the same rules as the console route.
+// @Summary API analytics
+// @Description Daily request count, client and server errors, server error rate and median time taken for the last 7, 30 or 90 days, oldest first, in UTC. Worked out from the stored request logs, which are kept for API_LOG_RETENTION (30 days by default), so days older than that show zero. With an API key it needs a secret key with the logs:read scope.
+// @Tags logs
+// @Produce json
+// @Param range query string false "7d, 30d or 90d (default 30d)"
+// @Success 200 {object} apilog.analyticsResponse
+// @Failure 400 {object} httperror.Response
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the logs:read scope"
+// @Failure 404 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/analytics [get]
+func (h *handler) keyAnalytics(c *gin.Context) {
+	h.analytics(c)
+}

@@ -38,6 +38,7 @@ func saveVenue(ctx context.Context, db bun.IDB, row *model.AppPredictionVenue) e
 		On("conflict (app_id, venue) do update").
 		Set("enabled = excluded.enabled").
 		Set("updated_by = excluded.updated_by").
+		Set("updated_by_actor = excluded.updated_by_actor").
 		Set("updated_at = excluded.updated_at").
 		Returning("*").
 		Exec(ctx)

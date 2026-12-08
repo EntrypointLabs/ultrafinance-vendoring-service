@@ -97,7 +97,8 @@ type settingsResponse struct {
 	BonusRecipient      string           `json:"bonus_recipient"`
 	ReferrerCapUSD      *decimal.Decimal `json:"referrer_cap_usd" swaggertype:"string"`
 	AppMonthlyCapUSD    *decimal.Decimal `json:"app_monthly_cap_usd" swaggertype:"string"`
-	ChangedBy           uuid.UUID        `json:"changed_by"`
+	ChangedBy           *uuid.UUID       `json:"changed_by"`
+	ChangedByActor      *string          `json:"changed_by_actor"`
 	CreatedAt           time.Time        `json:"created_at"`
 }
 
@@ -185,7 +186,7 @@ func toSettingsResponse(s model.ReferralSettings) settingsResponse {
 		FeeSharePct: s.FeeSharePct, FeeShareDays: s.FeeShareDays, RefereeDiscountPct: s.RefereeDiscountPct, RefereeDiscountDays: s.RefereeDiscountDays,
 		SignupBonusUSD: s.SignupBonusUSD, DepositBonusUSD: s.DepositBonusUSD, DepositBonusMinUSD: s.DepositBonusMinUSD, TradeBonusUSD: s.TradeBonusUSD,
 		BonusRecipient: s.BonusRecipient, ReferrerCapUSD: s.ReferrerCapUSD, AppMonthlyCapUSD: s.AppMonthlyCapUSD,
-		ChangedBy: s.ChangedBy, CreatedAt: s.CreatedAt,
+		ChangedBy: s.ChangedBy, ChangedByActor: s.ChangedByActor, CreatedAt: s.CreatedAt,
 	}
 }
 

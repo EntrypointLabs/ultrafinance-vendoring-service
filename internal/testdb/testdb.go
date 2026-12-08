@@ -1,7 +1,7 @@
 // Package testdb holds test helpers for a real Postgres. New reads POSTGRES_TEST_DSN (skipping the test when it is not
 // set), creates a database with a random name, applies every embedded migration and drops it when the test ends.
-// The other helpers insert one valid organization, console user, seat, app or staff member with a unique name
-// and return the row as the database stored it.
+// The other helpers insert one valid organization, console user, seat, app, staff member, agent or API key with a
+// unique name and return the row as the database stored it.
 package testdb
 
 import (
@@ -11,11 +11,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
 	"github.com/EntrypointLabs/ultrafinance-kit/postgres"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun/migrate"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/migrations"
 )
@@ -128,6 +130,32 @@ func PlatformUser(t *testing.T, db *postgres.DB, role string) model.PlatformUser
 	user := model.PlatformUser{ID: id, Subject: id.String(), Email: "staff-" + suffix() + "@example.com", FullName: "Test Staff", Role: role}
 	insert(t, db, &user)
 	return user
+}
+
+// Agent inserts an active agent in an app, made by a new console user, and returns it.
+func Agent(t *testing.T, db *postgres.DB, app model.App) model.Agent {
+	t.Helper()
+	agent := model.Agent{AppID: app.AppID, ID: store.NewID(), Name: "agent-" + suffix(), Status: "active", AllowedTools: []string{}, CreatedBy: ConsoleUser(t, db).ID}
+	insert(t, db, &agent)
+	return agent
+}
+
+// APIKey inserts a key of the kind (secret, publishable or agent) and mode (live or test) with the scopes, and returns it with the token a caller sends.
+func APIKey(t *testing.T, db *postgres.DB, app model.App, kind, mode string, agentID *uuid.UUID, scopes ...string) (model.APIKey, string) {
+	t.Helper()
+	prefix := map[string]string{apikey.KindSecret: "sk", apikey.KindPublishable: "pk", apikey.KindAgent: "ak"}[kind]
+	key := model.APIKey{
+		AppID: app.AppID, ID: store.NewID(), Kind: kind, KeyID: "uf_" + prefix + "_" + mode + "_" + secret.Token(24), AgentID: agentID,
+		Label: "test", Scopes: scopes, CreatedBy: ConsoleUser(t, db).ID,
+	}
+	token := key.KeyID
+	if kind != apikey.KindPublishable {
+		raw := secret.Token(48)
+		key.SecretHash = secret.Hash(raw)
+		token += "." + raw
+	}
+	insert(t, db, &key)
+	return key, token
 }
 
 // insert writes one row and reads back the values the database filled in.

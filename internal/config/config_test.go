@@ -132,6 +132,22 @@ func TestWalletValidate(t *testing.T) {
 	require.ErrorContains(t, w.Validate(), "WALLET_AUDIENCE")
 }
 
+// TestMCPValidate checks the trading tools default to the local routing address and refuse an empty, plain http or query-carrying one.
+func TestMCPValidate(t *testing.T) {
+	var m MCP
+	require.NoError(t, env.Parse(&m))
+	require.Equal(t, "http://localhost:8080", m.RoutingURL)
+	require.NoError(t, m.Validate())
+	for raw, ok := range map[string]bool{"https://routing.internal": true, "": false, "http://routing.internal": false, "https://routing.internal?x=1": false} {
+		c := MCP{RoutingURL: raw}
+		if ok {
+			require.NoError(t, c.Validate(), raw)
+		} else {
+			require.ErrorContains(t, c.Validate(), "MCP_ROUTING_URL", raw)
+		}
+	}
+}
+
 // TestReleaseNeedsRouting checks release mode refuses to start without ROUTING_URL while debug mode only runs without the sync.
 func TestReleaseNeedsRouting(t *testing.T) {
 	var c Config

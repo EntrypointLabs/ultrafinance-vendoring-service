@@ -618,3 +618,30 @@ func TestRejectTrader(t *testing.T) {
 	expect(t, w, http.MethodPost, w.console("/copy/traders/"+listed.ID.String()+"/reject"), w.admin, nil, http.StatusConflict)
 	require.Equal(t, 1, countAudit(t, w, "copy_trader.rejected"))
 }
+
+// TestSettingsAndTradersWithServerKey checks a live secret server key saves the copy rules and decides on traders with a retry key, recorded as the key, while a test key may only read.
+func TestSettingsAndTradersWithServerKey(t *testing.T) {
+	w := newWorld(t)
+	_, err := w.db.NewUpdate().Model((*model.App)(nil)).Set("status = ?", "live").Where("app_id = ?", w.app.AppID).Exec(context.Background())
+	require.NoError(t, err)
+	server, token := testdb.APIKey(t, w.db, w.app, apikey.KindSecret, "live", nil, apikey.ScopeCopyRead, apikey.ScopeCopyWrite)
+
+	key := uuid.NewString()
+	first := call(t, w.h, http.MethodPost, "/v1/copy/settings", token, key, validSettings())
+	require.Equal(t, http.StatusCreated, first.Code, first.Body.String())
+	saved := decode[settingsResponse](t, first)
+	require.Nil(t, saved.ChangedBy)
+	require.Equal(t, "api_key:"+server.ID.String(), *saved.ChangedByActor)
+	require.JSONEq(t, first.Body.String(), call(t, w.h, http.MethodPost, "/v1/copy/settings", token, key, validSettings()).Body.String())
+	require.Equal(t, saved.Version, ask[settingsResponse](t, w, http.MethodGet, "/v1/copy/settings", token, nil, http.StatusOK).Version)
+	expect(t, w, http.MethodPost, "/v1/copy/settings", w.key, validSettings(), http.StatusForbidden)
+
+	register := traderRegisterRequest{CustomerID: addCustomer(t, w, nil).ID, PublicName: "Applicant"}
+	trader := ask[traderResponse](t, w, http.MethodPost, tradersAPI, token, register, http.StatusCreated)
+	path := "/v1/copy/traders/" + trader.ID.String()
+	expect(t, w, http.MethodPost, path+"/approve", w.key, nil, http.StatusForbidden)
+	for range 2 {
+		require.Equal(t, traderListed, ask[traderResponse](t, w, http.MethodPost, path+"/approve", token, nil, http.StatusOK).Status)
+	}
+	require.Equal(t, 1, countAudit(t, w, "copy_trader.approved"))
+}

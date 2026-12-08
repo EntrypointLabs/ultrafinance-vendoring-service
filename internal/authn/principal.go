@@ -1,17 +1,20 @@
 // The role and grant names and the types under which the guards save a caller, plus their readers: Staff, Console,
 // Org, App and Key. RoleAtLeast compares organization roles in a fixed order. Actor turns whoever is signed in into the
-// audit actor, and Principal turns that into the text used for rate limits and retry keys.
+// audit actor, and Principal turns that into the text used for rate limits, retry keys and the actor columns.
+// KeyMode reads a key id's live or test mode, and ConsoleUserID is the signed-in user's id or nil for keys.
 
 package authn
 
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
 	"github.com/EntrypointLabs/ultrafinance-kit/idempotency"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 )
@@ -70,6 +73,31 @@ type KeyCaller struct {
 	Key    model.APIKey
 	Method string
 	Path   string
+}
+
+// These are the two modes an API key id names.
+const (
+	ModeLive = "live"
+	ModeTest = "test"
+)
+
+// KeyMode reads live or test out of a key id such as uf_sk_live_abc, or returns an empty string for anything else.
+func KeyMode(keyID string) string {
+	parts := strings.Split(keyID, "_")
+	if len(parts) < 4 {
+		return ""
+	}
+	return parts[2]
+}
+
+// ConsoleUserID returns the signed-in console user's id, or nil when an API key or a service sent the request.
+func ConsoleUserID(c *gin.Context) *uuid.UUID {
+	u, ok := Console(c)
+	if !ok {
+		return nil
+	}
+	id := u.User.ID
+	return &id
 }
 
 // RoleAtLeast reports whether a role is the same as or more powerful than the wanted role.
@@ -137,15 +165,20 @@ func Actor(c *gin.Context) audit.Actor {
 		return audit.Actor{Type: audit.ActorConsoleUser, ID: u.User.ID.String()}
 	}
 	if k, ok := Key(c); ok {
-		if k.Key.AgentID != nil {
-			return audit.Actor{Type: audit.ActorAgent, ID: k.Key.AgentID.String()}
-		}
-		return audit.Actor{Type: audit.ActorAPIKey, ID: k.Key.ID.String()}
+		return KeyActor(k)
 	}
 	if claims, ok := auth.ClaimsFrom(c); ok && claims.Kind == auth.Service {
 		return audit.Actor{Type: audit.ActorSystem, ID: "service:" + claims.Subject}
 	}
 	return audit.Actor{Type: audit.ActorSystem}
+}
+
+// KeyActor names an API key, or the agent that holds it, the way the audit trail records them.
+func KeyActor(k KeyCaller) audit.Actor {
+	if k.Key.AgentID != nil {
+		return audit.Actor{Type: audit.ActorAgent, ID: k.Key.AgentID.String()}
+	}
+	return audit.Actor{Type: audit.ActorAPIKey, ID: k.Key.ID.String()}
 }
 
 // Principal returns a short text naming the caller, used to keep rate limits and retry keys apart.
@@ -154,7 +187,13 @@ func Principal(c *gin.Context) string {
 	if a.ID == "" {
 		return ""
 	}
-	return a.Type + ":" + a.ID
+	return *ActorText(a)
+}
+
+// ActorText writes an actor as type:id, the form the settings tables' actor columns store.
+func ActorText(a audit.Actor) *string {
+	text := a.Type + ":" + a.ID
+	return &text
 }
 
 // IdempotencyCaller names the app and API key a request belongs to, for the kit's retry-key store.

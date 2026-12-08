@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -89,7 +90,7 @@ func (h *handler) call(c *gin.Context, req request) response {
 	return success(req.ID, callResult{Content: []content{{Type: "text", Text: string(body)}}})
 }
 
-// run checks that the key may use the tool, runs it for the key's app and returns its result as JSON.
+// run checks that the key may use the tool, runs it for the key's app with the caller's credentials on the context and returns its result as JSON.
 func (h *handler) run(c *gin.Context, t Tool, args Args) ([]byte, error) {
 	ctx := c.Request.Context()
 	if err := allowed(ctx, t); err != nil {
@@ -99,6 +100,12 @@ func (h *handler) run(c *gin.Context, t Tool, args Args) ([]byte, error) {
 	if !ok {
 		return nil, httperror.Unauthorized("unauthorized")
 	}
+	ctx = WithCredentials(ctx, Credentials{
+		Authorization: c.GetHeader("Authorization"),
+		Origin:        c.GetHeader("Origin"),
+		BundleID:      c.GetHeader(apikey.BundleIDHeader),
+		IP:            c.ClientIP(),
+	})
 	out, err := t.Call(ctx, app, args)
 	if err != nil {
 		return nil, err
@@ -113,17 +120,24 @@ func allowed(ctx context.Context, t Tool) error {
 			return err
 		}
 	}
+	if t.ServerSecret {
+		if err := authn.RequireServerSecret(ctx); err != nil {
+			return err
+		}
+	}
 	if err := authn.RequireScope(ctx, t.Scope); err != nil {
 		return err
 	}
 	return nil
 }
 
-// message turns a tool's error into text for the agent, logging and hiding the cause of internal errors.
+// message turns a tool's error into text for the agent, logging server-side failures and hiding the cause of internal errors.
 func (h *handler) message(err error) string {
 	he := h.d.Errors.Map(err)
 	if he.Status >= http.StatusInternalServerError {
 		h.d.Log.Error("mcp tool failed", zap.Error(err))
+	}
+	if he.Status == http.StatusInternalServerError {
 		return http.StatusText(he.Status)
 	}
 	return he.Code + ": " + he.Message

@@ -1,7 +1,9 @@
 // The reply shapes of the wallet-backed routes, with the same fields as the wallet's /v1 replies, and the request
-// body of marking a reward paid.
+// bodies of marking a reward paid and adding a payout destination.
 
 package walletapi
+
+import "github.com/google/uuid"
 
 // These are the referral reward statuses the list may be narrowed to.
 var rewardStatuses = []string{"pending", "payable", "paid", "released", "cancelled"}
@@ -70,6 +72,22 @@ type BalanceView struct {
 // TreasuryView lists the app's balances per unit.
 type TreasuryView struct {
 	Balances []BalanceView `json:"balances"`
+}
+
+// destinationRequest is the body of adding a payout destination: a bank account or a USDC address.
+type destinationRequest struct {
+	Kind               string `json:"kind" binding:"required,oneof=bank usdc"`
+	Label              string `json:"label" binding:"required,min=1,max=100"`
+	ChainID            string `json:"chain_id" binding:"omitempty,max=32"`
+	Address            string `json:"address" binding:"omitempty,max=64"`
+	Provider           string `json:"provider" binding:"omitempty,max=64"`
+	ProviderAccountRef string `json:"provider_account_ref" binding:"omitempty,max=255"`
+}
+
+// walletDestinationRequest is the destination sent to the wallet with the console user who asked for it.
+type walletDestinationRequest struct {
+	destinationRequest
+	RequestedBy uuid.UUID `json:"requested_by"`
 }
 
 // markPaidRequest is the business's own payment reference for a reward it paid itself.

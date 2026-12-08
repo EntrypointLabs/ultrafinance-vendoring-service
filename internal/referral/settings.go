@@ -18,6 +18,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/uptrace/bun"
 
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
@@ -96,7 +97,7 @@ func (s *service) insertNextVersion(ctx context.Context, who caller, row model.R
 // newSettings checks a settings request against every rule of the table and builds the row to save.
 func newSettings(who caller, req settingsRequest) (model.ReferralSettings, error) {
 	row := model.ReferralSettings{
-		AppID: who.appID, ChangedBy: who.userID, Enabled: *req.Enabled, PayoutMode: req.PayoutMode, HoldDays: req.HoldDays,
+		AppID: who.appID, ChangedBy: who.userID, ChangedByActor: authn.ActorText(who.actor), Enabled: *req.Enabled, PayoutMode: req.PayoutMode, HoldDays: req.HoldDays,
 		FeeSharePct: req.FeeSharePct, FeeShareDays: req.FeeShareDays, RefereeDiscountPct: req.RefereeDiscountPct, RefereeDiscountDays: req.RefereeDiscountDays,
 		SignupBonusUSD: req.SignupBonusUSD, DepositBonusUSD: req.DepositBonusUSD, DepositBonusMinUSD: req.DepositBonusMinUSD, TradeBonusUSD: req.TradeBonusUSD,
 		BonusRecipient: req.BonusRecipient, ReferrerCapUSD: req.ReferrerCapUSD, AppMonthlyCapUSD: req.AppMonthlyCapUSD,
@@ -149,7 +150,7 @@ func sameTerms(latest, next model.ReferralSettings, scheduled bool) (bool, error
 	if !scheduled && latest.EffectiveAt.After(store.Now()) {
 		return false, nil
 	}
-	next.Version, next.EffectiveAt, next.ChangedBy, next.CreatedAt = latest.Version, latest.EffectiveAt, latest.ChangedBy, latest.CreatedAt
+	next.Version, next.EffectiveAt, next.ChangedBy, next.ChangedByActor, next.CreatedAt = latest.Version, latest.EffectiveAt, latest.ChangedBy, latest.ChangedByActor, latest.CreatedAt
 	old, err := json.Marshal(toSettingsResponse(latest))
 	if err != nil {
 		return false, fmt.Errorf("referral: comparing settings: %w", err)

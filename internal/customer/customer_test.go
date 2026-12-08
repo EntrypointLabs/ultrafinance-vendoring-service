@@ -157,11 +157,12 @@ func (e *env) apiKey(t *testing.T, tn tenant, scopes ...string) string {
 	return key.KeyID + "." + keySecret
 }
 
-// session signs a console user in and returns the session's bearer token.
+// session signs a console user in with a checked second factor and returns the session's bearer token.
 func (e *env) session(t *testing.T, user model.ConsoleUser) string {
 	t.Helper()
 	token := authn.SessionTokenPrefix + secret.Token(32)
-	row := model.ConsoleSession{ID: store.NewID(), ConsoleUserID: user.ID, TokenHash: secret.Hash(token), ExpiresAt: store.Now().Add(time.Hour)}
+	now := store.Now()
+	row := model.ConsoleSession{ID: store.NewID(), ConsoleUserID: user.ID, TokenHash: secret.Hash(token), ExpiresAt: now.Add(time.Hour), MFASatisfiedAt: &now}
 	_, err := e.db.NewInsert().Model(&row).Exec(context.Background())
 	require.NoError(t, err)
 	return token
@@ -307,7 +308,8 @@ func items(t *testing.T, body map[string]any, field string) []map[string]any {
 func addReferral(t *testing.T, db *postgres.DB, appID int, referrerID, refereeID uuid.UUID) {
 	t.Helper()
 	ctx := context.Background()
-	settings := model.ReferralSettings{AppID: appID, Version: 1, ChangedBy: testdb.ConsoleUser(t, db).ID, Enabled: true, PayoutMode: "auto", BonusRecipient: "referrer"}
+	user := testdb.ConsoleUser(t, db)
+	settings := model.ReferralSettings{AppID: appID, Version: 1, ChangedBy: &user.ID, Enabled: true, PayoutMode: "auto", BonusRecipient: "referrer"}
 	_, err := db.NewInsert().Model(&settings).Exec(ctx)
 	require.NoError(t, err)
 	code := model.ReferralCode{AppID: appID, ID: store.NewID(), Code: "ERASE123", CustomerID: referrerID, Kind: "auto", Status: "active"}

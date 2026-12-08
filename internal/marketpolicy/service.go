@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 )
@@ -36,7 +37,7 @@ func (w *Worker) policiesOf(ctx context.Context, appID int) ([]PolicyView, error
 }
 
 // savePolicy saves an app's policy for one product and audits the change; the same policy again writes nothing.
-func (w *Worker) savePolicy(ctx context.Context, app model.App, actor audit.Actor, by uuid.UUID, req PolicyRequest) (PolicyView, error) {
+func (w *Worker) savePolicy(ctx context.Context, app model.App, actor audit.Actor, by *uuid.UUID, req PolicyRequest) (PolicyView, error) {
 	row, err := checkPolicy(app.AppID, req)
 	if err != nil {
 		return PolicyView{}, err
@@ -56,7 +57,7 @@ func (w *Worker) savePolicy(ctx context.Context, app model.App, actor audit.Acto
 			return nil
 		}
 		now := store.Now()
-		row.UpdatedBy, row.CreatedAt, row.UpdatedAt = &by, now, now
+		row.UpdatedBy, row.UpdatedByActor, row.CreatedAt, row.UpdatedAt = by, authn.ActorText(actor), now, now
 		if saved {
 			row.CreatedAt = cur.CreatedAt
 		}

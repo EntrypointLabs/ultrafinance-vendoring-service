@@ -1,10 +1,13 @@
 // Wires the prediction routes: the venue switches under an organization's app, the switch itself limited to
 // admins with a second factor and a retry key, the routing pass-through for any signed-in console user, and the
-// internal venue read the wallet checks before signing a prediction order.
+// internal venue read the wallet checks before signing a prediction order. API keys read the switches with
+// markets:read and set them with a live secret server key, markets:write and a retry key.
 
 package predictions
 
 import (
+	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
+
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
@@ -26,5 +29,7 @@ func Register(routing *upstream.Client) httpapi.Module {
 		r.Console.GET("/routing/v1/:"+venueParam+"/markets", h.markets)
 		r.Console.GET("/routing/v1/:"+venueParam+"/markets/:"+symbolParam+"/ticker", h.ticker)
 		r.Internal.GET("/apps/:"+authn.AppParam+"/prediction-venues", g.ServiceApp(), h.internalVenues)
+		r.API.GET("/prediction-venues", append(g.KeyRead(apikey.ScopeMarketsRead), h.keyListVenues)...)
+		r.API.PUT("/prediction-venues/:"+venueParam, append(g.KeyWrite(apikey.ScopeMarketsWrite), h.keySetVenue)...)
 	}
 }

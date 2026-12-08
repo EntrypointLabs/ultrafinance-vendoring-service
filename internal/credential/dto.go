@@ -8,13 +8,13 @@ package credential
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 )
 
@@ -33,14 +33,14 @@ const (
 
 // These are the two modes an API key can be made for.
 const (
-	ModeLive = "live"
-	ModeTest = "test"
+	ModeLive = authn.ModeLive
+	ModeTest = authn.ModeTest
 )
 
-// Caller is the console user making a change and the app the change is about.
+// Caller is whoever makes a change and the app the change is about; UserID is nil when an API key makes it.
 type Caller struct {
 	AppID  int
-	UserID uuid.UUID
+	UserID *uuid.UUID
 	Actor  audit.Actor
 }
 
@@ -144,6 +144,36 @@ type APIKeyResponse struct {
 type CreatedAPIKeyResponse struct {
 	APIKeyResponse
 	Token string `json:"token"`
+}
+
+// VerifyAPIKeyRequest is the body another service sends to check an API key its own caller presented, with where that caller came from.
+type VerifyAPIKeyRequest struct {
+	Token    string `json:"token" binding:"required,max=512" example:"uf_sk_live_abc.secret"`
+	IP       string `json:"ip" binding:"required,ip" example:"203.0.113.7"`
+	Origin   string `json:"origin" binding:"max=2048" example:"https://app.example"`
+	BundleID string `json:"bundle_id" binding:"max=155" example:""`
+}
+
+// VerifiedAPIKeyResponse is a key another service may accept: its id, its app, its kind, live or test mode and its permissions.
+type VerifiedAPIKeyResponse struct {
+	KeyID       string    `json:"key_id" example:"uf_sk_live_abc"`
+	AppID       int       `json:"app_id" example:"12"`
+	AppPublicID uuid.UUID `json:"app_public_id"`
+	Kind        string    `json:"kind" enums:"secret,publishable,agent"`
+	Mode        string    `json:"mode" enums:"live,test"`
+	Scopes      []string  `json:"scopes"`
+}
+
+// newVerifiedAPIKeyResponse shows a verified key and its app to the service that asked.
+func newVerifiedAPIKeyResponse(app model.App, key model.APIKey) VerifiedAPIKeyResponse {
+	return VerifiedAPIKeyResponse{
+		KeyID:       key.KeyID,
+		AppID:       app.AppID,
+		AppPublicID: app.PublicID,
+		Kind:        key.Kind,
+		Mode:        authn.KeyMode(key.KeyID),
+		Scopes:      listOrEmpty(key.Scopes),
+	}
 }
 
 // CreateWebhookRequest is the body for registering a webhook endpoint.
@@ -267,7 +297,7 @@ func newAPIKeyResponse(row model.APIKey) APIKeyResponse {
 	return APIKeyResponse{
 		ID:               row.ID,
 		Kind:             row.Kind,
-		Mode:             modeOf(row.KeyID),
+		Mode:             authn.KeyMode(row.KeyID),
 		KeyID:            row.KeyID,
 		Label:            row.Label,
 		Status:           keyStatus(row, time.Now()),
@@ -348,7 +378,7 @@ func snapshotAgent(row model.Agent) agentSnapshot {
 func snapshotKey(row model.APIKey) keySnapshot {
 	return keySnapshot{
 		Kind:             row.Kind,
-		Mode:             modeOf(row.KeyID),
+		Mode:             authn.KeyMode(row.KeyID),
 		Label:            row.Label,
 		Scopes:           listOrEmpty(row.Scopes),
 		AllowedIPs:       row.AllowedIPs,
@@ -381,15 +411,6 @@ func keyStatus(row model.APIKey, now time.Time) string {
 	default:
 		return KeyActive
 	}
-}
-
-// modeOf reads live or test out of a key id such as uf_sk_live_abc.
-func modeOf(keyID string) string {
-	parts := strings.Split(keyID, "_")
-	if len(parts) < 4 {
-		return ""
-	}
-	return parts[2]
 }
 
 // listOrEmpty returns the list, or an empty list when there is none, so JSON shows [] and not null.

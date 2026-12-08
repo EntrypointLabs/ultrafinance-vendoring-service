@@ -35,6 +35,9 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
 )
 
+// busyDestination is a destination id the fake wallet refuses to remove because a payout to it is open.
+const busyDestination = "0b0e7a8e-0000-4000-8000-000000000409"
+
 // fakeWallet records what reached it and answers with canned replies.
 type fakeWallet struct {
 	mu    sync.Mutex
@@ -59,6 +62,14 @@ func (f *fakeWallet) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/treasury"):
 		_, _ = w.Write([]byte(`{"balances":[{"unit":"usdc","treasury":"10","fee_revenue":"2","held_for_payouts":"1","secret_field":"x"}]}`))
+	case strings.HasSuffix(r.URL.Path, "/payout-destinations") && r.Method == http.MethodPost:
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"d1","kind":"usdc","label":"Main","status":"active","internal_only":"x"}`))
+	case strings.HasSuffix(r.URL.Path, busyDestination):
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":{"code":"conflict","message":"a payout to this destination is still open"}}`))
+	case r.Method == http.MethodDelete:
+		_, _ = w.Write([]byte(`{"id":"d1","kind":"usdc","label":"Main","status":"removed"}`))
 	case r.Method == http.MethodPost:
 		_, _ = w.Write([]byte(`{"id":"r1","status":"paid","amount":"5000000","internal_only":"x"}`))
 	default:
@@ -224,6 +235,52 @@ func TestRewardWrites(t *testing.T) {
 	rec = s.call(t, operator, http.MethodPost, s.path+"/referral-rewards/"+reward+"/cancel", "", uuid.NewString())
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, 1, s.trailCount(t, actionRewardCancelled))
+}
+
+// TestDestinationWrites checks only an admin with a second factor and a retry key can add or remove a payout destination, the wallet gets the user and a derived key, and a retry reaches the wallet once.
+func TestDestinationWrites(t *testing.T) {
+	fake := &fakeWallet{}
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	s := newServer(t, upstream.New("wallet", srv.URL, srv.Client()))
+	operator := s.session(t, authn.RoleOperator, true)
+	adminNoMFA := s.session(t, authn.RoleAdmin, false)
+	admin := s.session(t, authn.RoleAdmin, true)
+	add := s.path + "/payout-destinations"
+	body := `{"kind":"usdc","label":"Main","chain_id":"8453","address":"0xabc"}`
+
+	require.Equal(t, http.StatusForbidden, s.call(t, operator, http.MethodPost, add, body, uuid.NewString()).Code)
+	require.Equal(t, authn.CodeMFARequired, errorCode(t, s.call(t, adminNoMFA, http.MethodPost, add, body, uuid.NewString())))
+	require.Equal(t, http.StatusBadRequest, s.call(t, admin, http.MethodPost, add, body, "").Code)
+	require.Equal(t, http.StatusBadRequest, s.call(t, admin, http.MethodPost, add, `{"kind":"cash","label":"x"}`, uuid.NewString()).Code)
+	require.Empty(t, fake.calls, "nothing reached the wallet yet")
+
+	key := uuid.NewString()
+	first := s.call(t, admin, http.MethodPost, add, body, key)
+	require.Equal(t, http.StatusCreated, first.Code, first.Body.String())
+	require.NotContains(t, first.Body.String(), "internal_only")
+	require.Equal(t, "/internal/v1/apps/"+strconv.Itoa(s.app.AppID)+"/payout-destinations", fake.last().URL.Path)
+	var sent map[string]any
+	require.NoError(t, json.Unmarshal([]byte(fake.body), &sent))
+	require.Equal(t, "0xabc", sent["address"])
+	require.NotEmpty(t, sent["requested_by"])
+	require.Len(t, fake.keys[0], 64)
+	require.NotEqual(t, key, fake.keys[0])
+	again := s.call(t, admin, http.MethodPost, add, body, key)
+	require.JSONEq(t, first.Body.String(), again.Body.String())
+	require.Len(t, fake.calls, 1, "a replay is answered here")
+	require.Equal(t, 1, s.trailCount(t, actionDestinationAdded))
+
+	destination := uuid.NewString()
+	rec := s.call(t, admin, http.MethodDelete, add+"/"+destination, "", uuid.NewString())
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, http.MethodDelete, fake.last().Method)
+	require.Equal(t, "/internal/v1/apps/"+strconv.Itoa(s.app.AppID)+"/payout-destinations/"+destination, fake.last().URL.Path)
+	require.Equal(t, 1, s.trailCount(t, actionDestinationRemoved))
+	require.Equal(t, http.StatusNotFound, s.call(t, admin, http.MethodDelete, add+"/nope", "", uuid.NewString()).Code)
+	rec = s.call(t, admin, http.MethodDelete, add+"/"+busyDestination, "", uuid.NewString())
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	require.Equal(t, 1, s.trailCount(t, actionDestinationRemoved), "a refused removal is not audited")
 }
 
 // TestWalletNotConfigured checks every wallet route answers 503 wallet_not_configured without WALLET_URL.

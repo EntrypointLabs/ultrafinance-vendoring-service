@@ -1,6 +1,6 @@
-// The JSON-RPC 2.0 messages the endpoint reads and writes, and the shape of a tool: its name, what it does, the
-// arguments it takes, the API key access it needs and the function that runs it. Arguments arrive as JSON and
-// are kept as strings so the shared paging and id readers can check them.
+// The JSON-RPC 2.0 messages the endpoint reads and writes, the shape of a tool (name, purpose, arguments, the API key
+// access it needs, whether it writes, and the function that runs it) and the caller credentials a tool may pass on.
+// Arguments arrive as JSON and are kept as strings so the shared paging and id readers can check them.
 
 package mcp
 
@@ -8,9 +8,11 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/google/uuid"
 
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 )
@@ -23,22 +25,70 @@ const (
 	codeInvalidParams  = -32602
 )
 
-// Tool is one read-only action an agent can call, with the API key access it needs.
+// Tool is one action an agent can call, with the API key access it needs; Write marks a tool that changes something and is safe to retry, and ServerSecret one only a live secret server key may call.
 type Tool struct {
-	Name        string
-	Description string
-	Params      []Param
-	Scope       string
-	Secret      bool
-	Call        func(ctx context.Context, app model.App, args Args) (any, error)
+	Name         string
+	Description  string
+	Params       []Param
+	Scope        string
+	Secret       bool
+	ServerSecret bool
+	Write        bool
+	Call         func(ctx context.Context, app model.App, args Args) (any, error)
 }
 
-// Param is one argument a tool takes.
+// Param is one argument a tool takes; Enum lists the only values it accepts, when there is such a list.
 type Param struct {
 	Name        string
 	Description string
 	Type        string
 	Required    bool
+	Enum        []string
+}
+
+// Credentials are what a tool passes on so another service checks the caller's own key: the Authorization header, the website, the mobile app and the caller's address.
+type Credentials struct {
+	Authorization string
+	Origin        string
+	BundleID      string
+	IP            string
+}
+
+// credentialsKey is the private key under which a tool call's caller credentials are saved on its context.
+type credentialsKey struct{}
+
+// WithCredentials saves the caller credentials a tool call may pass on to its context.
+func WithCredentials(ctx context.Context, c Credentials) context.Context {
+	return context.WithValue(ctx, credentialsKey{}, c)
+}
+
+// CredentialsFrom returns the caller credentials saved on a tool call's context.
+func CredentialsFrom(ctx context.Context) (Credentials, bool) {
+	c, ok := ctx.Value(credentialsKey{}).(Credentials)
+	return c, ok
+}
+
+// Actor names the API key, or the agent holding it, that called a tool, for the audit trail.
+func Actor(ctx context.Context) audit.Actor {
+	k, _ := authn.KeyFromContext(ctx)
+	return authn.KeyActor(k)
+}
+
+// Setting builds a settings change tool: only a live secret server key with the scope may call it, and calling it again with the same arguments changes nothing more.
+func Setting(name, description, scope string, params []Param, call func(ctx context.Context, app model.App, args Args) (any, error)) Tool {
+	return Tool{Name: name, Description: description, Params: params, Scope: scope, ServerSecret: true, Write: true, Call: call}
+}
+
+// OnID builds a settings change tool that acts on the record whose id the named argument holds.
+func OnID[T any](name, description, scope, idParam string, params []Param, run func(ctx context.Context, app model.App, id uuid.UUID, args Args) (T, error)) Tool {
+	params = append([]Param{{Name: idParam, Description: "Id of the record to change", Required: true}}, params...)
+	return Setting(name, description, scope, params, func(ctx context.Context, app model.App, args Args) (any, error) {
+		id, err := args.ID(idParam)
+		if err != nil {
+			return nil, err
+		}
+		return run(ctx, app, id, args)
+	})
 }
 
 // PageParams are the paging arguments every list tool takes.
@@ -113,13 +163,15 @@ type inputSchema struct {
 
 // propertySchema is the JSON Schema of one argument.
 type propertySchema struct {
-	Type        string `json:"type"`
-	Description string `json:"description,omitempty"`
+	Type        string   `json:"type"`
+	Description string   `json:"description,omitempty"`
+	Enum        []string `json:"enum,omitempty"`
 }
 
-// annotations tell the client the tool only reads.
+// annotations tell the client whether the tool only reads, and that a write is safe to repeat with the same idempotency key.
 type annotations struct {
-	ReadOnly bool `json:"readOnlyHint"`
+	ReadOnly   bool `json:"readOnlyHint"`
+	Idempotent bool `json:"idempotentHint,omitempty"`
 }
 
 // content is one block of a tool result.
@@ -142,12 +194,12 @@ func toInfo(t Tool) toolInfo {
 		if kind == "" {
 			kind = "string"
 		}
-		schema.Properties[p.Name] = propertySchema{Type: kind, Description: p.Description}
+		schema.Properties[p.Name] = propertySchema{Type: kind, Description: p.Description, Enum: p.Enum}
 		if p.Required {
 			schema.Required = append(schema.Required, p.Name)
 		}
 	}
-	return toolInfo{Name: t.Name, Description: t.Description, InputSchema: schema, Annotations: annotations{ReadOnly: true}}
+	return toolInfo{Name: t.Name, Description: t.Description, InputSchema: schema, Annotations: annotations{ReadOnly: !t.Write, Idempotent: t.Write}}
 }
 
 // toArgs turns JSON arguments into strings, keeping strings as they are and other values as their JSON text.

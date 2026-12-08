@@ -1,11 +1,13 @@
 // Lists every console route for organizations, members, invites, single sign-on settings and sign-in, legal
-// documents and audit trails. Each route is added to the router that has already checked the caller, and the
+// documents and audit trails, plus the app audit trail for a secret API key with audit:read. Each route is added to the router that has already checked the caller, and the
 // role, second factor, Idempotency-Key and rate limit checks a route needs are attached to it here. Routes
 // that act for the person rather than one organization refuse single sign-on sessions.
 
 package organization
 
 import (
+	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
+
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 )
@@ -40,7 +42,7 @@ func Register(d httpapi.Deps, r httpapi.Routes) {
 	r.Org.POST("/invites/:"+inviteParam+"/resend", admin, g.Idempotency(), h.resendInvite)
 	r.Org.POST("/invites/:"+inviteParam+"/revoke", admin, h.revokeInvite)
 
-	r.Org.GET("/sso-connections", h.listSSOConnections)
+	r.Org.GET("/sso-connections", owner, h.listSSOConnections)
 	r.Org.POST("/sso-connections", owner, mfa, g.Idempotency(), h.createSSOConnection)
 	r.Org.GET("/sso-connections/:"+ssoParam, owner, h.getSSOConnection)
 	r.Org.PATCH("/sso-connections/:"+ssoParam, owner, mfa, h.updateSSOConnection)
@@ -52,4 +54,5 @@ func Register(d httpapi.Deps, r httpapi.Routes) {
 
 	r.Org.GET("/audit-events", admin, h.listOrganizationAuditEvents)
 	r.OrgApp.GET("/audit-events", admin, h.listAppAuditEvents)
+	r.API.GET("/audit-events", append(g.KeyRead(apikey.ScopeAuditRead), h.keyListAppAuditEvents)...)
 }

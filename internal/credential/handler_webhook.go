@@ -312,3 +312,181 @@ func (h handler) moveWebhook(c *gin.Context, move func(context.Context, Caller, 
 	row, err := move(c.Request.Context(), by, id)
 	send(h, c, http.StatusOK, row, err, newWebhookResponse)
 }
+
+// keyListWebhooks answers GET /v1/webhooks for an API key with the same rules as the console route.
+// @Summary List webhook endpoints
+// @Description Lists the app's webhook endpoints, newest first, without their signing secrets. With an API key it needs a secret key with the webhooks:read scope.
+// @Tags webhooks
+// @Produce json
+// @Param limit query int false "Page size, 1 to 200"
+// @Param after query string false "Cursor returned as next"
+// @Success 200 {object} httpapi.List[credential.WebhookResponse]
+// @Failure 400 {object} httperror.Response
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the webhooks:read scope"
+// @Failure 404 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/webhooks [get]
+func (h handler) keyListWebhooks(c *gin.Context) {
+	h.listWebhooks(c)
+}
+
+// keyListEventTypes answers GET /v1/webhooks/event-types for an API key with the same rules as the console route.
+// @Summary List webhook event types
+// @Description Lists every event name a webhook endpoint can subscribe to; "*" means all events. With an API key it needs a secret key with the webhooks:read scope.
+// @Tags webhooks
+// @Produce json
+// @Success 200 {object} EventTypesResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the webhooks:read scope"
+// @Failure 404 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/webhooks/event-types [get]
+func (h handler) keyListEventTypes(c *gin.Context) {
+	h.listEventTypes(c)
+}
+
+// keyGetWebhook answers GET /v1/webhooks/{webhook_id} for an API key with the same rules as the console route.
+// @Summary Get a webhook endpoint
+// @Description Shows one webhook endpoint of the app, without its signing secret. With an API key it needs a secret key with the webhooks:read scope.
+// @Tags webhooks
+// @Produce json
+// @Param webhook_id path string true "Webhook endpoint id"
+// @Success 200 {object} WebhookResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the webhooks:read scope"
+// @Failure 404 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/webhooks/{webhook_id} [get]
+func (h handler) keyGetWebhook(c *gin.Context) {
+	h.getWebhook(c)
+}
+
+// keyListDeliveries answers GET /v1/webhooks/{webhook_id}/deliveries for an API key with the same rules as the console route.
+// @Summary List webhook deliveries
+// @Description Lists the delivery attempts made to one webhook endpoint, newest first. With an API key it needs a secret key with the webhooks:read scope.
+// @Tags webhooks
+// @Produce json
+// @Param webhook_id path string true "Webhook endpoint id"
+// @Param limit query int false "Page size, 1 to 200"
+// @Param after query string false "Cursor returned as next"
+// @Success 200 {object} httpapi.List[credential.DeliveryResponse]
+// @Failure 400 {object} httperror.Response
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the webhooks:read scope"
+// @Failure 404 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/webhooks/{webhook_id}/deliveries [get]
+func (h handler) keyListDeliveries(c *gin.Context) {
+	h.listDeliveries(c)
+}
+
+// keyUpdateWebhook answers PATCH /v1/webhooks/{webhook_id} for an API key with the same rules as the console route.
+// @Summary Update a webhook endpoint
+// @Description Changes the address or the event list of a webhook endpoint. Fields left out stay as they are. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags webhooks
+// @Accept json
+// @Produce json
+// @Param webhook_id path string true "Webhook endpoint id"
+// @Param body body UpdateWebhookRequest true "Fields to change"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} WebhookResponse
+// @Failure 400 {object} httperror.Response
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the webhooks:write scope"
+// @Failure 404 {object} httperror.Response
+// @Failure 422 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/webhooks/{webhook_id} [patch]
+func (h handler) keyUpdateWebhook(c *gin.Context) {
+	h.updateWebhook(c)
+}
+
+// keyDisableWebhook answers POST /v1/webhooks/{webhook_id}/disable for an API key with the same rules as the console route.
+// @Summary Disable a webhook endpoint
+// @Description Stops deliveries to a webhook endpoint. Disabling a disabled endpoint changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags webhooks
+// @Produce json
+// @Param webhook_id path string true "Webhook endpoint id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} WebhookResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the webhooks:write scope"
+// @Failure 404 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/webhooks/{webhook_id}/disable [post]
+func (h handler) keyDisableWebhook(c *gin.Context) {
+	h.disableWebhook(c)
+}
+
+// keyEnableWebhook answers POST /v1/webhooks/{webhook_id}/enable for an API key with the same rules as the console route.
+// @Summary Enable a webhook endpoint
+// @Description Turns a disabled webhook endpoint back on and clears its failure count. Enabling an active endpoint changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags webhooks
+// @Produce json
+// @Param webhook_id path string true "Webhook endpoint id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} WebhookResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the webhooks:write scope"
+// @Failure 404 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/webhooks/{webhook_id}/enable [post]
+func (h handler) keyEnableWebhook(c *gin.Context) {
+	h.enableWebhook(c)
+}
+
+// keyDeleteWebhook answers POST /v1/webhooks/{webhook_id}/delete for an API key with the same rules as the console route.
+// @Summary Delete a webhook endpoint
+// @Description Stops deliveries to a webhook endpoint for good and hides it from every other route, keeping its delivery history. Deleting a deleted endpoint changes nothing and answers the same. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags webhooks
+// @Produce json
+// @Param webhook_id path string true "Webhook endpoint id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} WebhookResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the webhooks:write scope"
+// @Failure 404 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/webhooks/{webhook_id}/delete [post]
+func (h handler) keyDeleteWebhook(c *gin.Context) {
+	h.deleteWebhook(c)
+}
+
+// keyTestWebhook answers POST /v1/webhooks/{webhook_id}/test for an API key with the same rules as the console route.
+// @Summary Send a test event
+// @Description Queues one test.ping event for this endpoint, active or disabled, signed like every other event. It is sent once and its outcome shows up in the endpoint's deliveries. Retry safely with the same Idempotency-Key; a new key queues another ping. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags webhooks
+// @Produce json
+// @Param webhook_id path string true "Webhook endpoint id"
+// @Param Idempotency-Key header string true "Unique key for safe retries"
+// @Success 202 {object} QueuedEventResponse
+// @Failure 400 {object} httperror.Response
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the webhooks:write scope"
+// @Failure 404 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/webhooks/{webhook_id}/test [post]
+func (h handler) keyTestWebhook(c *gin.Context) {
+	h.testWebhook(c)
+}
+
+// keyResendDelivery answers POST /v1/webhooks/{webhook_id}/deliveries/{delivery_id}/resend for an API key with the same rules as the console route.
+// @Summary Resend a delivery
+// @Description Queues one more attempt of the delivery's event to this endpoint, with the same event id so the receiver can drop repeats. It is sent once, even if an earlier attempt succeeded, and shows up as a new delivery. Retry safely with the same Idempotency-Key; a new key queues another attempt. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags webhooks
+// @Produce json
+// @Param webhook_id path string true "Webhook endpoint id"
+// @Param delivery_id path string true "Delivery id"
+// @Param Idempotency-Key header string true "Unique key for safe retries"
+// @Success 202 {object} QueuedEventResponse
+// @Failure 400 {object} httperror.Response
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the webhooks:write scope"
+// @Failure 404 {object} httperror.Response
+// @Failure 409 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/webhooks/{webhook_id}/deliveries/{delivery_id}/resend [post]
+func (h handler) keyResendDelivery(c *gin.Context) {
+	h.resendDelivery(c)
+}

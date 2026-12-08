@@ -1,17 +1,22 @@
-// Tests for the MCP endpoint: each one posts a JSON-RPC message to the handler on a bare router, with no
-// database or API key, and checks the reply for initialize, tools/list, an unknown method and an unknown tool.
+// Tests for the MCP endpoint: each one posts a JSON-RPC message to the handler on a bare router, with no database or
+// API key, and checks the reply for initialize, tools/list, an unknown method and an unknown tool. Also checks a write
+// tool's schema and hints, how tool errors read to an agent, that caller credentials round-trip on a context, and
+// that a settings tool needs a live secret server key.
 
 package mcp
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
@@ -103,4 +108,46 @@ func TestUnknownTool(t *testing.T) {
 	result := reply["result"].(map[string]any)
 	require.Equal(t, true, result["isError"])
 	require.Contains(t, result["content"].([]any)[0].(map[string]any)["text"], "customers:read")
+}
+
+// TestWriteToolSchema checks a write tool is not marked read-only, is marked safe to repeat, and lists the values an argument accepts.
+func TestWriteToolSchema(t *testing.T) {
+	info := toInfo(Tool{Name: "place_order", Write: true, Params: []Param{{Name: "side", Required: true, Enum: []string{"buy", "sell"}}, {Name: "reduce_only", Type: "boolean"}}})
+	raw, err := json.Marshal(info)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"name":"place_order","description":"","inputSchema":{"type":"object","properties":{"side":{"type":"string","enum":["buy","sell"]},"reduce_only":{"type":"boolean"}},"required":["side"]},"annotations":{"readOnlyHint":false,"idempotentHint":true}}`, string(raw))
+}
+
+// TestToolErrorMessages checks an agent sees the code and message of client and upstream errors but never the cause of an internal error.
+func TestToolErrorMessages(t *testing.T) {
+	h := &handler{d: httpapi.Deps{Log: zap.NewNop(), Errors: httpapi.NewErrorMapper()}}
+	require.Equal(t, "test_key_read_only: test keys cannot trade", h.message(httperror.New(http.StatusForbidden, "test_key_read_only", "test keys cannot trade")))
+	require.Equal(t, "upstream_error: routing service: send request", h.message(httperror.New(http.StatusBadGateway, "upstream_error", "routing service: send request")))
+	require.Equal(t, http.StatusText(http.StatusInternalServerError), h.message(errors.New("pq: secret detail")))
+}
+
+// TestCredentialsOnContext checks credentials saved on a context are read back, and a bare context has none.
+func TestCredentialsOnContext(t *testing.T) {
+	_, ok := CredentialsFrom(context.Background())
+	require.False(t, ok)
+	want := Credentials{Authorization: "Bearer uf_sk_live_a.b", Origin: "https://app.example", BundleID: "com.example.app", IP: "203.0.113.7"}
+	got, ok := CredentialsFrom(WithCredentials(context.Background(), want))
+	require.True(t, ok)
+	require.Equal(t, want, got)
+}
+
+// TestSettingTools checks a settings tool takes its id argument first, is marked as a write, and is refused without a live secret server key.
+func TestSettingTools(t *testing.T) {
+	tool := OnID("pause_agent", "Pauses an agent.", "agents:write", "agent_id", []Param{{Name: "reason"}},
+		func(context.Context, model.App, uuid.UUID, Args) (string, error) { return "done", nil })
+	require.True(t, tool.ServerSecret)
+	require.True(t, tool.Write)
+	require.Equal(t, []string{"agent_id", "reason"}, []string{tool.Params[0].Name, tool.Params[1].Name})
+	err := allowed(context.Background(), tool)
+	require.ErrorContains(t, err, "secret server key")
+	_, err = tool.Call(context.Background(), model.App{}, Args{"agent_id": "nope"})
+	require.Error(t, err)
+	out, err := tool.Call(context.Background(), model.App{}, Args{"agent_id": uuid.NewString()})
+	require.NoError(t, err)
+	require.Equal(t, "done", out)
 }

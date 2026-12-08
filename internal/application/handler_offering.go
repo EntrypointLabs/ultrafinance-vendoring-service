@@ -320,3 +320,136 @@ func unpaged[R, T any](rows []R, convert func(R) T) httpapi.List[T] {
 	}
 	return httpapi.List[T]{Items: items}
 }
+
+// keyListCapabilities answers GET /v1/capabilities for an API key with the same rules as the console route.
+// @Summary List capabilities
+// @Description Lists every capability the app has requested with the platform's decision, leverage ceiling and jurisdictions. With an API key it needs a secret key with the apps:read scope.
+// @Tags app offering
+// @Produce json
+// @Success 200 {object} httpapi.List[application.capabilityResponse]
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the apps:read scope"
+// @Failure 404 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/capabilities [get]
+func (h *handler) keyListCapabilities(c *gin.Context) {
+	h.listCapabilities(c)
+}
+
+// keyRequestCapability answers PUT /v1/capabilities/{capability} for an API key with the same rules as the console route.
+// @Summary Request a capability
+// @Description Requests a capability (perps, spot, predictions or copy_trading); it stays pending until platform staff decide. If the capability was already requested it is returned unchanged, except that a rejected capability is put back to pending. The body is optional. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags app offering
+// @Accept json
+// @Produce json
+// @Param capability path string true "Capability name"
+// @Param request body capabilityRequest false "Optional reference to supporting evidence"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} capabilityResponse
+// @Failure 400 {object} httperror.Response
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the apps:write scope"
+// @Failure 404 {object} httperror.Response
+// @Failure 409 {object} httperror.Response "The app is closed"
+// @Security APIKeyAuth
+// @Router /v1/capabilities/{capability} [put]
+func (h *handler) keyRequestCapability(c *gin.Context) {
+	h.requestCapability(c)
+}
+
+// keyListProducts answers GET /v1/products for an API key with the same rules as the console route.
+// @Summary List products
+// @Description Lists the app's products and whether each is switched on. With an API key it needs a secret key with the apps:read scope.
+// @Tags app offering
+// @Produce json
+// @Success 200 {object} httpapi.List[application.productResponse]
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the apps:read scope"
+// @Failure 404 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/products [get]
+func (h *handler) keyListProducts(c *gin.Context) {
+	h.listProducts(c)
+}
+
+// keySetProduct answers PUT /v1/products/{product} for an API key with the same rules as the console route.
+// @Summary Switch a product on or off
+// @Description Switches a product (perps, spot, predictions or copy_trading) on or off. The capability for the product must have been requested, and must be active to switch the product on, otherwise 422. Sending the same value again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags app offering
+// @Accept json
+// @Produce json
+// @Param product path string true "Product name"
+// @Param request body productRequest true "Whether the product is on"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} productResponse
+// @Failure 400 {object} httperror.Response
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the apps:write scope"
+// @Failure 404 {object} httperror.Response
+// @Failure 409 {object} httperror.Response "The app is closed"
+// @Failure 422 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/products/{product} [put]
+func (h *handler) keySetProduct(c *gin.Context) {
+	h.setProduct(c)
+}
+
+// keyListCatalog answers GET /v1/markets/catalog for an API key with the same rules as the console route.
+// @Summary List the market catalog
+// @Description Lists every market UltraFinance supports across venues, newest first. With an API key it needs a secret key with the markets:read scope.
+// @Tags markets
+// @Produce json
+// @Param venue query string false "Only this venue"
+// @Param product query string false "Only this product" Enums(perps, spot, predictions)
+// @Param status query string false "Only this status" Enums(listed, reduce_only, delisted)
+// @Param limit query int false "Page size, 1 to 200 (default 50)"
+// @Param after query string false "Cursor returned as next by the previous page"
+// @Success 200 {object} httpapi.List[application.marketResponse]
+// @Failure 400 {object} httperror.Response
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the markets:read scope"
+// @Security APIKeyAuth
+// @Router /v1/markets/catalog [get]
+func (h *handler) keyListCatalog(c *gin.Context) {
+	h.listCatalog(c)
+}
+
+// keyListMarkets answers GET /v1/markets for an API key with the same rules as the console route.
+// @Summary List an app's markets
+// @Description Lists the markets the app lists with their catalog details and the app's own leverage cap. With an API key it needs a secret key with the markets:read scope.
+// @Tags markets
+// @Produce json
+// @Param limit query int false "Page size, 1 to 200 (default 50)"
+// @Param after query string false "Cursor returned as next by the previous page"
+// @Success 200 {object} httpapi.List[application.appMarketResponse]
+// @Failure 400 {object} httperror.Response
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the markets:read scope"
+// @Failure 404 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/markets [get]
+func (h *handler) keyListMarkets(c *gin.Context) {
+	h.listMarkets(c)
+}
+
+// keySetMarket answers PUT /v1/markets/{market_id} for an API key with the same rules as the console route.
+// @Summary List or unlist a market
+// @Description Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out removes the cap. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling approved for the app. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags markets
+// @Accept json
+// @Produce json
+// @Param market_id path string true "Market id"
+// @Param request body marketRequest true "Listing and leverage cap"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} appMarketResponse
+// @Failure 400 {object} httperror.Response
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the markets:write scope"
+// @Failure 404 {object} httperror.Response
+// @Failure 409 {object} httperror.Response "The app is closed"
+// @Failure 422 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/markets/{market_id} [put]
+func (h *handler) keySetMarket(c *gin.Context) {
+	h.setMarket(c)
+}

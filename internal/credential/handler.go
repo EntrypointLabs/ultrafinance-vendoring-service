@@ -31,19 +31,19 @@ const (
 
 // handler serves the console routes for agents, API keys and webhook endpoints.
 type handler struct {
-	d   httpapi.Deps
-	svc *Service
+	d      httpapi.Deps
+	svc    *Service
+	guards *authn.Guards
 }
 
 // caller reads the signed-in console user and the app in the URL, and answers the request itself when either is missing.
 func (h handler) caller(c *gin.Context) (Caller, bool) {
-	app, hasApp := authn.App(c)
-	user, hasUser := authn.Console(c)
-	if !hasApp || !hasUser {
+	app, ok := authn.App(c)
+	if !ok {
 		h.d.Fail(c, httperror.Unauthorized("unauthorized"))
 		return Caller{}, false
 	}
-	return Caller{AppID: app.AppID, UserID: user.User.ID, Actor: authn.Actor(c)}, true
+	return Caller{AppID: app.AppID, UserID: authn.ConsoleUserID(c), Actor: authn.Actor(c)}, true
 }
 
 // target reads the caller and the row id in the URL, and answers the request itself when either is bad.

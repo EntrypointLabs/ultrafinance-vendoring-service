@@ -33,14 +33,15 @@ func (s *service) requestCapability(ctx context.Context, app model.App, by calle
 	evidence = trimmed(evidence)
 	now := store.Now()
 	row := model.AppCapability{
-		AppID:          app.AppID,
-		Capability:     name,
-		PlatformStatus: statusPending,
-		EvidenceRef:    evidence,
-		RequestedBy:    &by.userID,
-		RequestedAt:    now,
-		CreatedAt:      now,
-		UpdatedAt:      now,
+		AppID:            app.AppID,
+		Capability:       name,
+		PlatformStatus:   statusPending,
+		EvidenceRef:      evidence,
+		RequestedBy:      by.userID,
+		RequestedByActor: by.actorText(),
+		RequestedAt:      now,
+		CreatedAt:        now,
+		UpdatedAt:        now,
 	}
 	var out model.AppCapability
 	err := store.InTx(ctx, s.db, func(ctx context.Context, tx bun.Tx) error {
@@ -66,7 +67,7 @@ func (s *service) requestCapability(ctx context.Context, app model.App, by calle
 		next.DecidedBy = nil
 		next.DecidedAt = nil
 		next.Reason = nil
-		next.RequestedBy = &by.userID
+		next.RequestedBy, next.RequestedByActor = by.userID, by.actorText()
 		next.RequestedAt = now
 		next.UpdatedAt = now
 		if evidence != nil {
@@ -114,7 +115,7 @@ func (s *service) setProduct(ctx context.Context, app model.App, by caller, name
 		row.UpdatedAt = now
 		if enabled {
 			row.EnabledAt = &now
-			row.EnabledBy = &by.userID
+			row.EnabledBy, row.EnabledByActor = by.userID, by.actorText()
 		}
 		if err := s.saveProduct(ctx, tx, row, missing); err != nil {
 			return err

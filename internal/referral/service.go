@@ -29,7 +29,7 @@ var errNotEnabled = httperror.Unprocessable("referrals are switched off for this
 type caller struct {
 	appID  int
 	actor  audit.Actor
-	userID uuid.UUID
+	userID *uuid.UUID
 }
 
 // service holds the referral rules and runs each change in one transaction.

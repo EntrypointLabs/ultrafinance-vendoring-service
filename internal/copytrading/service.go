@@ -89,7 +89,7 @@ var errNameTaken = httperror.Conflict("this public name is already taken")
 type caller struct {
 	appID  int
 	actor  audit.Actor
-	userID uuid.UUID
+	userID *uuid.UUID
 }
 
 // service holds the copy trading rules and runs each change in one transaction.

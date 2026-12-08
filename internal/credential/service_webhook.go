@@ -31,7 +31,11 @@ var errSealerKeyChanged = errors.New("credential: sealer changed key while rotat
 
 // CreateWebhook registers a webhook endpoint and returns it with its signing secret, which is stored only sealed.
 func (s *Service) CreateWebhook(ctx context.Context, by Caller, req CreateWebhookRequest) (model.WebhookEndpoint, string, error) {
-	row := model.WebhookEndpoint{AppID: by.AppID, ID: store.NewID(), Status: WebhookActive, CreatedBy: by.UserID}
+	creator, err := by.consoleUser()
+	if err != nil {
+		return model.WebhookEndpoint{}, "", err
+	}
+	row := model.WebhookEndpoint{AppID: by.AppID, ID: store.NewID(), Status: WebhookActive, CreatedBy: creator}
 	if err := applyWebhookDetails(&row, UpdateWebhookRequest{URL: &req.URL, Events: &req.Events}); err != nil {
 		return model.WebhookEndpoint{}, "", err
 	}
@@ -197,7 +201,7 @@ func (s *Service) ResendDelivery(ctx context.Context, by Caller, endpointID, del
 
 // queueForWebhook locks a live endpoint, queues one outbox message for it under a key made of subject, the person and their retry key, and audits it the first time.
 func (s *Service) queueForWebhook(ctx context.Context, by Caller, endpointID uuid.UUID, topic string, subject uuid.UUID, retryKey string, payload any, action string) (QueuedEvent, error) {
-	dedupe := subject.String() + ":" + by.UserID.String() + ":" + retryKey
+	dedupe := subject.String() + ":" + by.Actor.Type + ":" + by.Actor.ID + ":" + retryKey
 	var row model.Outbox
 	err := store.InTx(ctx, s.db, func(ctx context.Context, tx bun.Tx) error {
 		if _, err := liveWebhook(ctx, tx, by.AppID, endpointID, true); err != nil {

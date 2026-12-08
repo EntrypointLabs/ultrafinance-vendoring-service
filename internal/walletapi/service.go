@@ -14,11 +14,14 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
 )
 
-// These name the audit events of the reward writes and their target.
+// These name the audit events of the reward and payout destination writes and their targets.
 const (
-	actionRewardPaid      = "referral_reward.marked_paid"
-	actionRewardCancelled = "referral_reward.cancelled"
-	targetReward          = "referral_reward"
+	actionRewardPaid         = "referral_reward.marked_paid"
+	actionRewardCancelled    = "referral_reward.cancelled"
+	targetReward             = "referral_reward"
+	actionDestinationAdded   = "payout_destination.created"
+	actionDestinationRemoved = "payout_destination.removed"
+	targetDestination        = "payout_destination"
 )
 
 // service holds the database for the audit trail and the wallet clients for reads and for writes.
@@ -76,16 +79,34 @@ type rewardWrite struct {
 
 // rewardAction asks the wallet to mark a reward paid or cancel it with the derived retry key, then records which console user did it.
 func (s *service) rewardAction(ctx context.Context, appID int, actor audit.Actor, rewardID string, w rewardWrite, body any, key string) (RewardView, error) {
-	var out RewardView
 	req := upstream.Request{
 		Method:         http.MethodPost,
 		Path:           appPath(appID, "/referral-rewards/"+url.PathEscape(rewardID)+"/"+w.path),
 		Body:           body,
 		IdempotencyKey: key,
 	}
+	return send[RewardView](ctx, s, appID, actor, req, w.action, targetReward, func(RewardView) string { return rewardID })
+}
+
+// addDestination asks the wallet to add a payout destination for the console user, then records who added it.
+func (s *service) addDestination(ctx context.Context, appID int, actor audit.Actor, body walletDestinationRequest, key string) (DestinationView, error) {
+	req := upstream.Request{Method: http.MethodPost, Path: appPath(appID, "/payout-destinations"), Body: body, IdempotencyKey: key}
+	return send[DestinationView](ctx, s, appID, actor, req, actionDestinationAdded, targetDestination, func(d DestinationView) string { return d.ID })
+}
+
+// removeDestination asks the wallet to remove a payout destination, then records who removed it.
+func (s *service) removeDestination(ctx context.Context, appID int, actor audit.Actor, destinationID, key string) (DestinationView, error) {
+	req := upstream.Request{Method: http.MethodDelete, Path: appPath(appID, "/payout-destinations/"+url.PathEscape(destinationID)), IdempotencyKey: key}
+	return send[DestinationView](ctx, s, appID, actor, req, actionDestinationRemoved, targetDestination, func(DestinationView) string { return destinationID })
+}
+
+// send makes one write to the wallet and records it in the app's audit trail under the id that idOf reads from the reply.
+func send[T any](ctx context.Context, s *service, appID int, actor audit.Actor, req upstream.Request, action, target string, idOf func(T) string) (T, error) {
+	var out T
 	if err := s.write.JSON(ctx, req, &out); err != nil {
-		return RewardView{}, err
+		var zero T
+		return zero, err
 	}
-	err := audit.Record(ctx, s.db, audit.App(appID, actor, w.action, targetReward, rewardID).With(nil, out))
+	err := audit.Record(ctx, s.db, audit.App(appID, actor, action, target, idOf(out)).With(nil, out))
 	return out, err
 }

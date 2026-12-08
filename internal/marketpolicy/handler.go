@@ -1,6 +1,6 @@
 // Routes for the new market policy. Members read an app's policies and its recently listed markets; saving a policy
-// needs the admin role, like the app's market settings, and an Idempotency-Key, and is audited. Staff read listed
-// events by state. App settings have no API key routes today, so the policy has none either.
+// needs the admin role with a second factor, like the app's market settings, and an Idempotency-Key, and is audited.
+// API keys read with markets:read and save with a live secret server key and markets:write. Staff read listed events.
 
 package marketpolicy
 
@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
@@ -23,8 +24,11 @@ func Register(w *Worker) httpapi.Module {
 		h := handler{d: d, w: w}
 		g := r.Guards
 		r.OrgApp.GET("/market-policy", h.getPolicies)
-		r.OrgApp.PUT("/market-policy", g.Role(authn.RoleAdmin), g.Idempotency(), h.putPolicy)
+		r.OrgApp.PUT("/market-policy", g.Role(authn.RoleAdmin), g.MFA(), g.Idempotency(), h.putPolicy)
 		r.OrgApp.GET("/markets/new", h.listNew)
+		r.API.GET("/market-policy", append(g.KeyRead(apikey.ScopeMarketsRead), h.keyGetPolicies)...)
+		r.API.PUT("/market-policy", append(g.KeyWrite(apikey.ScopeMarketsWrite), h.keyPutPolicy)...)
+		r.API.GET("/markets/new", append(g.KeyRead(apikey.ScopeMarketsRead), h.keyListNew)...)
 		r.Admin.GET("/markets/listed-events", h.listEvents)
 	}
 }
@@ -81,8 +85,7 @@ func (h handler) getPolicies(c *gin.Context) {
 // @Router /console/v1/organizations/{org_id}/apps/{app_id}/market-policy [put]
 func (h handler) putPolicy(c *gin.Context) {
 	app, ok := authn.App(c)
-	user, signedIn := authn.Console(c)
-	if !ok || !signedIn {
+	if !ok {
 		h.d.Fail(c, httperror.NotFound("app not found"))
 		return
 	}
@@ -91,7 +94,7 @@ func (h handler) putPolicy(c *gin.Context) {
 		h.d.Fail(c, err)
 		return
 	}
-	view, err := h.w.savePolicy(c.Request.Context(), app, authn.Actor(c), user.User.ID, req)
+	view, err := h.w.savePolicy(c.Request.Context(), app, authn.Actor(c), authn.ConsoleUserID(c), req)
 	if err != nil {
 		h.d.Fail(c, err)
 		return
@@ -207,4 +210,60 @@ func (h handler) listEvents(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, httpapi.List[EventView]{Items: items})
+}
+
+// keyGetPolicies answers GET /v1/market-policy for an API key with the same rules as the console route.
+// @Summary Show the new market policy
+// @Description Lists the app's policy for perps, spot and predictions; saved is false for the default (notify about every new market of every venue). With an API key it needs a secret key with the markets:read scope.
+// @Tags markets
+// @Produce json
+// @Success 200 {object} httpapi.List[marketpolicy.PolicyView]
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the markets:read scope"
+// @Failure 404 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/market-policy [get]
+func (h handler) keyGetPolicies(c *gin.Context) {
+	h.getPolicies(c)
+}
+
+// keyPutPolicy answers PUT /v1/market-policy for an API key with the same rules as the console route.
+// @Summary Save the new market policy for one product
+// @Description Sets what happens when the catalog lists a new market of the product. mode notify (the default) tells the app by webhook; auto_all lists every new market for the app; auto_threshold lists it when it meets every min_* threshold given (at least one is needed); off does nothing. venues limits the policy to those venues (empty means all). notify holds the same thresholds as a filter on which markets the app is told about. A figure the venue did not send never meets a threshold. min_open_interest_usd is for perps only. A market is listed through the same rules as PUT on an app market, with the venue's leverage limit, lowered to the app's approved ceiling, as its cap. Audited as app.market_policy_updated. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags markets
+// @Accept json
+// @Produce json
+// @Param Idempotency-Key header string true "Unique key that makes the request safe to retry"
+// @Param request body PolicyRequest true "Policy for one product"
+// @Success 200 {object} PolicyView
+// @Failure 400 {object} httperror.Response "Invalid body or missing Idempotency-Key"
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the markets:write scope"
+// @Failure 404 {object} httperror.Response
+// @Failure 422 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/market-policy [put]
+func (h handler) keyPutPolicy(c *gin.Context) {
+	h.putPolicy(c)
+}
+
+// keyListNew answers GET /v1/markets/new for an API key with the same rules as the console route.
+// @Summary List new markets
+// @Description Markets the catalog sync listed in the last days (default MARKET_POLICY_WATCH_DAYS, at most 30), highest 24h volume first, then liquidity, then newest; a missing figure ranks last. Each shows the venue's figures, every decision the app's policy made (reason listed or trending; outcome enabled, notified or skipped with detail; notice none, sent, digest or digested), the app's own setting, and enable: the existing PUT on the app market, ready to send, while the market is not listed for the app. With an API key it needs a secret key with the markets:read scope.
+// @Tags markets
+// @Produce json
+// @Param days query int false "Days back, 1 to 30"
+// @Param venue query string false "Only this venue"
+// @Param product query string false "Only this product" Enums(perps, spot, predictions)
+// @Param min_volume_24h_usd query string false "Only markets with at least this 24h volume in US dollars"
+// @Param limit query int false "How many, 1 to 200 (default 50)"
+// @Success 200 {object} httpapi.List[marketpolicy.NewMarketView]
+// @Failure 400 {object} httperror.Response
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the markets:read scope"
+// @Failure 404 {object} httperror.Response
+// @Security APIKeyAuth
+// @Router /v1/markets/new [get]
+func (h handler) keyListNew(c *gin.Context) {
+	h.listNew(c)
 }

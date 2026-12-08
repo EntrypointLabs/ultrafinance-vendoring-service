@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
@@ -38,7 +39,11 @@ func (s *Service) CreateAPIKey(ctx context.Context, by Caller, req CreateAPIKeyR
 	if err != nil {
 		return model.APIKey{}, "", err
 	}
-	row, token := mintKey(by, spec)
+	creator, err := by.consoleUser()
+	if err != nil {
+		return model.APIKey{}, "", err
+	}
+	row, token := mintKey(by.AppID, creator, spec)
 	err = store.InTx(ctx, s.db, func(ctx context.Context, tx bun.Tx) error {
 		if err := checkWithinApp(ctx, tx, by.AppID, spec); err != nil {
 			return err
@@ -131,6 +136,10 @@ func (s *Service) RotateAPIKey(ctx context.Context, by Caller, id uuid.UUID, req
 	if err != nil {
 		return model.APIKey{}, "", err
 	}
+	creator, err := by.consoleUser()
+	if err != nil {
+		return model.APIKey{}, "", err
+	}
 	var next model.APIKey
 	var token string
 	err = store.InTx(ctx, s.db, func(ctx context.Context, tx bun.Tx) error {
@@ -138,7 +147,7 @@ func (s *Service) RotateAPIKey(ctx context.Context, by Caller, id uuid.UUID, req
 		if err != nil {
 			return err
 		}
-		next, token = mintKey(by, specOf(old))
+		next, token = mintKey(by.AppID, creator, specOf(old))
 		next.RotatedFrom = &old.ID
 		if err := insertRow(ctx, tx, &next); err != nil {
 			return fmt.Errorf("credential: inserting rotated api key: %w", err)
@@ -213,10 +222,10 @@ func retireOldKey(ctx context.Context, tx bun.IDB, old *model.APIKey, grace time
 }
 
 // mintKey builds a new key row and its full token; only the hash of the secret part is kept on the row.
-func mintKey(by Caller, spec keySpec) (model.APIKey, string) {
+func mintKey(appID int, creator uuid.UUID, spec keySpec) (model.APIKey, string) {
 	keyID := keyIDStart + keyPrefix(spec.kind) + keySeparator + spec.mode + keySeparator + secret.Token(keyIDLength)
 	row := model.APIKey{
-		AppID:            by.AppID,
+		AppID:            appID,
 		ID:               store.NewID(),
 		Kind:             spec.kind,
 		KeyID:            keyID,
@@ -226,7 +235,7 @@ func mintKey(by Caller, spec keySpec) (model.APIKey, string) {
 		AllowedIPs:       spec.ips,
 		AllowedOrigins:   spec.origins,
 		AllowedBundleIDs: spec.bundleIDs,
-		CreatedBy:        by.UserID,
+		CreatedBy:        creator,
 		ExpiresAt:        spec.expiresAt,
 	}
 	if spec.kind == apikey.KindPublishable {
@@ -241,7 +250,7 @@ func mintKey(by Caller, spec keySpec) (model.APIKey, string) {
 func specOf(row model.APIKey) keySpec {
 	return keySpec{
 		kind:      row.Kind,
-		mode:      modeOf(row.KeyID),
+		mode:      authn.KeyMode(row.KeyID),
 		label:     row.Label,
 		scopes:    row.Scopes,
 		ips:       row.AllowedIPs,

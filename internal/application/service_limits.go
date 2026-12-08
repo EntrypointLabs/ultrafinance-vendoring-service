@@ -101,6 +101,7 @@ func (s *service) saveTierLimit(ctx context.Context, app model.App, by caller, t
 		WithdrawalCooldownHours: req.WithdrawalCooldownHours,
 		EffectiveAt:             now,
 		ChangedBy:               by.userID,
+		ChangedByActor:          by.actorText(),
 		CreatedAt:               now,
 	}
 	if req.EffectiveAt != nil {

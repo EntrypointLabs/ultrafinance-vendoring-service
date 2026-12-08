@@ -123,3 +123,26 @@ func (h handler) consoleUnfreeze(c *gin.Context) {
 func (h handler) consoleRiskState(c *gin.Context) {
 	h.riskState(c)
 }
+
+// keyRiskState answers PUT /v1/customers/{customer_id}/risk-state for an API key with the same rules as the console route.
+// @Summary Set a customer's risk state
+// @Description Sets risk_state to clear, review or blocked and records the reason. Setting the current state changes nothing; a closed customer answers 409. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the customers:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags console customers
+// @Accept json
+// @Produce json
+// @Security APIKeyAuth
+// @Param customer_id path string true "Customer id"
+// @Param request body RiskStateRequest true "New risk state and the reason"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} CustomerView
+// @Failure 400 {object} httperror.Response "Invalid input"
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the customers:write scope"
+// @Failure 404 {object} httperror.Response "Not found, or it belongs to another app"
+// @Failure 409 {object} httperror.Response "Clashes with the current state"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /v1/customers/{customer_id}/risk-state [put]
+func (h handler) keyRiskState(c *gin.Context) {
+	h.consoleRiskState(c)
+}

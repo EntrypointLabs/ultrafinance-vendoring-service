@@ -1,5 +1,6 @@
 // Package upstream sends one request to another service and maps its reply. Do returns the raw body and headers of a
-// 2xx reply; JSON decodes that body into a value. Errors are *httperror.Error values ready for the console.
+// 2xx reply; JSON decodes that body into a value. Errors are *httperror.Error values ready for the console, or, for a
+// Forwarding client that passes the caller's own credentials on, every 4xx reply as the service gave it.
 package upstream
 
 import (
@@ -34,16 +35,24 @@ var passed = map[int]bool{
 	http.StatusServiceUnavailable:  true,
 }
 
-// Client calls one other service with this service's service token.
+// Client calls one other service with this service's service token, or with the caller's own credentials when forwarding.
 type Client struct {
-	name string
-	base string
-	http *http.Client
+	name    string
+	base    string
+	http    *http.Client
+	forward bool
 }
 
 // New returns a client for the named service at baseURL that sends through h; with an empty baseURL every call answers 503.
 func New(name, baseURL string, h *http.Client) *Client {
 	return &Client{name: name, base: strings.TrimRight(baseURL, "/"), http: h}
+}
+
+// Forwarding returns a client for the named service that sends the caller's own credentials, so every 4xx reply is about the caller and keeps its status, code and message; with an empty baseURL every call answers 503.
+func Forwarding(name, baseURL string, h *http.Client) *Client {
+	c := New(name, baseURL, h)
+	c.forward = true
+	return c
 }
 
 // Configured reports whether the client has an address to call.
@@ -58,6 +67,7 @@ type Request struct {
 	Query          url.Values
 	Body           any
 	IdempotencyKey string
+	Header         http.Header
 }
 
 // Reply is a successful answer: its body and headers.
@@ -109,7 +119,7 @@ func (c *Client) JSON(ctx context.Context, r Request, out any) error {
 	return nil
 }
 
-// build makes the HTTP request, with a JSON body and retry key when given.
+// build makes the HTTP request, with the given headers, a JSON body and retry key when given.
 func (c *Client) build(ctx context.Context, r Request) (*http.Request, error) {
 	target := c.base + r.Path
 	if len(r.Query) > 0 {
@@ -127,6 +137,11 @@ func (c *Client) build(ctx context.Context, r Request) (*http.Request, error) {
 	if err != nil {
 		return nil, fmt.Errorf("new request: %w", err)
 	}
+	for name, values := range r.Header {
+		for _, v := range values {
+			req.Header.Add(name, v)
+		}
+	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -137,9 +152,9 @@ func (c *Client) build(ctx context.Context, r Request) (*http.Request, error) {
 	return req, nil
 }
 
-// mapStatus turns a failed upstream reply into the error the console gets.
+// mapStatus turns a failed upstream reply into the error the caller gets.
 func (c *Client) mapStatus(status int, body []byte) *httperror.Error {
-	if !passed[status] {
+	if !passed[status] && (!c.forward || status < 400 || status > 499) {
 		return c.failed(fmt.Sprintf("answered %d", status))
 	}
 	var parsed httperror.Response

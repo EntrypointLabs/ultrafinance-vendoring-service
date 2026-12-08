@@ -32,12 +32,22 @@ server-side, for the signed-in member's organization and app only.
   (same filters and replies as its `/v1` routes), `GET .../treasury` (the `/v1/treasury` reply,
   `{"balances":[{"unit","treasury","fee_revenue","held_for_payouts"}]}`), and
   `POST .../referral-rewards/{id}/paid` and `POST .../referral-rewards/{id}/cancel` (needing `wallet:write`
-  and an `Idempotency-Key`).
+  and an `Idempotency-Key`), and `POST .../payout-destinations` and `DELETE .../payout-destinations/{id}`
+  (`wallet:write`, `Idempotency-Key`; the create body adds `requested_by`, the console user's id).
 - Replies are decoded into this package's own shapes (the same fields as the wallet's `/v1` replies), so
   fields the wallet adds later never reach the browser unseen.
 - Reads: any member. Reward writes: operator role, recent second factor, `Idempotency-Key`. After the wallet
   accepts one, this service records `referral_reward.marked_paid` or `referral_reward.cancelled` on the app's
   audit trail, since the wallet only sees this service as the caller.
+- Payout destinations are added and removed only here, in the console:
+  `POST /console/v1/organizations/{org_id}/apps/{app_id}/payout-destinations` (body `kind` bank or usdc,
+  `label`, `chain_id`, `address`, `provider`, `provider_account_ref`) and `DELETE .../payout-destinations/{id}`.
+  Both need the admin role, a recent second factor and an `Idempotency-Key`, because the wallet only checks that
+  `requested_by` is a real user and cannot check membership. API keys may only list destinations and pay out to
+  existing ones (on the wallet). The key sent to the wallet is `upstream.ForwardKey` of the caller, the app and
+  the console's key, so a console retry repeats the same wallet call. Create answers 201 (also when the wallet
+  already had it); delete answers 200, also for a removed destination, and passes the wallet's 409 while a payout
+  to it is open. Audited as `payout_destination.created` and `payout_destination.removed`.
 - There are no builder routes in the console. Builder fees are a platform matter: the wallet's one builder
   wallet, its balance and its sweeps stay staff-only (`/admin/v1/builder/sweeps` on the wallet).
 
@@ -101,7 +111,7 @@ outside; these are the rules the code relies on.
 ### Sign-in checks (`internal/authn`)
 
 - Guards build on each other: `Session` then `Member` then `Role`/`OrgApp`/`MFA` for the console; `APIKey`
-  then `Scope`/`SecretKey` for keys; `Staff` then `StaffRole`/`StaffApp`/`Grant` for staff; `Service` for
+  then `Scope`/`SecretKey`/`ServerSecretKey` for keys (`KeyRead` and `KeyWrite` bundle them for settings); `Staff` then `StaffRole`/`StaffApp`/`Grant` for staff; `Service` for
   other services, with `ServiceApp` loading the app by number or public id.
 - The app always comes from a guard, never from a body; handlers must filter every query by its `AppID`.
 - Every failed sign-in is the same 401; another tenant's rows are 404.
@@ -109,6 +119,11 @@ outside; these are the rules the code relies on.
   write checks again under the user's row lock. `NoSSO` keeps SSO sessions off a person's own credentials.
 - `Idempotency` stores replies in the shared store for console, admin and internal routes; `KeyIdempotency`
   stores them in the app's own rows and must follow `APIKey`. Both scope keys per caller.
+- `SecretKey` lets secret and agent keys through. `ServerSecretKey` (`RequireServerSecret` for MCP tools) lets
+  only a live secret key that no agent holds through: agent and publishable keys answer
+  `403 server_key_required`, test keys `403 test_key_read_only`. Settings writes use it.
+- `ConsoleUserID` is the signed-in user's id or nil for a key, and `ActorText` writes an actor as `type:id` for
+  the settings tables' `*_actor` columns. `KeyMode` reads live or test from a key id.
 - `AttemptLimit` counts tries per hashed subject (email sign-in) and answers for the route instead of 429.
 
 ### Sign-in and personal credentials (`internal/identity`)
@@ -150,8 +165,55 @@ outside; these are the rules the code relies on.
 - Every query filters by the guarded app. A closed app refuses every change (`RequireOpen`).
 - A product is on only while its capability is active; an app market's cap stays under the venue limit and the
   approved ceiling. Tier limits and trading fees are versions, never edited; the newest started one is in force.
-- A staff pause cannot be lifted from the console. Writes that move state check the current state first, so
-  a repeat writes no second audit event.
+- A staff pause cannot be lifted from the console; a pause set by a console user or an API key can. Writes that
+  move state check the current state first, so a repeat writes no second audit event.
+- Changing the app (rename), requesting a capability, switching a product and listing a market now also need a
+  recent second factor in the console, like limits and fees.
+
+### Settings with an API key (group (a))
+
+- The everyday console settings are also served on `/v1` for API keys, by the same handlers: each `key*`
+  handler hands the request to the console one and only adds its own API docs. The routes sit next to the
+  console ones in each package's `routes.go`. Group (b) (keys, webhook create and secret rotation, agent
+  create/update/resume, trusted networks and websites, resume signing, the organization, members, invites,
+  app creation, legal acceptance, org audit) and payout destination changes stay console-only.
+- Reads need a secret key (agent keys included) with the scope; writes need `KeyWrite`: a live secret server key
+  (`ServerSecretKey`), the scope and an `Idempotency-Key` (`KeyIdempotency`). A draft app serves only test keys,
+  so its settings can be changed only in the console until it goes live.
+- Scopes, added to the kit's `apikey.Scopes` (not `ReadScopes`, so publishable keys never hold them):
+  `apps:read`/`apps:write` (the app, signing pause, capabilities, products, tier limits, the trading fee and
+  usage; fees and limits sit under `apps:*` rather than scopes of their own), `markets:write` with the existing
+  `markets:read` (app markets, catalog, prediction venues, new market policy, new markets), `webhooks:read`/
+  `webhooks:write`, `agents:read`/`agents:write`, `logs:read` (logs, analytics), `audit:read` (app audit events,
+  staff access grants), and the existing `customers:write` (risk state), `copy:read`/`copy:write` (copy settings
+  and trader decisions) and `referral:read`/`referral:write` (referral settings, referral approval).
+  `GET /v1/trading-fee` now needs `apps:read` instead of `referral:read`.
+- Routes: `GET/PATCH /v1/app`, `POST /v1/app/signing/pause`, `GET /v1/capabilities`, `PUT
+  /v1/capabilities/{capability}`, `GET /v1/products`, `PUT /v1/products/{product}`, `GET /v1/markets`,
+  `GET /v1/markets/catalog`, `PUT /v1/markets/{market_id}`, `GET /v1/tier-limits`, `GET
+  /v1/tier-limits/{tier}/versions`, `POST /v1/tier-limits/{tier}`, `GET /v1/trading-fee[/versions]`, `POST
+  /v1/trading-fee`, `GET /v1/usage`, `GET /v1/access-grants`, `GET /v1/logs`, `GET /v1/analytics`, `GET
+  /v1/audit-events`, `GET/PUT /v1/market-policy`, `GET /v1/markets/new`, `GET /v1/prediction-venues`, `PUT
+  /v1/prediction-venues/{venue}`, `PUT /v1/customers/{id}/risk-state`, `GET /v1/copy/settings[/versions]`,
+  `POST /v1/copy/settings`, `POST /v1/copy/traders/{id}/{approve,reject,pause,resume,delist}`, `GET
+  /v1/referral-settings/versions`, `POST /v1/referral-settings`, `POST /v1/referrals/{id}/approve`, `GET
+  /v1/webhooks`, `GET /v1/webhooks/event-types`, `GET /v1/webhooks/{id}[/deliveries]`, `PATCH
+  /v1/webhooks/{id}`, `POST /v1/webhooks/{id}/{disable,enable,delete,test}`, `POST
+  /v1/webhooks/{id}/deliveries/{delivery_id}/resend`, `GET /v1/agents[/{id}]`, `POST
+  /v1/agents/{id}/{pause,retire}`, `POST /v1/agents/pause-all`.
+- Who changed it: callers carry an optional user id (`*uuid.UUID`, nil for a key, never `uuid.Nil`) and the
+  audit actor. Settings rows keep `changed_by`/`requested_by`/`enabled_by`/`updated_by` for a console user and
+  always fill the new `*_actor` column (`console_user:<id>` or `api_key:<id>`); replies show both. A signing
+  pause names an `api_key` actor. Creating keys, webhooks and agents still needs a console user
+  (`Caller.consoleUser`). Webhook test and resend dedupe on the actor instead of the user.
+- Every transition these routes reach already checks the current state, so a repeat is a no-op even with a new
+  retry key; settings saves of the same terms add no version.
+
+### Console fixes in this change
+
+- A second factor is now needed for webhook `PATCH`, market policy `PUT`, app `PATCH`, capability, product and
+  market `PUT`, agent create and update, and customer risk state. The SSO connection list is owner-only, like
+  every other SSO route.
 
 ### Agents, API keys and webhook endpoints (`internal/credential`)
 
@@ -159,6 +221,22 @@ outside; these are the rules the code relies on.
   id, reaches the audit trail, and replies carrying a secret are `no-store`.
 - Retiring an agent revokes its keys in the same transaction. A key rotates once; the old one may live for a
   grace time but never past its own expiry. A deleted endpoint keeps its delivery history and 404s otherwise.
+- Scopes are checked against the kit's `apikey.Scopes`; publishable keys only get `apikey.ReadScopes`. So
+  `markets:read`, `trading:read` and `trading:write` work on secret and agent keys, and a publishable key may
+  hold `markets:read` but not the trading scopes. There is no default scope set: every key names its scopes.
+- `POST /internal/v1/api-keys/verify` lets routing accept business keys directly. It runs `Guards.VerifyKey`,
+  the same `apikey.Verifier.Verify` call the `/v1` guard makes (secret, expiry, revocation, app status, agent
+  status, the caller's address or website), records last use, and records an address or website refusal with
+  the caller's own address. Body `{token, ip, origin, bundle_id}`; replies `200 {key_id, app_id,
+  app_public_id, kind, mode, scopes}`, `401 invalid_api_key` (unknown, wrong, expired or revoked key, an app
+  that does not accept it, a paused agent) or `403 ip_not_allowed`/`origin_not_allowed`. It is read-only, so
+  no `Idempotency-Key`.
+- The route sits on its own `KeyCheck` group under `/internal/v1`: the same rate limits, timeout, body limit
+  and service token check (`vendoring:read`), but no lockout. The lockout counts every 401 against the
+  caller's address, and here the caller is routing, so bad keys sent by routing's clients would otherwise
+  lock routing out of every internal route. Routing caches answers and runs its own limits per client.
+- Routing must be listed in `AUTH_SERVICE_ISSUERS`. Its requests share the internal rate limit (by address,
+  then by service), `RATE_LIMIT_RPS`/`RATE_LIMIT_BURST`; a busy routing with many cold keys may need more.
 
 ### Customers (`internal/customer`)
 
@@ -218,10 +296,40 @@ outside; these are the rules the code relies on.
 - The dialer refuses private, loopback, link-local, NAT64 and 6to4-wrapped internal addresses at connect time.
 - Auto-disable updates only an active endpoint, so exactly one replica queues the one notice email.
 
-### MCP (`internal/mcp`)
+### MCP (`internal/mcp`, `internal/trading`)
 
-- JSON-RPC 2.0 over Streamable HTTP at `POST /v1/mcp`, behind the `/v1` key checks. Tools are read-only and
-  call each package's service in process with the scope the matching REST route needs.
+- JSON-RPC 2.0 over Streamable HTTP at `POST /v1/mcp`, behind the `/v1` key checks. Customer, referral and
+  copy trading read tools call each package's service in process with the scope the matching REST route needs.
+- Settings tools (`mcp.Setting`, `mcp.OnID`) set `ServerSecret`, so only a live secret server key may call them,
+  like the REST writes: `pause_signing` (`apps:write`), `set_customer_risk_state` (`customers:write`),
+  `approve_copy_trader`, `pause_copy_trader`, `resume_copy_trader` (`copy:write`), `approve_referral`
+  (`referral:write`), `disable_webhook`, `enable_webhook` (`webhooks:write`), `pause_agent`,
+  `pause_all_agents` (`agents:write`). Reads: `get_app`, `get_trading_fee` (`apps:read`). They take no
+  `idempotency_key`: each is a state change that does nothing on repeat, so a retry is safe without one.
+  Each records its own audit event with the key as actor (`mcp.Actor`).
+- A tool may be a write (`Tool.Write`): `tools/list` then shows `readOnlyHint: false` and
+  `idempotentHint: true`. Arguments may list their allowed values (`enum`) for agents.
+- Tool errors read `code: message`. Only plain internal errors (500) are hidden; upstream failures (502, 503,
+  504) keep their code and message so an agent can tell an outage from a refusal.
+- `internal/trading` offers `list_venues`, `list_markets`, `get_market`, `get_ticker`, `get_orderbook`,
+  `get_trades`, `get_candles` (`markets:read`), `get_quote`, `get_account`, `list_open_orders`, `list_fills`
+  (`trading:read`), `place_order` and `cancel_order` (`trading:write`, secret or agent keys). Each calls
+  routing's `/v1/{venue}/...` at `MCP_ROUTING_URL` (default `http://localhost:8080`, the compose address).
+- The scope is checked here first, then routing checks it again with the caller's own credentials: the MCP
+  handler saves the request's `Authorization`, `Origin`, `X-UF-Bundle-Id` and client address on the context
+  (`mcp.WithCredentials`), and the trading client forwards them (the address as `X-Forwarded-For`). So routing
+  enforces test-key limits (`test_key_read_only`) and that `account` belongs to one of the app's customers.
+  Routing honours the forwarded address only when vendoring is in its `TRUSTED_PROXIES`; otherwise a key
+  limited by `allowed_ips` passes here and is refused by routing.
+- The client is `upstream.Forwarding`: unlike the console clients it passes every 4xx (401, 403, 429
+  included) through with routing's status, code and message, since they are about the caller's own key.
+  5xx still become `502 upstream_error`.
+- Writes require `idempotency_key` (at most 255 bytes), sent as `Idempotency-Key` unchanged; routing scopes
+  it per key holder (`apikey|<app_id>`). A call cut off by `REQUEST_TIMEOUT` (30s) is retried with the same
+  key to read the first result. `get_quote` changes nothing and takes no key.
+- Path values (`symbol`, `account`) are escaped, `:` included; `.` and `..` are refused. The venue must be one
+  of `marketsync.Venues()`. `list_markets` asks for 100 markets unless told otherwise and returns
+  `{markets, next_cursor}` from routing's `X-Next-Cursor`. Replies are routing's JSON unchanged.
 
 ### Shared helpers (`internal/store`, `internal/secret`, `internal/model`)
 
@@ -237,9 +345,10 @@ outside; these are the rules the code relies on.
 
 ### Schema and tests (`migrations`, `internal/testdb`)
 
-- Every `.sql` file is embedded and applied in name order by the bun migrator. Nothing is deployed yet, so
-  schema changes go into the one initial migration; after the first deploy, add a new file and never edit an
-  applied one.
+- Every `.sql` file is embedded and applied in name order by the bun migrator. Schema changes used to go into
+  the initial migration; `20261208000000_settings_by_api_key.up.sql` is the first separate one (nullable
+  `changed_by`, the `*_actor` columns, an `api_key` signing pause). Add new files from now on and never edit an
+  applied one. Other services' fixtures that insert `changed_by` alone still pass its check.
 - Schema rules: the app is the tenant and app tables key on `(app_id, id)` with foreign keys carrying
   `app_id`; nothing is deleted; fixed lists are check constraints; no functions, triggers or row level security.
 - `testdb.New` reads `POSTGRES_TEST_DSN` (skips without it), creates a randomly named, fully migrated database

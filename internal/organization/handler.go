@@ -355,3 +355,25 @@ func (h *handler) listAppAuditEvents(c *gin.Context) {
 	}
 	h.auditTrail(c, audit.ScopeApp, app.AppID)
 }
+
+// keyListAppAuditEvents answers GET /v1/audit-events for an API key with the same rules as the console route.
+// @Summary List an app's audit events
+// @Description Returns the app's audit trail, newest first, paged by seq. Each entry carries its before and after detail unless that detail was erased, and its chain hashes in hex. With an API key it needs a secret key with the audit:read scope.
+// @Tags audit
+// @Produce json
+// @Security APIKeyAuth
+// @Param limit query int false "Page size, 1 to 200 (default 50)"
+// @Param before query int false "Return entries with a seq below this one; use the next value of the previous page"
+// @Param action query string false "Only entries with this action"
+// @Param target_type query string false "Only entries about this kind of target; needs target_id"
+// @Param target_id query string false "Only entries about this target; needs target_type"
+// @Success 200 {object} httpapi.List[organization.AuditEventResponse]
+// @Failure 400 {object} httperror.Response "Invalid paging or filter parameters"
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the audit:read scope"
+// @Failure 404 {object} httperror.Response "Unknown organization or app, or not a member"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /v1/audit-events [get]
+func (h *handler) keyListAppAuditEvents(c *gin.Context) {
+	h.listAppAuditEvents(c)
+}

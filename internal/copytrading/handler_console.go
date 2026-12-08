@@ -347,3 +347,169 @@ func (h *handler) adminListTraders(c *gin.Context) {
 func (h *handler) adminListFollows(c *gin.Context) {
 	h.listFollows(c, false)
 }
+
+// keyGetSettings answers GET /v1/copy/settings for an API key with the same rules as the console route.
+// @Summary Get the copy trading settings in force
+// @Description Returns the saved settings version with the highest number that has already taken effect. With an API key it needs a secret key with the copy:read scope.
+// @Tags copy trading
+// @Produce json
+// @Security APIKeyAuth
+// @Success 200 {object} settingsResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the copy:read scope"
+// @Failure 404 {object} httperror.Response "Unknown app, or no settings saved yet"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /v1/copy/settings [get]
+func (h *handler) keyGetSettings(c *gin.Context) {
+	h.getSettings(c)
+}
+
+// keyListSettingsVersions answers GET /v1/copy/settings/versions for an API key with the same rules as the console route.
+// @Summary List copy trading settings versions
+// @Description Returns every saved settings version from the highest version down, including versions that have not taken effect yet. Pass the returned next value as before_version to read the following page. With an API key it needs a secret key with the copy:read scope.
+// @Tags copy trading
+// @Produce json
+// @Security APIKeyAuth
+// @Param limit query int false "Page size, 1 to 200 (default 50)"
+// @Param before_version query int false "Only versions below this one"
+// @Success 200 {object} httpapi.List[copytrading.settingsResponse]
+// @Failure 400 {object} httperror.Response "Invalid limit or before_version"
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the copy:read scope"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /v1/copy/settings/versions [get]
+func (h *handler) keyListSettingsVersions(c *gin.Context) {
+	h.listSettingsVersions(c)
+}
+
+// keySaveSettings answers POST /v1/copy/settings for an API key with the same rules as the console route.
+// @Summary Save copy trading settings
+// @Description Saves the full set of rules as a new immutable version; earlier versions are never changed. Every rule of the settings is checked first, copy_perps, copy_spot and copy_predictions may only be true for products the app has enabled, and max_leverage may not exceed the app's perps leverage ceiling. Leave effective_at out to apply the settings now. Saving rules identical to the latest version returns that version with 200 and adds nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags copy trading
+// @Accept json
+// @Produce json
+// @Security APIKeyAuth
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Param request body settingsRequest true "The full settings"
+// @Success 201 {object} settingsResponse "New version saved"
+// @Success 200 {object} settingsResponse "Nothing changed; the latest version is returned"
+// @Failure 400 {object} httperror.Response "Invalid input"
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the copy:write scope"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 409 {object} httperror.Response "Saved by someone else at the same time, or the Idempotency-Key is still running"
+// @Failure 422 {object} httperror.Response "A rule of the settings is broken, or copy trading is not enabled for this app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /v1/copy/settings [post]
+func (h *handler) keySaveSettings(c *gin.Context) {
+	h.saveSettings(c)
+}
+
+// keyApproveTrader answers POST /v1/copy/traders/{trader_id}/approve for an API key with the same rules as the console route.
+// @Summary Approve a trader
+// @Description Moves a trader from in_review to listed and stamps listed_at. Approving a trader who is already listed changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags copy trading
+// @Produce json
+// @Security APIKeyAuth
+// @Param trader_id path string true "Trader id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} traderResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the copy:write scope"
+// @Failure 404 {object} httperror.Response "Unknown app or trader"
+// @Failure 409 {object} httperror.Response "The trader is paused or delisted"
+// @Failure 422 {object} httperror.Response "Copy trading is not enabled for this app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /v1/copy/traders/{trader_id}/approve [post]
+func (h *handler) keyApproveTrader(c *gin.Context) {
+	h.approveTrader(c)
+}
+
+// keyRejectTrader answers POST /v1/copy/traders/{trader_id}/reject for an API key with the same rules as the console route.
+// @Summary Reject a trader
+// @Description Moves a trader from in_review to delisted, which is final: the customer cannot register as a trader again. Rejecting a trader who is already delisted changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags copy trading
+// @Produce json
+// @Security APIKeyAuth
+// @Param trader_id path string true "Trader id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} traderResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the copy:write scope"
+// @Failure 404 {object} httperror.Response "Unknown app or trader"
+// @Failure 409 {object} httperror.Response "The trader is listed or paused"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /v1/copy/traders/{trader_id}/reject [post]
+func (h *handler) keyRejectTrader(c *gin.Context) {
+	h.rejectTrader(c)
+}
+
+// keyPauseTrader answers POST /v1/copy/traders/{trader_id}/pause for an API key with the same rules as the console route.
+// @Summary Pause a trader
+// @Description Moves a trader from listed to paused, stamps paused_at and keeps the reason code. Existing follows are left as they are; new ones are refused. Pausing a trader who is already paused changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags copy trading
+// @Accept json
+// @Produce json
+// @Security APIKeyAuth
+// @Param trader_id path string true "Trader id"
+// @Param request body reasonRequest true "Why the trader is paused"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} traderResponse
+// @Failure 400 {object} httperror.Response "Invalid input"
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the copy:write scope"
+// @Failure 404 {object} httperror.Response "Unknown app or trader"
+// @Failure 409 {object} httperror.Response "The trader is in review or delisted"
+// @Failure 422 {object} httperror.Response "Invalid reason code"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /v1/copy/traders/{trader_id}/pause [post]
+func (h *handler) keyPauseTrader(c *gin.Context) {
+	h.pauseTrader(c)
+}
+
+// keyResumeTrader answers POST /v1/copy/traders/{trader_id}/resume for an API key with the same rules as the console route.
+// @Summary Resume a trader
+// @Description Moves a trader from paused back to listed and clears the pause. Resuming a trader who is already listed changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags copy trading
+// @Produce json
+// @Security APIKeyAuth
+// @Param trader_id path string true "Trader id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} traderResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the copy:write scope"
+// @Failure 404 {object} httperror.Response "Unknown app or trader"
+// @Failure 409 {object} httperror.Response "The trader is in review or delisted"
+// @Failure 422 {object} httperror.Response "Copy trading is not enabled for this app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /v1/copy/traders/{trader_id}/resume [post]
+func (h *handler) keyResumeTrader(c *gin.Context) {
+	h.resumeTrader(c)
+}
+
+// keyDelistTrader answers POST /v1/copy/traders/{trader_id}/delist for an API key with the same rules as the console route.
+// @Summary Delist a trader
+// @Description Moves a trader from any state to delisted, which is final, and in the same step stops every follow of that trader with the stop reason trader_delisted. Delisting a trader who is already delisted changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags copy trading
+// @Produce json
+// @Security APIKeyAuth
+// @Param trader_id path string true "Trader id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} traderResponse
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the copy:write scope"
+// @Failure 404 {object} httperror.Response "Unknown app or trader"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /v1/copy/traders/{trader_id}/delist [post]
+func (h *handler) keyDelistTrader(c *gin.Context) {
+	h.delistTrader(c)
+}

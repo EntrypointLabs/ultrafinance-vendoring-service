@@ -1,6 +1,6 @@
-// Tests the upstream client against a fake service: a missing address answers 503 with a clear code, a good
-// reply is decoded with the query, body and retry key sent, upstream errors are mapped so the console never sees
-// the upstream's 401, 403 or 429, and forwarded retry keys differ per caller and app.
+// Tests the upstream client against a fake service: a missing address answers 503 with a clear code, a good reply is
+// decoded with the query, body, headers and retry key sent, upstream errors are mapped so the console never sees the
+// upstream's 401, 403 or 429 while a forwarding client passes every 4xx on, and forwarded keys differ per caller.
 
 package upstream
 
@@ -50,6 +50,8 @@ func TestJSONSendsAndDecodes(t *testing.T) {
 		require.Equal(t, "5", r.URL.Query().Get("limit"))
 		require.Equal(t, "k1", r.Header.Get(middleware.IdempotencyKeyHeader))
 		require.Equal(t, "application/json", r.Header.Get("Content-Type"))
+		require.Equal(t, "Bearer uf_sk_live_a.b", r.Header.Get("Authorization"))
+		require.Equal(t, "application/json", r.Header.Get("Accept"))
 		body, err := io.ReadAll(r.Body)
 		require.NoError(t, err)
 		require.JSONEq(t, `{"reference":"r"}`, string(body))
@@ -61,7 +63,8 @@ func TestJSONSendsAndDecodes(t *testing.T) {
 	var out struct {
 		ID string `json:"id"`
 	}
-	req := Request{Method: http.MethodPost, Path: "/internal/v1/apps/7/thing", Query: url.Values{"limit": {"5"}}, Body: map[string]string{"reference": "r"}, IdempotencyKey: "k1"}
+	req := Request{Method: http.MethodPost, Path: "/internal/v1/apps/7/thing", Query: url.Values{"limit": {"5"}}, Body: map[string]string{"reference": "r"}, IdempotencyKey: "k1",
+		Header: http.Header{"Authorization": {"Bearer uf_sk_live_a.b"}, "Accept": {"text/html"}}}
 	require.NoError(t, c.JSON(context.Background(), req, &out))
 	require.Equal(t, "a", out.ID)
 	reply, err := c.Do(context.Background(), req)
@@ -105,6 +108,34 @@ func TestErrorMapping(t *testing.T) {
 	srv.Close()
 	_, err := c.Do(context.Background(), Request{Method: http.MethodGet, Path: "/v1/world/markets"})
 	require.Equal(t, http.StatusBadGateway, statusOf(t, err).Status, "a service that cannot be reached is a 502")
+}
+
+// TestForwardingPassesCallerErrors checks a forwarding client keeps every 4xx, including 401, 403 and 429, while 5xx still become 502.
+func TestForwardingPassesCallerErrors(t *testing.T) {
+	status := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(httperror.Response{Error: httperror.Body{Code: "test_key_read_only", Message: "test keys cannot trade"}})
+	}))
+	t.Cleanup(srv.Close)
+	c := Forwarding("routing", srv.URL, srv.Client())
+	for in, want := range map[int]int{
+		http.StatusUnauthorized:        http.StatusUnauthorized,
+		http.StatusForbidden:           http.StatusForbidden,
+		http.StatusTooManyRequests:     http.StatusTooManyRequests,
+		http.StatusNotFound:            http.StatusNotFound,
+		http.StatusServiceUnavailable:  http.StatusServiceUnavailable,
+		http.StatusInternalServerError: http.StatusBadGateway,
+		http.StatusBadGateway:          http.StatusBadGateway,
+	} {
+		status = in
+		_, err := c.Do(context.Background(), Request{Method: http.MethodGet, Path: "/v1/venues"})
+		he := statusOf(t, err)
+		require.Equal(t, want, he.Status, "upstream %d", in)
+		if want != http.StatusBadGateway {
+			require.Equal(t, "test_key_read_only", he.Code)
+		}
+	}
 }
 
 // TestUnreadableReply checks a 200 that is not the expected JSON is a 502.

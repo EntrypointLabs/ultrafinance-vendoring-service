@@ -45,6 +45,7 @@ func registerConsole(h *handler, r gin.IRouter, g *authn.Guards) {
 func registerAPI(h *handler, r gin.IRouter, g *authn.Guards) {
 	reads := r.Group("", g.SecretKey(), g.Scope(apikey.ScopeReferralRead))
 	reads.GET("/referral-settings", h.apiGetSettings)
+	reads.GET("/referral-settings/versions", h.keyListSettingsVersions)
 	reads.GET("/referral-codes", h.apiListCodes)
 	reads.GET("/referral-codes/:"+codeParam, h.apiGetCode)
 	reads.GET("/referrals", h.apiListReferrals)
@@ -56,4 +57,7 @@ func registerAPI(h *handler, r gin.IRouter, g *authn.Guards) {
 	writes.POST("/referral-codes/:"+codeParam+"/enable", h.enableCode)
 	writes.POST("/referrals", h.link)
 	writes.POST("/referrals/:"+referralParam+"/void", h.apiVoidReferral)
+	settings := r.Group("", g.KeyWrite(apikey.ScopeReferralWrite)...)
+	settings.POST("/referral-settings", h.keySaveSettings)
+	settings.POST("/referrals/:"+referralParam+"/approve", h.keyApproveReferral)
 }

@@ -114,8 +114,7 @@ func (h *handler) internalVenues(c *gin.Context) {
 // @Router /console/v1/organizations/{org_id}/apps/{app_id}/prediction-venues/{venue} [put]
 func (h *handler) setVenue(c *gin.Context) {
 	app, ok := authn.App(c)
-	user, signedIn := authn.Console(c)
-	if !ok || !signedIn {
+	if !ok {
 		h.d.Fail(c, httperror.NotFound("app not found"))
 		return
 	}
@@ -129,7 +128,7 @@ func (h *handler) setVenue(c *gin.Context) {
 		h.d.Fail(c, err)
 		return
 	}
-	out, err := h.svc.setVenue(c.Request.Context(), app, authn.Actor(c), user.User.ID, venue, *req.Enabled)
+	out, err := h.svc.setVenue(c.Request.Context(), app, authn.Actor(c), authn.ConsoleUserID(c), venue, *req.Enabled)
 	if err != nil {
 		h.d.Fail(c, err)
 		return
@@ -236,4 +235,44 @@ func (h *handler) pass(c *gin.Context, reply upstream.Reply, first byte) {
 		return
 	}
 	c.Data(http.StatusOK, jsonContentType, body)
+}
+
+// keyListVenues answers GET /v1/prediction-venues for an API key with the same rules as the console route.
+// @Summary List prediction venue switches
+// @Description Lists every prediction venue the console offers (world, jupiter_pm) and whether the app has it switched on. A venue never set is off with updated_at null. With an API key it needs a secret key with the markets:read scope.
+// @Tags predictions
+// @Produce json
+// @Security APIKeyAuth
+// @Success 200 {object} httpapi.List[predictions.VenueView]
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the markets:read scope"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /v1/prediction-venues [get]
+func (h *handler) keyListVenues(c *gin.Context) {
+	h.listVenues(c)
+}
+
+// keySetVenue answers PUT /v1/prediction-venues/{venue} for an API key with the same rules as the console route.
+// @Summary Switch a prediction venue on or off
+// @Description Switches one prediction venue on or off for the app. Sending the value the venue already has changes nothing. Turning a venue off keeps the app's own market picks. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Tags predictions
+// @Accept json
+// @Produce json
+// @Security APIKeyAuth
+// @Param venue path string true "Prediction venue" Enums(world, jupiter_pm)
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Param request body venueRequest true "Whether the venue is on"
+// @Success 200 {object} VenueView
+// @Failure 400 {object} httperror.Response "Invalid body or missing Idempotency-Key"
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the markets:write scope"
+// @Failure 404 {object} httperror.Response "Unknown app or venue"
+// @Failure 409 {object} httperror.Response "The app is closed, or the Idempotency-Key is still running"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /v1/prediction-venues/{venue} [put]
+func (h *handler) keySetVenue(c *gin.Context) {
+	h.setVenue(c)
 }

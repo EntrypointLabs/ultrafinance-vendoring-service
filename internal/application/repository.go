@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
@@ -110,7 +109,7 @@ func (repository) pauseSigning(ctx context.Context, tx bun.IDB, app model.App) e
 	return wrap(store.Affected(res, err), "pause signing")
 }
 
-// resumeSigning clears an app's pause, only if a console user set it.
+// resumeSigning clears an app's pause, only if one of the business's console users or API keys set it.
 func (repository) resumeSigning(ctx context.Context, tx bun.IDB, app model.App) error {
 	res, err := tx.NewUpdate().Model((*model.App)(nil)).
 		Set("signing_paused_at = null").
@@ -120,7 +119,7 @@ func (repository) resumeSigning(ctx context.Context, tx bun.IDB, app model.App) 
 		Set("updated_at = ?", app.UpdatedAt).
 		Where("app_id = ?", app.AppID).
 		Where("organization_id = ?", app.OrganizationID).
-		Where("signing_paused_actor_type = ?", audit.ActorConsoleUser).
+		Where("signing_paused_actor_type in (?)", bun.List(businessPausers)).
 		Exec(ctx)
 	return wrap(store.Affected(res, err), "resume signing")
 }
@@ -157,6 +156,7 @@ func (repository) reopenCapability(ctx context.Context, tx bun.IDB, row model.Ap
 		Set("reason = null").
 		Set("evidence_ref = ?", row.EvidenceRef).
 		Set("requested_by = ?", row.RequestedBy).
+		Set("requested_by_actor = ?", row.RequestedByActor).
 		Set("requested_at = ?", row.RequestedAt).
 		Set("updated_at = ?", row.UpdatedAt).
 		Where("app_id = ?", row.AppID).
@@ -195,6 +195,7 @@ func (repository) updateProduct(ctx context.Context, tx bun.IDB, row model.AppPr
 		Set("enabled = ?", row.Enabled).
 		Set("enabled_at = ?", row.EnabledAt).
 		Set("enabled_by = ?", row.EnabledBy).
+		Set("enabled_by_actor = ?", row.EnabledByActor).
 		Set("updated_at = ?", row.UpdatedAt).
 		Where("app_id = ?", row.AppID).
 		Where("product = ?", row.Product).

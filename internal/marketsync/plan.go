@@ -90,9 +90,14 @@ type plan struct {
 	delisted []string
 }
 
+// Venues lists every venue routing serves that the catalog knows, in name order.
+func Venues() []string {
+	return slices.Sorted(maps.Keys(venueProducts))
+}
+
 // CheckVenues refuses any venue in MARKET_SYNC_VENUES the sync does not know how to read.
 func CheckVenues(venues []string) error {
-	known := slices.Sorted(maps.Keys(venueProducts))
+	known := Venues()
 	var errs []error
 	for _, v := range venues {
 		if !slices.Contains(known, v) {

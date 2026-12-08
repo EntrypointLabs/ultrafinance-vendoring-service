@@ -276,11 +276,100 @@ func (h *handler) rewardAction(c *gin.Context, w rewardWrite, body any) {
 		h.d.Fail(c, err)
 		return
 	}
-	key := upstream.ForwardKey(authn.Principal(c), app.PublicID.String(), c.GetHeader(middleware.IdempotencyKeyHeader))
-	out, err := h.svc.rewardAction(c.Request.Context(), app.AppID, authn.Actor(c), id.String(), w, body, key)
+	out, err := h.svc.rewardAction(c.Request.Context(), app.AppID, authn.Actor(c), id.String(), w, body, forwardKey(c, app))
 	if err != nil {
 		h.d.Fail(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, out)
+}
+
+// addDestination adds a bank account or USDC address the business can be paid out to.
+// @Summary Add a payout destination
+// @Description Adds a bank account (kind bank, with provider and provider_account_ref) or a USDC address (kind usdc, with chain_id and address) the app can be paid out to. API keys may list destinations and pay out to them but never add one. Needs the admin role, a recent second factor and an Idempotency-Key; the same key returns the same destination. Answers 201 with the destination, also when the wallet already had it. Answers 503 wallet_not_configured when this service has no WALLET_URL.
+// @Tags wallet
+// @Accept json
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Param request body destinationRequest true "The destination"
+// @Success 201 {object} DestinationView
+// @Failure 400 {object} httperror.Response "Invalid body or missing Idempotency-Key"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 403 {object} httperror.Response "Not an admin, or a recent second factor check is required"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 409 {object} httperror.Response "The Idempotency-Key is still running or was used for another body"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 502 {object} httperror.Response "The wallet failed"
+// @Failure 503 {object} httperror.Response "The wallet is not configured"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/payout-destinations [post]
+func (h *handler) addDestination(c *gin.Context) {
+	var req destinationRequest
+	if err := httpapi.Bind(c, &req); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	app, err := appOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	user, ok := authn.Console(c)
+	if !ok {
+		h.d.Fail(c, httperror.Unauthorized("unauthorized"))
+		return
+	}
+	body := walletDestinationRequest{destinationRequest: req, RequestedBy: user.User.ID}
+	out, err := h.svc.addDestination(c.Request.Context(), app.AppID, authn.Actor(c), body, forwardKey(c, app))
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, out)
+}
+
+// removeDestination removes a payout destination so no new payout can go to it.
+// @Summary Remove a payout destination
+// @Description Removes a payout destination; payouts already made to it keep their history. Removing a removed destination returns it. Answers 409 while a payout to it is still open. Needs the admin role, a recent second factor and an Idempotency-Key. Answers 503 wallet_not_configured when this service has no WALLET_URL.
+// @Tags wallet
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param destination_id path string true "Destination id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} DestinationView
+// @Failure 400 {object} httperror.Response "Missing Idempotency-Key"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 403 {object} httperror.Response "Not an admin, or a recent second factor check is required"
+// @Failure 404 {object} httperror.Response "Unknown app or destination"
+// @Failure 409 {object} httperror.Response "A payout to it is still open, or the Idempotency-Key is still running"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 502 {object} httperror.Response "The wallet failed"
+// @Failure 503 {object} httperror.Response "The wallet is not configured"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/payout-destinations/{destination_id} [delete]
+func (h *handler) removeDestination(c *gin.Context) {
+	app, err := appOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	id, err := httpapi.ParamID(c, destinationParam)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	out, err := h.svc.removeDestination(c.Request.Context(), app.AppID, authn.Actor(c), id.String(), forwardKey(c, app))
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// forwardKey derives the retry key sent to the wallet from the caller, the app and the request's own key, so a console retry repeats the same wallet call.
+func forwardKey(c *gin.Context, app model.App) string {
+	return upstream.ForwardKey(authn.Principal(c), app.PublicID.String(), c.GetHeader(middleware.IdempotencyKeyHeader))
 }

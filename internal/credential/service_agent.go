@@ -21,13 +21,17 @@ import (
 
 // CreateAgent adds an active agent to the caller's app.
 func (s *Service) CreateAgent(ctx context.Context, by Caller, req CreateAgentRequest) (model.Agent, error) {
-	row := model.Agent{AppID: by.AppID, ID: store.NewID(), Status: AgentActive, CreatedBy: by.UserID}
+	creator, err := by.consoleUser()
+	if err != nil {
+		return model.Agent{}, err
+	}
+	row := model.Agent{AppID: by.AppID, ID: store.NewID(), Status: AgentActive, CreatedBy: creator}
 	patch := UpdateAgentRequest{Name: &req.Name, Purpose: req.Purpose, AllowedTools: &req.AllowedTools}
 	patch.SpendLimitUSDDay.Set, patch.SpendLimitUSDDay.Value = true, req.SpendLimitUSDDay
 	if err := applyAgentDetails(&row, patch); err != nil {
 		return model.Agent{}, err
 	}
-	err := store.InTx(ctx, s.db, func(ctx context.Context, tx bun.Tx) error {
+	err = store.InTx(ctx, s.db, func(ctx context.Context, tx bun.Tx) error {
 		if err := insertRow(ctx, tx, &row); err != nil {
 			return fmt.Errorf("credential: inserting agent: %w", err)
 		}

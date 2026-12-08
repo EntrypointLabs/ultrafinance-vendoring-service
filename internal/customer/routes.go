@@ -34,6 +34,7 @@ func registerAPI(h handler, r httpapi.Routes) {
 	write.POST("/customers/:"+customerParam+"/unfreeze", h.apiUnfreeze)
 	write.POST("/customers/:"+customerParam+"/close", h.apiClose)
 	write.POST("/customers/:"+customerParam+"/erase", h.apiErase)
+	r.API.PUT("/customers/:"+customerParam+"/risk-state", append(g.KeyWrite(apikey.ScopeCustomersWrite), h.keyRiskState)...)
 }
 
 // registerConsole adds the routes console users call for one app of their organization.
@@ -43,7 +44,7 @@ func registerConsole(h handler, r httpapi.Routes) {
 	write := r.OrgApp.Group("", r.Guards.Role(authn.RoleOperator))
 	write.POST("/customers/:"+customerParam+"/freeze", h.consoleFreeze)
 	write.POST("/customers/:"+customerParam+"/unfreeze", h.consoleUnfreeze)
-	write.PUT("/customers/:"+customerParam+"/risk-state", h.consoleRiskState)
+	write.PUT("/customers/:"+customerParam+"/risk-state", r.Guards.MFA(), h.consoleRiskState)
 }
 
 // registerAdmin adds the routes platform staff call while they hold a live access grant on the app.

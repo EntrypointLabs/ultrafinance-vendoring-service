@@ -31,12 +31,14 @@ import (
 
 // These are the URL parameter names, token prefix and key kinds the guards read.
 const (
-	OrgParam           = "org_id"
-	AppParam           = "app_id"
-	SessionTokenPrefix = "ufs_"
-	statusActive       = "active"
-	orgStatusClosed    = "closed"
-	CodeMFARequired    = "mfa_required"
+	OrgParam              = "org_id"
+	AppParam              = "app_id"
+	SessionTokenPrefix    = "ufs_"
+	statusActive          = "active"
+	orgStatusClosed       = "closed"
+	CodeMFARequired       = "mfa_required"
+	CodeServerKeyRequired = "server_key_required"
+	CodeTestKeyReadOnly   = "test_key_read_only"
 )
 
 // These are the names of the strict limits on sensitive routes; routes sharing a name share an allowance.
@@ -377,11 +379,7 @@ func (g *Guards) APIKey() gin.HandlerFunc {
 			deny(c, errDenied)
 			return
 		}
-		var app model.App
-		key, err := g.keys.Verify(c.Request.Context(), req, &app)
-		if reason, ok := apikey.AccessReason(err); ok {
-			g.shield.Denied(c.Request.Context(), reason, apikey.AuditTarget, key.KeyID)
-		}
+		app, key, err := g.VerifyKey(c.Request.Context(), req)
 		if he := apikey.Refusal(err); he != nil {
 			deny(c, he)
 			return
@@ -395,6 +393,16 @@ func (g *Guards) APIKey() gin.HandlerFunc {
 		c.Set(appKey{}, app)
 		c.Next()
 	}
+}
+
+// VerifyKey checks an API key the way the APIKey guard does, records a refusal for where the request came from, and returns the key's app and the key.
+func (g *Guards) VerifyKey(ctx context.Context, req apikey.Request) (model.App, model.APIKey, error) {
+	var app model.App
+	key, err := g.keys.Verify(ctx, req, &app)
+	if reason, ok := apikey.AccessReason(err); ok {
+		g.shield.Denied(ctx, reason, apikey.AuditTarget, key.KeyID)
+	}
+	return app, key, err
 }
 
 // Scope lets an API key request through only if the key was given the named permission.
@@ -433,6 +441,39 @@ func RequireSecret(ctx context.Context) *httperror.Error {
 	caller, ok := KeyFromContext(ctx)
 	if !ok || caller.Key.Kind == apikey.KindPublishable {
 		return httperror.Forbidden("a secret key is required")
+	}
+	return nil
+}
+
+// ServerSecretKey lets an API key request through only if the key is a live secret server key: agent, publishable and test keys are refused, as every settings write needs.
+func (g *Guards) ServerSecretKey() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if err := RequireServerSecret(c.Request.Context()); err != nil {
+			deny(c, err)
+			return
+		}
+		c.Next()
+	}
+}
+
+// KeyRead returns the checks an API key read of the everyday app settings needs: a secret key with the scope.
+func (g *Guards) KeyRead(scope string) []gin.HandlerFunc {
+	return []gin.HandlerFunc{g.SecretKey(), g.Scope(scope)}
+}
+
+// KeyWrite returns the checks an API key change of the everyday app settings needs: a live secret server key with the scope, and a retry key.
+func (g *Guards) KeyWrite(scope string) []gin.HandlerFunc {
+	return []gin.HandlerFunc{g.ServerSecretKey(), g.Scope(scope), g.KeyIdempotency()}
+}
+
+// RequireServerSecret returns a forbidden error unless the request's API key is a live secret key that no agent holds.
+func RequireServerSecret(ctx context.Context) *httperror.Error {
+	caller, ok := KeyFromContext(ctx)
+	switch {
+	case !ok || caller.Key.Kind != apikey.KindSecret || caller.Key.AgentID != nil:
+		return httperror.New(http.StatusForbidden, CodeServerKeyRequired, "a secret server key is required; agent and publishable keys cannot change settings")
+	case KeyMode(caller.Key.KeyID) != ModeLive:
+		return httperror.New(http.StatusForbidden, CodeTestKeyReadOnly, "test keys may read but not change settings")
 	}
 	return nil
 }

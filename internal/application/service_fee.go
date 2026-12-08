@@ -44,7 +44,7 @@ func (s *service) saveTradingFee(ctx context.Context, app model.App, by caller, 
 	}
 	now := store.Now()
 	row := model.AppTradingFee{
-		AppID: app.AppID, ChangedBy: by.userID, EffectiveAt: now, CreatedAt: now,
+		AppID: app.AppID, ChangedBy: by.userID, ChangedByActor: by.actorText(), EffectiveAt: now, CreatedAt: now,
 		PerpFeeTenthBps: *req.PerpFeeTenthBps, SpotFeeTenthBps: *req.SpotFeeTenthBps,
 	}
 	if req.EffectiveAt != nil {

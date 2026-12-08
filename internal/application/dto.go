@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 )
 
@@ -47,10 +48,15 @@ const (
 	targetTradingFee = "app_trading_fee"
 )
 
-// caller is the console user making a change, as the audit trail and the rows record them.
+// caller is whoever makes a change, as the audit trail and the rows record them; userID is nil for an API key.
 type caller struct {
 	actor  audit.Actor
-	userID uuid.UUID
+	userID *uuid.UUID
+}
+
+// actorText is the caller as the rows' actor columns store it.
+func (c caller) actorText() *string {
+	return authn.ActorText(c.actor)
 }
 
 // createAppRequest is the body for creating an app.
@@ -133,6 +139,7 @@ type capabilityResponse struct {
 	Jurisdictions      []string         `json:"jurisdictions"`
 	EvidenceRef        *string          `json:"evidence_ref"`
 	RequestedBy        *uuid.UUID       `json:"requested_by"`
+	RequestedByActor   *string          `json:"requested_by_actor"`
 	RequestedAt        time.Time        `json:"requested_at"`
 	DecidedAt          *time.Time       `json:"decided_at"`
 	Reason             *string          `json:"reason"`
@@ -142,12 +149,13 @@ type capabilityResponse struct {
 
 // productResponse is one product of an app and whether it is switched on.
 type productResponse struct {
-	Product   string     `json:"product"`
-	Enabled   bool       `json:"enabled"`
-	EnabledAt *time.Time `json:"enabled_at"`
-	EnabledBy *uuid.UUID `json:"enabled_by"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	Product        string     `json:"product"`
+	Enabled        bool       `json:"enabled"`
+	EnabledAt      *time.Time `json:"enabled_at"`
+	EnabledBy      *uuid.UUID `json:"enabled_by"`
+	EnabledByActor *string    `json:"enabled_by_actor"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 // marketResponse is one market from the global catalog.
@@ -187,18 +195,20 @@ type tierLimitResponse struct {
 	MaxLeverage             *decimal.Decimal `json:"max_leverage" swaggertype:"string"`
 	WithdrawalCooldownHours int              `json:"withdrawal_cooldown_hours"`
 	EffectiveAt             time.Time        `json:"effective_at"`
-	ChangedBy               uuid.UUID        `json:"changed_by"`
+	ChangedBy               *uuid.UUID       `json:"changed_by"`
+	ChangedByActor          *string          `json:"changed_by_actor"`
 	CreatedAt               time.Time        `json:"created_at"`
 }
 
 // tradingFeeResponse is one saved version of the app's trading fee.
 type tradingFeeResponse struct {
-	Version         int       `json:"version"`
-	PerpFeeTenthBps int       `json:"perp_fee_tenth_bps"`
-	SpotFeeTenthBps int       `json:"spot_fee_tenth_bps"`
-	EffectiveAt     time.Time `json:"effective_at"`
-	ChangedBy       uuid.UUID `json:"changed_by"`
-	CreatedAt       time.Time `json:"created_at"`
+	Version         int        `json:"version"`
+	PerpFeeTenthBps int        `json:"perp_fee_tenth_bps"`
+	SpotFeeTenthBps int        `json:"spot_fee_tenth_bps"`
+	EffectiveAt     time.Time  `json:"effective_at"`
+	ChangedBy       *uuid.UUID `json:"changed_by"`
+	ChangedByActor  *string    `json:"changed_by_actor"`
+	CreatedAt       time.Time  `json:"created_at"`
 }
 
 // usageResponse is one metered quantity for one month.
@@ -258,6 +268,7 @@ func newCapabilityResponse(c model.AppCapability) capabilityResponse {
 		Jurisdictions:      c.Jurisdictions,
 		EvidenceRef:        c.EvidenceRef,
 		RequestedBy:        c.RequestedBy,
+		RequestedByActor:   c.RequestedByActor,
 		RequestedAt:        c.RequestedAt,
 		DecidedAt:          c.DecidedAt,
 		Reason:             c.Reason,
@@ -269,12 +280,13 @@ func newCapabilityResponse(c model.AppCapability) capabilityResponse {
 // newProductResponse turns a product row into its console shape.
 func newProductResponse(p model.AppProduct) productResponse {
 	return productResponse{
-		Product:   p.Product,
-		Enabled:   p.Enabled,
-		EnabledAt: p.EnabledAt,
-		EnabledBy: p.EnabledBy,
-		CreatedAt: p.CreatedAt,
-		UpdatedAt: p.UpdatedAt,
+		Product:        p.Product,
+		Enabled:        p.Enabled,
+		EnabledAt:      p.EnabledAt,
+		EnabledBy:      p.EnabledBy,
+		EnabledByActor: p.EnabledByActor,
+		CreatedAt:      p.CreatedAt,
+		UpdatedAt:      p.UpdatedAt,
 	}
 }
 
@@ -321,6 +333,7 @@ func newTierLimitResponse(l model.TierLimit) tierLimitResponse {
 		WithdrawalCooldownHours: l.WithdrawalCooldownHours,
 		EffectiveAt:             l.EffectiveAt,
 		ChangedBy:               l.ChangedBy,
+		ChangedByActor:          l.ChangedByActor,
 		CreatedAt:               l.CreatedAt,
 	}
 }
@@ -394,6 +407,6 @@ func orEmpty(items []string) []string {
 func newTradingFeeResponse(f model.AppTradingFee) tradingFeeResponse {
 	return tradingFeeResponse{
 		Version: f.Version, PerpFeeTenthBps: f.PerpFeeTenthBps, SpotFeeTenthBps: f.SpotFeeTenthBps,
-		EffectiveAt: f.EffectiveAt, ChangedBy: f.ChangedBy, CreatedAt: f.CreatedAt,
+		EffectiveAt: f.EffectiveAt, ChangedBy: f.ChangedBy, ChangedByActor: f.ChangedByActor, CreatedAt: f.CreatedAt,
 	}
 }
