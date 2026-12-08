@@ -931,6 +931,17 @@ func TestTradingScopesOnNewKeys(t *testing.T) {
 	}
 }
 
+// TestSecretKeyCanHoldEveryScope checks a secret key made through the console may hold every scope at once, as the console's full-access form sends.
+func TestSecretKeyCanHoldEveryScope(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	admin := s.signIn(t, s.a, authn.RoleAdmin, true)
+	req := secretKey()
+	req.Scopes = apikey.Scopes
+	made := s.mint(t, admin, req)
+	require.ElementsMatch(t, apikey.Scopes, made.Scopes)
+}
+
 // TestPublishableKeysHoldMarketsReadAlone checks a publishable key is made and rotated with markets:read alone, any other scope answers 422, and an older publishable key still holding customers:read cannot be rotated and stays as it was.
 func TestPublishableKeysHoldMarketsReadAlone(t *testing.T) {
 	t.Parallel()

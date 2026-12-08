@@ -23102,7 +23102,7 @@ const docTemplate = `{
                 },
                 "scopes": {
                     "type": "array",
-                    "maxItems": 20,
+                    "maxItems": 50,
                     "minItems": 1,
                     "items": {
                         "type": "string"

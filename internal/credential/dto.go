@@ -100,7 +100,7 @@ type CreateAPIKeyRequest struct {
 	Kind             string     `json:"kind" binding:"required,oneof=secret publishable agent"`
 	Mode             string     `json:"mode" binding:"required,oneof=live test"`
 	Label            string     `json:"label" binding:"required,max=100"`
-	Scopes           []string   `json:"scopes" binding:"required,min=1,max=20"`
+	Scopes           []string   `json:"scopes" binding:"required,min=1,max=50"`
 	AllowedIPs       []string   `json:"allowed_ips" binding:"max=50"`
 	AllowedOrigins   []string   `json:"allowed_origins" binding:"max=50"`
 	AllowedBundleIDs []string   `json:"allowed_bundle_ids" binding:"max=50"`

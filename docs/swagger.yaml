@@ -791,7 +791,7 @@ definitions:
       scopes:
         items:
           type: string
-        maxItems: 20
+        maxItems: 50
         minItems: 1
         type: array
     required:
