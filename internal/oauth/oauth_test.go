@@ -53,7 +53,7 @@ type rig struct {
 	seen   *[]string
 }
 
-// newRig builds the real router with a read tool that records the Authorization it is handed, a write tool and one other API key route.
+// newRig builds the real router, behind the same engine middleware as the service, with a read tool that records the Authorization it is handed, a write tool and one other API key route.
 func newRig(t *testing.T) rig {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
@@ -84,7 +84,8 @@ func newRig(t *testing.T) rig {
 			}},
 		}
 	}
-	engine := gin.New()
+	engine, err := httpapi.NewEngine(zap.NewNop(), httpapi.EngineConfig{GzipThreshold: 5120})
+	require.NoError(t, err)
 	deps := httpapi.Deps{DB: db, Log: zap.NewNop(), Sealer: sealer, Cfg: cfg, Errors: httpapi.NewErrorMapper(), MCPTokens: svc}
 	probe := func(_ httpapi.Deps, routes httpapi.Routes) {
 		routes.API.GET("/probe", func(c *gin.Context) { c.Status(http.StatusNoContent) })
@@ -97,6 +98,7 @@ func newRig(t *testing.T) rig {
 func (r rig) do(method, path, token, contentType, body string) *httptest.ResponseRecorder {
 	r.t.Helper()
 	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+	req.Header.Set("Accept-Encoding", "gzip")
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}

@@ -114,14 +114,21 @@ func (h handler) authorize(c *gin.Context) {
 	}
 	consent, err := h.svc.Begin(ctx, client, redirectURI, req)
 	if oe, ok := errors.AsType[*oauthError](err); ok {
-		c.Redirect(http.StatusFound, h.svc.ErrorRedirect(redirectURI, req.State, oe))
+		redirect(c, h.svc.ErrorRedirect(redirectURI, req.State, oe))
 		return
 	}
 	if err != nil {
 		h.oauthFail(c, err)
 		return
 	}
-	c.Redirect(http.StatusFound, consent)
+	redirect(c, consent)
+}
+
+// redirect sends the browser to another address with a 302 status that is never cached.
+func redirect(c *gin.Context, to string) {
+	c.Header("Location", to)
+	c.Header("Cache-Control", "no-store")
+	c.Status(http.StatusFound)
 }
 
 // token swaps a code or a refresh token for new tokens.
