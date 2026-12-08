@@ -20,6 +20,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/idp"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 )
 
@@ -218,6 +219,17 @@ func CheckReasonCode(code string) error {
 	})
 	if bad || len(code) < reasonMinLen || len(code) > reasonMaxLen {
 		return httperror.Unprocessable("reason_code must be 2 to 64 lowercase letters, digits or underscores")
+	}
+	return nil
+}
+
+// appClosed is the status of an app that has been closed.
+const appClosed = "closed"
+
+// RequireOpen refuses a change to an app that has been closed.
+func RequireOpen(app model.App) error {
+	if app.Status == appClosed {
+		return httperror.Conflict("this app is closed and cannot be changed")
 	}
 	return nil
 }

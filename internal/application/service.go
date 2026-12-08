@@ -19,6 +19,7 @@ import (
 	"github.com/uptrace/bun"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/credential"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 )
@@ -102,7 +103,7 @@ func (s *service) updateApp(ctx context.Context, app model.App, by caller, req u
 		if err != nil {
 			return err
 		}
-		if err := RequireOpen(cur); err != nil {
+		if err := httpapi.RequireOpen(cur); err != nil {
 			return err
 		}
 		next := cur
@@ -152,7 +153,7 @@ func (s *service) pauseSigning(ctx context.Context, app model.App, by caller, re
 		if err != nil {
 			return err
 		}
-		if err := RequireOpen(cur); err != nil {
+		if err := httpapi.RequireOpen(cur); err != nil {
 			return err
 		}
 		out = cur
@@ -198,7 +199,7 @@ func (s *service) resumeSigning(ctx context.Context, app model.App, by caller) (
 		if err != nil {
 			return err
 		}
-		if err := RequireOpen(cur); err != nil {
+		if err := httpapi.RequireOpen(cur); err != nil {
 			return err
 		}
 		out = cur
@@ -228,14 +229,6 @@ func (s *service) resumeSigning(ctx context.Context, app model.App, by caller) (
 		})
 	})
 	return out, err
-}
-
-// RequireOpen refuses a change to an app that has been closed.
-func RequireOpen(app model.App) error {
-	if app.Status == statusClosed {
-		return httperror.Conflict("this app is closed and cannot be changed")
-	}
-	return nil
 }
 
 // checkLeverage refuses a leverage the database could not store.

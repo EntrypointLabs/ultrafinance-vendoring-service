@@ -10,8 +10,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 
-	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/application"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
@@ -43,7 +43,7 @@ func (s *service) listVenues(ctx context.Context, appID int) ([]VenueView, error
 
 // setVenue switches one venue on or off and audits the change; the value it already has writes nothing.
 func (s *service) setVenue(ctx context.Context, app model.App, actor audit.Actor, by *uuid.UUID, venue string, enabled bool) (VenueView, error) {
-	if err := application.RequireOpen(app); err != nil {
+	if err := httpapi.RequireOpen(app); err != nil {
 		return VenueView{}, err
 	}
 	var out VenueView

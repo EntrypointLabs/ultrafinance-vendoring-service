@@ -1,11 +1,11 @@
-// Tests for the MCP endpoint: each one posts a JSON-RPC message to the handler on a bare router, with no database or
-// API key, and checks the reply for initialize, tools/list, an unknown method and an unknown tool. Also checks a write
-// tool's schema and hints, how tool errors read to an agent, that caller credentials round-trip on a context, that
-// a settings tool needs a live secret server key, and that test keys may call read tools but no write tool.
+// Tests for the MCP endpoint: most post a JSON-RPC message to the handler on a bare router, with no database or API
+// key, and check initialize, tools/list, unknown methods and tools, a write tool's schema, error text, credentials and
+// key checks. One runs the console's tool switches and session list on the real router and a real Postgres.
 
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,17 +13,25 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
+	"github.com/EntrypointLabs/ultrafinance-kit/auth"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
+	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
+	"github.com/EntrypointLabs/ultrafinance-kit/postgres"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/config"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/testdb"
 )
 
 // post sends one JSON-RPC message to a router serving one sample tool and returns the decoded reply.
@@ -181,4 +189,104 @@ func TestTestKeysMayOnlyRead(t *testing.T) {
 	var he *httperror.Error
 	require.ErrorAs(t, allowed(keyed(apikey.KindSecret, "uf_sk_test_abcdefghijklmnop"), setting), &he)
 	require.Equal(t, authn.CodeTestKeyReadOnly, he.Code)
+}
+
+// sampleTools hands the endpoint one read tool that answers ok.
+func sampleTools(httpapi.Deps) []Tool {
+	return []Tool{{Name: "list_customers", Description: "Lists customers.", Scope: apikey.ScopeCustomersRead, Call: func(context.Context, model.App, Args) (any, error) {
+		return "ok", nil
+	}}}
+}
+
+// send posts a body to the router with a bearer token and an idempotency key when given, and returns the recorder.
+func send(t *testing.T, engine *gin.Engine, method, path, token, key, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	if key != "" {
+		req.Header.Set(middleware.IdempotencyKeyHeader, key)
+	}
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	return rec
+}
+
+// session gives a new member of the organization the role and returns their session token with a second factor checked.
+func session(t *testing.T, db *postgres.DB, org model.Organization, role string) string {
+	t.Helper()
+	user := testdb.ConsoleUser(t, db)
+	testdb.Member(t, db, org, user, role)
+	token := authn.SessionTokenPrefix + secret.Token(32)
+	now := time.Now()
+	row := model.ConsoleSession{ID: store.NewID(), ConsoleUserID: user.ID, TokenHash: secret.Hash(token), ExpiresAt: now.Add(time.Hour), MFASatisfiedAt: &now}
+	_, err := db.NewInsert().Model(&row).Exec(context.Background())
+	require.NoError(t, err)
+	return token
+}
+
+// TestConsoleToolsAndSessions checks an admin switches a tool off once with a retry key, the endpoint then hides and refuses it, and the session list joins the key's MCP calls and the client that initialized.
+func TestConsoleToolsAndSessions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := context.Background()
+	db := testdb.New(t)
+	fetcher, err := auth.NewJWKSFetcher(auth.Issuer{Name: "test-staff", JWKSURL: "https://issuer.invalid/jwks.json", Kind: auth.User})
+	require.NoError(t, err)
+	guards := authn.NewGuards(db.DB, auth.NewVerifier(fetcher), authn.Config{
+		Audience: "test", StaffIssuer: "test-staff", MFAWindow: time.Minute, LastUsedEvery: time.Minute, RateLimitRPS: 10000, RateLimitBurst: 10000,
+		IdempotencyTTL: time.Hour, KeyStore: middleware.NewMemoryIdempotencyStore(100),
+	})
+	cfg := config.Config{Server: config.Server{RequestTimeout: 30 * time.Second, MaxBodyBytes: 1 << 20}}
+	engine := gin.New()
+	httpapi.Register(engine, httpapi.Deps{DB: db, Log: zap.NewNop(), Cfg: cfg, Errors: httpapi.NewErrorMapper()}, guards, "{}", Register(sampleTools))
+	org := testdb.Organization(t, db)
+	app := testdb.LiveApp(t, db, org)
+	console := "/console/v1/organizations/" + org.PublicID.String() + "/apps/" + app.PublicID.String() + Path
+	admin, viewer := session(t, db, org, authn.RoleAdmin), session(t, db, org, authn.RoleViewer)
+	key, token := testdb.APIKey(t, db, app, apikey.KindSecret, "live", nil, apikey.ScopeCustomersRead)
+	rpc := func(body string) string {
+		return send(t, engine, http.MethodPost, "/v1"+Path, token, "", body).Body.String()
+	}
+
+	rec := send(t, engine, http.MethodGet, console+"/tools", viewer, "", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"enabled":true`)
+
+	for range 2 {
+		require.Contains(t, rpc(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"Claude Code","version":"2.1"}}}`), serverName)
+	}
+	n, err := db.NewSelect().Model((*model.MCPClient)(nil)).Where("app_id = ?", app.AppID).Count(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+
+	off := `{"tools":[{"name":"list_customers","enabled":false}]}`
+	require.Equal(t, http.StatusForbidden, send(t, engine, http.MethodPut, console+"/tools", viewer, uuid.NewString(), off).Code)
+	require.Equal(t, http.StatusBadRequest, send(t, engine, http.MethodPut, console+"/tools", admin, uuid.NewString(), `{"tools":[{"name":"nope","enabled":false}]}`).Code)
+	retry := uuid.NewString()
+	first := send(t, engine, http.MethodPut, console+"/tools", admin, retry, off)
+	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+	require.Contains(t, first.Body.String(), `"enabled":false`)
+	require.Equal(t, first.Body.String(), send(t, engine, http.MethodPut, console+"/tools", admin, retry, off).Body.String())
+	require.Equal(t, http.StatusOK, send(t, engine, http.MethodPut, console+"/tools", admin, uuid.NewString(), off).Code)
+	audits, err := db.NewSelect().Model((*model.AuditEvent)(nil)).Where("scope_id = ?", app.AppID).Where("action = ?", actionToolsChanged).Count(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, audits)
+
+	require.Contains(t, rpc(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`), `"tools":[]`)
+	require.Contains(t, rpc(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_customers","arguments":{}}}`), codeToolDisabled)
+
+	for range 2 {
+		row := model.APIRequestLog{AppID: app.AppID, ID: store.NewID(), CreatedAt: time.Now(), RequestID: uuid.NewString(), APIKeyID: key.ID, KeyID: key.KeyID, Method: http.MethodPost, Path: "/v1" + Path, Route: "/v1" + Path, Status: 200, LatencyUS: 900}
+		_, err := db.NewInsert().Model(&row).Exec(ctx)
+		require.NoError(t, err)
+	}
+	rec = send(t, engine, http.MethodGet, console+"/sessions", viewer, "", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var sessions httpapi.List[SessionView]
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &sessions))
+	require.Len(t, sessions.Items, 1)
+	require.Equal(t, key.ID, sessions.Items[0].APIKeyID)
+	require.EqualValues(t, 2, sessions.Items[0].Calls)
+	require.Equal(t, "Claude Code", sessions.Items[0].Clients[0].Name)
+	require.Equal(t, "2.1", sessions.Items[0].Clients[0].Version)
 }

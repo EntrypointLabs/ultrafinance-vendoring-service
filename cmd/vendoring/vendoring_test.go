@@ -136,6 +136,7 @@ var audited = map[string]string{
 	"PUT /console/v1/organizations/:org_id/apps/:app_id/market-policy":                                        "app.market_policy_updated",
 	"PUT /console/v1/organizations/:org_id/apps/:app_id/products/:product":                                    "app.product_enabled",
 	"PUT /console/v1/organizations/:org_id/apps/:app_id/prediction-venues/:venue":                             "app.prediction_venue_enabled",
+	"PUT /console/v1/organizations/:org_id/apps/:app_id/mcp/tools":                                            "app.mcp_tools_changed",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/referral-rewards/:reward_id/paid":                    "referral_reward.marked_paid",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/referral-rewards/:reward_id/cancel":                  "referral_reward.cancelled",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/payout-destinations":                                 "payout_destination.created",

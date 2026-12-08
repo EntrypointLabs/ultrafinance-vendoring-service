@@ -1,6 +1,6 @@
 // Package mcp serves the Model Context Protocol endpoint. It reads one JSON-RPC message and answers it: initialize agrees
-// a protocol version, ping answers empty, tools/list shows every tool and tools/call checks the key's access and runs
-// one tool for the key's app. Notifications get 202 with no body, as Streamable HTTP asks.
+// a protocol version and records the client, ping answers empty, tools/list shows every tool the app has on and
+// tools/call checks the tool is on and the key's access and runs it for the key's app. Notifications get 202 with no body.
 package mcp
 
 import (
@@ -57,13 +57,21 @@ func (h *handler) answer(c *gin.Context, req request) response {
 	case "initialize":
 		var params initializeParams
 		_ = json.Unmarshal(req.Params, &params)
+		h.remember(c, params.ClientInfo)
 		return success(req.ID, initializeResult(params.ProtocolVersion))
 	case "ping":
 		return success(req.ID, struct{}{})
 	case "tools/list":
+		off, err := h.switchedOff(c)
+		if err != nil {
+			h.d.Log.Error("mcp tool switches unreadable", zap.Error(err))
+			return failure(req.ID, codeInternalError, http.StatusText(http.StatusInternalServerError))
+		}
 		infos := make([]toolInfo, 0, len(h.tools))
 		for _, t := range h.tools {
-			infos = append(infos, toInfo(t))
+			if !off[t.Name] {
+				infos = append(infos, toInfo(t))
+			}
 		}
 		return success(req.ID, map[string]any{"tools": infos})
 	case "tools/call":
@@ -99,6 +107,13 @@ func (h *handler) run(c *gin.Context, t Tool, args Args) ([]byte, error) {
 	app, ok := authn.App(c)
 	if !ok {
 		return nil, httperror.Unauthorized("unauthorized")
+	}
+	off, err := h.switchedOff(c)
+	if err != nil {
+		return nil, err
+	}
+	if off[t.Name] {
+		return nil, toolDisabled()
 	}
 	ctx = WithCredentials(ctx, Credentials{
 		Authorization: c.GetHeader("Authorization"),
@@ -146,6 +161,15 @@ func (h *handler) message(err error) string {
 		return http.StatusText(he.Status)
 	}
 	return he.Code + ": " + he.Message
+}
+
+// switchedOff returns the tools the calling key's app switched off, or none when the request has no app.
+func (h *handler) switchedOff(c *gin.Context) (map[string]bool, error) {
+	app, ok := authn.App(c)
+	if !ok {
+		return map[string]bool{}, nil
+	}
+	return disabled(c.Request.Context(), h.d.DB.DB, app.AppID)
 }
 
 // initializeResult agrees the protocol version the client asked for when the server speaks it, otherwise the newest.

@@ -207,6 +207,64 @@ func (h *handler) treasury(c *gin.Context) {
 	c.JSON(http.StatusOK, out)
 }
 
+// treasuryNetworks shows what the app holds on each chain.
+// @Summary Get holdings per network
+// @Description Returns, from the wallet service, what the app's customer wallets, venue accounts and deposit addresses hold on each chain, per unit, in base units with the unit's decimals. The treasury itself sits in UltraFinance's shared reserve and is not split by chain; see the treasury route. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.
+// @Tags wallet
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Success 200 {object} NetworksView
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 502 {object} httperror.Response "The wallet failed"
+// @Failure 503 {object} httperror.Response "The wallet is not configured"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/treasury/networks [get]
+func (h *handler) treasuryNetworks(c *gin.Context) {
+	app, err := appOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	out, err := h.svc.networks(c.Request.Context(), app.AppID)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// payoutApprovals lists the app's open payouts and their signing progress.
+// @Summary List payouts waiting for approval
+// @Description Lists the app's payouts still requested, held or sending, newest first, at most 200, with the console user who asked for each. A payout the reserve pays waits for UltraFinance's reserve signers: proposal_status is the state of its reserve transaction, signatures how many signers approved it and threshold how many it needs; they are null and 0 while it has no reserve transaction, or when the till pays it. Signers approve outside the console, so this list has no approve action. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.
+// @Tags wallet
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Success 200 {object} httpapi.List[walletapi.ApprovalView]
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 502 {object} httperror.Response "The wallet failed"
+// @Failure 503 {object} httperror.Response "The wallet is not configured"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/payout-approvals [get]
+func (h *handler) payoutApprovals(c *gin.Context) {
+	app, err := appOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	out, err := h.svc.approvals(c.Request.Context(), app.AppID)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
 // markPaid records that the business paid a reward released to it.
 // @Summary Mark a referral reward paid
 // @Description For an app whose referral rewards the business pays itself: records that it paid a released reward, with its own payment reference. Safe to repeat. Needs the operator role, a recent second factor and an Idempotency-Key. Answers 503 wallet_not_configured when this service has no WALLET_URL.

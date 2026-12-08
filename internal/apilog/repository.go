@@ -81,3 +81,15 @@ func dailyTotals(ctx context.Context, db bun.IDB, appID int, since time.Time) ([
 		ORDER BY day`, appID, since).Scan(ctx, &rows)
 	return rows, wrap(err, "reading daily totals")
 }
+
+// windowTotals returns the app's request count, server errors and median time taken since the given time.
+func windowTotals(ctx context.Context, db bun.IDB, appID int, since time.Time) (totalsRow, error) {
+	var row totalsRow
+	err := db.NewRaw(`
+		SELECT count(*) AS requests,
+		       count(*) FILTER (WHERE l.status >= 500) AS server_errors,
+		       coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY l.latency_us), 0) AS p50_us
+		FROM api_request_logs AS l
+		WHERE l.app_id = ? AND l.created_at >= ?`, appID, since).Scan(ctx, &row)
+	return row, wrap(err, "reading request totals")
+}

@@ -101,3 +101,65 @@ type walletDestinationRequest struct {
 type markPaidRequest struct {
 	Reference string `json:"reference" binding:"max=200"`
 }
+
+// NetworkView is what the app's customer wallets, venue accounts and deposit addresses hold on one chain, in base units of the unit.
+type NetworkView struct {
+	ChainID  string `json:"chain_id"`
+	Unit     string `json:"unit"`
+	Decimals int    `json:"decimals"`
+	Held     string `json:"held"`
+}
+
+// NetworksView lists the app's holdings per chain and unit.
+type NetworksView struct {
+	Networks []NetworkView `json:"networks"`
+}
+
+// ApprovalView is an open payout and how far its reserve transaction is through signing by UltraFinance's reserve signers.
+type ApprovalView struct {
+	PayoutView
+	RequestedBy     string  `json:"requested_by"`
+	RequestedByName string  `json:"requested_by_name"`
+	ProposalStatus  *string `json:"proposal_status" extensions:"x-nullable"`
+	Signatures      int     `json:"signatures"`
+	Threshold       *int    `json:"threshold" extensions:"x-nullable"`
+}
+
+// ActivityFigures are the settled trades of one group: how many, by how many customers, the USDC traded (null when the group holds fills, which do not record it), the business's fees and the venue's fees, in USDC base units.
+type ActivityFigures struct {
+	Trades    int     `json:"trades"`
+	Traders   int     `json:"traders"`
+	Volume    *string `json:"volume" extensions:"x-nullable"`
+	Fees      string  `json:"fees"`
+	VenueFees string  `json:"venue_fees"`
+}
+
+// ProductActivity is the settled trades of one product: perps, spot, predictions or other.
+type ProductActivity struct {
+	Product string `json:"product"`
+	ActivityFigures
+}
+
+// VenueActivity is the settled trades on one venue and the product they count as.
+type VenueActivity struct {
+	Venue   string `json:"venue"`
+	Product string `json:"product"`
+	ActivityFigures
+}
+
+// ActivityDay is one UTC day of settled trades: distinct traders that day and the figures per product that traded.
+type ActivityDay struct {
+	Date     string            `json:"date"`
+	Traders  int               `json:"traders"`
+	Products []ProductActivity `json:"products"`
+}
+
+// ActivityView is the app's settled trades in a window, as the wallet worked them out.
+type ActivityView struct {
+	From     string            `json:"from"`
+	To       string            `json:"to"`
+	Traders  int               `json:"traders"`
+	Products []ProductActivity `json:"products"`
+	Venues   []VenueActivity   `json:"venues"`
+	Days     []ActivityDay     `json:"days"`
+}

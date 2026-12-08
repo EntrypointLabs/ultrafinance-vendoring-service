@@ -17,6 +17,7 @@ import (
 	"github.com/uptrace/bun"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/credential"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 )
@@ -39,7 +40,7 @@ func (s *service) tradingFeeVersions(ctx context.Context, appID, before, limit i
 
 // saveTradingFee saves a new version of the app's trading fee and reports whether one was added.
 func (s *service) saveTradingFee(ctx context.Context, app model.App, by caller, req tradingFeeRequest) (model.AppTradingFee, bool, error) {
-	if err := RequireOpen(app); err != nil {
+	if err := httpapi.RequireOpen(app); err != nil {
 		return model.AppTradingFee{}, false, err
 	}
 	now := store.Now()
@@ -60,7 +61,7 @@ func (s *service) saveTradingFee(ctx context.Context, app model.App, by caller, 
 		if err != nil {
 			return err
 		}
-		if err := RequireOpen(cur); err != nil {
+		if err := httpapi.RequireOpen(cur); err != nil {
 			return err
 		}
 		latest, err := s.repo.latestTradingFee(ctx, tx, app.AppID)

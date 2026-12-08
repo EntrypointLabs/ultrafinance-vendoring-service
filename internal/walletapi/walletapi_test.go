@@ -40,10 +40,11 @@ const busyDestination = "0b0e7a8e-0000-4000-8000-000000000409"
 
 // fakeWallet records what reached it and answers with canned replies.
 type fakeWallet struct {
-	mu    sync.Mutex
-	calls []*http.Request
-	keys  []string
-	body  string
+	mu        sync.Mutex
+	calls     []*http.Request
+	keys      []string
+	body      string
+	requester string
 }
 
 // ServeHTTP records the call and answers like the wallet's internal routes would.
@@ -60,6 +61,10 @@ func (f *fakeWallet) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	switch {
+	case strings.HasSuffix(r.URL.Path, "/networks"):
+		_, _ = w.Write([]byte(`{"networks":[{"chain_id":"hypercore","unit":"USDC","decimals":6,"held":"4999010","secret_field":"x"}]}`))
+	case strings.HasSuffix(r.URL.Path, "/payout-approvals"):
+		_, _ = w.Write([]byte(`{"items":[{"id":"p1","amount":"2000","status":"held","requested_by":"` + f.requester + `","proposal_status":"prepared","signatures":1,"threshold":2}]}`))
 	case strings.HasSuffix(r.URL.Path, "/treasury"):
 		_, _ = w.Write([]byte(`{"balances":[{"unit":"usdc","treasury":"10","fee_revenue":"2","held_for_payouts":"1","secret_field":"x"}]}`))
 	case strings.HasSuffix(r.URL.Path, "/payout-destinations") && r.Method == http.MethodPost:
@@ -198,6 +203,33 @@ func TestReads(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, prefix+"/treasury", fake.last().URL.Path)
 	require.JSONEq(t, `{"balances":[{"unit":"usdc","treasury":"10","fee_revenue":"2","held_for_payouts":"1"}]}`, rec.Body.String())
+
+	rec = s.call(t, viewer, http.MethodGet, s.path+"/treasury/networks", "", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, prefix+"/networks", fake.last().URL.Path)
+	require.JSONEq(t, `{"networks":[{"chain_id":"hypercore","unit":"USDC","decimals":6,"held":"4999010"}]}`, rec.Body.String())
+}
+
+// TestApprovals checks the open payouts reach the app's internal wallet route and name the console user who asked for each.
+func TestApprovals(t *testing.T) {
+	fake := &fakeWallet{}
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	s := newServer(t, upstream.New("wallet", srv.URL, srv.Client()))
+	viewer := s.session(t, authn.RoleViewer, false)
+	requester := testdb.ConsoleUser(t, s.db)
+	fake.requester = requester.ID.String()
+
+	rec := s.call(t, viewer, http.MethodGet, s.path+"/payout-approvals", "", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "/internal/v1/apps/"+strconv.Itoa(s.app.AppID)+"/payout-approvals", fake.last().URL.Path)
+	var out httpapi.List[ApprovalView]
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	require.Len(t, out.Items, 1)
+	require.Equal(t, requester.FullName, out.Items[0].RequestedByName)
+	require.Equal(t, "prepared", *out.Items[0].ProposalStatus)
+	require.Equal(t, 1, out.Items[0].Signatures)
+	require.Equal(t, 2, *out.Items[0].Threshold)
 }
 
 // TestRewardWrites checks the role, second factor and retry key, the derived key sent upstream, one audit event per write and an unchanged replay.
@@ -288,7 +320,7 @@ func TestWalletNotConfigured(t *testing.T) {
 	s := newServer(t, upstream.New("wallet", "", nil))
 	viewer := s.session(t, authn.RoleViewer, false)
 	operator := s.session(t, authn.RoleOperator, true)
-	for _, path := range []string{"/payouts", "/payout-destinations", "/referral-rewards", "/treasury"} {
+	for _, path := range []string{"/payouts", "/payout-destinations", "/referral-rewards", "/treasury", "/treasury/networks", "/payout-approvals"} {
 		rec := s.call(t, viewer, http.MethodGet, s.path+path, "", "")
 		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
 		require.Equal(t, "wallet_not_configured", errorCode(t, rec))

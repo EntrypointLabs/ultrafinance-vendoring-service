@@ -14,6 +14,7 @@ import (
 	"github.com/uptrace/bun"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/credential"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 )
@@ -30,7 +31,7 @@ func (s *service) setAccess(ctx context.Context, app model.App, by caller, req a
 		if err != nil {
 			return err
 		}
-		if err := RequireOpen(cur); err != nil {
+		if err := httpapi.RequireOpen(cur); err != nil {
 			return err
 		}
 		out = cur

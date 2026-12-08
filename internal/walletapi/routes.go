@@ -1,4 +1,5 @@
-// Wires the wallet-backed routes under an organization's app: reads for any member, reward writes for operators,
+// Wires the wallet-backed routes under an organization's app: reads (including holdings per network and payouts
+// waiting for the reserve signers) for any member, reward writes for operators,
 // and adding or removing payout destinations for admins, each write with a second factor and a retry key.
 
 package walletapi
@@ -24,6 +25,8 @@ func Register(read, write *upstream.Client) httpapi.Module {
 		r.OrgApp.GET("/payout-destinations", h.listDestinations)
 		r.OrgApp.GET("/referral-rewards", h.listRewards)
 		r.OrgApp.GET("/treasury", h.treasury)
+		r.OrgApp.GET("/treasury/networks", h.treasuryNetworks)
+		r.OrgApp.GET("/payout-approvals", h.payoutApprovals)
 		reward := r.OrgApp.Group("/referral-rewards/:"+rewardParam, g.Role(authn.RoleOperator), g.MFA(), g.Idempotency())
 		reward.POST("/paid", h.markPaid)
 		reward.POST("/cancel", h.cancelReward)

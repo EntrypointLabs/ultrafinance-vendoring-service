@@ -270,6 +270,31 @@ type AppPredictionVenue struct {
 	UpdatedAt      time.Time  `bun:"updated_at,nullzero,default:now()"`
 }
 
+// AppMCPTool is one row of the app_mcp_tool table: whether the business switched one MCP tool on or off for its app.
+type AppMCPTool struct {
+	bun.BaseModel `bun:"table:app_mcp_tool,alias:app_mcp_tool"`
+
+	AppID          int        `bun:"app_id,pk"`
+	Tool           string     `bun:"tool,pk"`
+	Enabled        bool       `bun:"enabled"`
+	UpdatedBy      *uuid.UUID `bun:"updated_by"`
+	UpdatedByActor string     `bun:"updated_by_actor"`
+	CreatedAt      time.Time  `bun:"created_at,nullzero,default:now()"`
+	UpdatedAt      time.Time  `bun:"updated_at,nullzero,default:now()"`
+}
+
+// MCPClient is one row of the mcp_client table: an MCP client that initialized with one of the app's keys.
+type MCPClient struct {
+	bun.BaseModel `bun:"table:mcp_client,alias:mcp_client"`
+
+	AppID         int       `bun:"app_id,pk"`
+	APIKeyID      uuid.UUID `bun:"api_key_id,pk"`
+	ClientName    string    `bun:"client_name,pk"`
+	ClientVersion string    `bun:"client_version"`
+	FirstSeenAt   time.Time `bun:"first_seen_at,nullzero,default:now()"`
+	LastSeenAt    time.Time `bun:"last_seen_at,nullzero,default:now()"`
+}
+
 // These say who owns a market's status and leverage: the catalog sync, or staff, whose writes the sync never changes.
 const (
 	MarketSourceSync  = "sync"

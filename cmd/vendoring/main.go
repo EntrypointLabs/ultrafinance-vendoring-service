@@ -56,6 +56,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/copytrading"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/credential"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/customer"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/dashboard"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/identity"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/idp"
@@ -171,6 +172,7 @@ func modules(sync *marketsync.Syncer, policy *marketpolicy.Worker, up upstreams)
 		marketsync.Register(sync),
 		marketpolicy.Register(policy),
 		walletapi.Register(up.walletRead, up.walletWrite),
+		dashboard.Register(up.walletRead),
 		predictions.Register(up.routing),
 		mcp.Register(application.Tools, credential.Tools, customer.Tools(up.walletRead), referral.Tools, copytrading.Tools, trading.Tools(up.trading)),
 	}

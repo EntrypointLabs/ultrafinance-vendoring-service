@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/google/uuid"
@@ -75,14 +76,66 @@ func CustomerWallets(ctx context.Context, c *upstream.Client, appID int, custome
 	return out.Items, err
 }
 
-// treasury reads the app's balances per unit.
-func (s *service) treasury(ctx context.Context, appID int) (TreasuryView, error) {
+// Treasury reads the app's balances per unit from the wallet.
+func Treasury(ctx context.Context, c *upstream.Client, appID int) (TreasuryView, error) {
 	var out TreasuryView
-	err := s.read.JSON(ctx, upstream.Request{Method: http.MethodGet, Path: appPath(appID, "/treasury")}, &out)
+	err := c.JSON(ctx, upstream.Request{Method: http.MethodGet, Path: appPath(appID, "/treasury")}, &out)
 	if out.Balances == nil {
 		out.Balances = []BalanceView{}
 	}
 	return out, err
+}
+
+// TradingActivity reads the app's settled trades from from up to to from the wallet.
+func TradingActivity(ctx context.Context, c *upstream.Client, appID int, from, to time.Time) (ActivityView, error) {
+	var out ActivityView
+	query := url.Values{"from": {from.UTC().Format(time.RFC3339)}, "to": {to.UTC().Format(time.RFC3339)}}
+	err := c.JSON(ctx, upstream.Request{Method: http.MethodGet, Path: appPath(appID, "/trading-activity"), Query: query}, &out)
+	if out.Products == nil {
+		out.Products = []ProductActivity{}
+	}
+	if out.Venues == nil {
+		out.Venues = []VenueActivity{}
+	}
+	if out.Days == nil {
+		out.Days = []ActivityDay{}
+	}
+	return out, err
+}
+
+// treasury reads the app's balances per unit.
+func (s *service) treasury(ctx context.Context, appID int) (TreasuryView, error) {
+	return Treasury(ctx, s.read, appID)
+}
+
+// networks reads what the app holds per chain.
+func (s *service) networks(ctx context.Context, appID int) (NetworksView, error) {
+	var out NetworksView
+	err := s.read.JSON(ctx, upstream.Request{Method: http.MethodGet, Path: appPath(appID, "/networks")}, &out)
+	if out.Networks == nil {
+		out.Networks = []NetworkView{}
+	}
+	return out, err
+}
+
+// approvals reads the app's open payouts and their signing progress, naming the console user who asked for each.
+func (s *service) approvals(ctx context.Context, appID int) (httpapi.List[ApprovalView], error) {
+	out, err := list[ApprovalView](ctx, s.read, appID, "/payout-approvals", nil)
+	if err != nil || len(out.Items) == 0 {
+		return out, err
+	}
+	ids := make([]string, 0, len(out.Items))
+	for _, a := range out.Items {
+		ids = append(ids, a.RequestedBy)
+	}
+	names, err := consoleUserNames(ctx, s.db, ids)
+	if err != nil {
+		return out, err
+	}
+	for i := range out.Items {
+		out.Items[i].RequestedByName = names[out.Items[i].RequestedBy]
+	}
+	return out, nil
 }
 
 // rewardWrite is one reward write: the wallet path ending and the audit action it records.

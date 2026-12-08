@@ -23,6 +23,7 @@ const (
 	codeInvalidRequest = -32600
 	codeMethodNotFound = -32601
 	codeInvalidParams  = -32602
+	codeInternalError  = -32603
 )
 
 // Tool is one action an agent can call, with the API key access it needs; Write marks a tool that changes something and is safe to retry, and ServerSecret one only a live secret server key may call.
@@ -137,7 +138,14 @@ type rpcError struct {
 
 // initializeParams is the part of an initialize request the server reads.
 type initializeParams struct {
-	ProtocolVersion string `json:"protocolVersion"`
+	ProtocolVersion string     `json:"protocolVersion"`
+	ClientInfo      clientInfo `json:"clientInfo"`
+}
+
+// clientInfo is the name and version an MCP client gives in initialize.
+type clientInfo struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
 }
 
 // callParams names the tool to run and carries its arguments.

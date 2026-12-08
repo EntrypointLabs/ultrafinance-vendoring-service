@@ -16,6 +16,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/uptrace/bun"
 
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 )
@@ -27,7 +28,7 @@ func (s *service) listCapabilities(ctx context.Context, app model.App) ([]model.
 
 // requestCapability asks platform staff for a capability; an existing row is returned as it is unless it was rejected, which reopens it.
 func (s *service) requestCapability(ctx context.Context, app model.App, by caller, name string, evidence *string) (model.AppCapability, error) {
-	if err := RequireOpen(app); err != nil {
+	if err := httpapi.RequireOpen(app); err != nil {
 		return model.AppCapability{}, err
 	}
 	evidence = trimmed(evidence)
@@ -89,7 +90,7 @@ func (s *service) listProducts(ctx context.Context, app model.App) ([]model.AppP
 
 // setProduct switches a product on or off; switching on needs the matching capability to be active.
 func (s *service) setProduct(ctx context.Context, app model.App, by caller, name string, enabled bool) (model.AppProduct, error) {
-	if err := RequireOpen(app); err != nil {
+	if err := httpapi.RequireOpen(app); err != nil {
 		return model.AppProduct{}, err
 	}
 	var out model.AppProduct
@@ -182,7 +183,7 @@ func (s *service) setMarket(ctx context.Context, app model.App, by caller, marke
 
 // setMarketTx applies every rule of setting an app's market inside the caller's transaction and audits the change as actor.
 func (s *service) setMarketTx(ctx context.Context, tx bun.IDB, app model.App, actor audit.Actor, marketID uuid.UUID, req marketRequest) (model.AppMarket, model.Market, error) {
-	if err := RequireOpen(app); err != nil {
+	if err := httpapi.RequireOpen(app); err != nil {
 		return model.AppMarket{}, model.Market{}, err
 	}
 	if err := checkLeverage(req.MaxLeverage); err != nil {

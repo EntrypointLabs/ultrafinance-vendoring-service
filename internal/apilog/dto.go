@@ -57,6 +57,21 @@ type dayRow struct {
 	P50US        float64   `bun:"p50_us"`
 }
 
+// totalsRow is the request totals of a window read from the database.
+type totalsRow struct {
+	Requests     int64   `bun:"requests"`
+	ServerErrors int64   `bun:"server_errors"`
+	P50US        float64 `bun:"p50_us"`
+}
+
+// Totals are an app's API requests in a window: how many, how many failed on the server, the share that did and the median time taken.
+type Totals struct {
+	Requests     int64   `json:"requests"`
+	ServerErrors int64   `json:"server_errors"`
+	ErrorRate    float64 `json:"error_rate"`
+	P50LatencyMS float64 `json:"p50_latency_ms"`
+}
+
 // dayResponse is one day of the analytics series.
 type dayResponse struct {
 	Date         string  `json:"date"`
@@ -93,10 +108,16 @@ func toDayResponse(day time.Time, r dayRow) dayResponse {
 		Date: day.Format(dateLayout), Requests: r.Requests, ClientErrors: r.ClientErrors, ServerErrors: r.ServerErrors,
 		P50LatencyMS: usToMS(r.P50US),
 	}
-	if r.Requests > 0 {
-		out.ErrorRate = float64(r.ServerErrors) / float64(r.Requests)
-	}
+	out.ErrorRate = errorRate(r.Requests, r.ServerErrors)
 	return out
+}
+
+// errorRate is the share of requests that failed on the server, or zero when there were none.
+func errorRate(requests, serverErrors int64) float64 {
+	if requests == 0 {
+		return 0
+	}
+	return float64(serverErrors) / float64(requests)
 }
 
 // usToMS turns microseconds into milliseconds.

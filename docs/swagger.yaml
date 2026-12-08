@@ -1,5 +1,16 @@
 basePath: /
 definitions:
+  apilog.Totals:
+    properties:
+      error_rate:
+        type: number
+      p50_latency_ms:
+        type: number
+      requests:
+        type: integer
+      server_errors:
+        type: integer
+    type: object
   apilog.analyticsResponse:
     properties:
       days:
@@ -1134,6 +1145,62 @@ definitions:
         example: evm
         type: string
     type: object
+  dashboard.HealthView:
+    properties:
+      api:
+        $ref: '#/definitions/apilog.Totals'
+      failed_webhooks:
+        type: integer
+    type: object
+  dashboard.OverviewView:
+    properties:
+      days:
+        items:
+          $ref: '#/definitions/walletapi.ActivityDay'
+        type: array
+      health:
+        $ref: '#/definitions/dashboard.HealthView'
+      last_24h:
+        $ref: '#/definitions/dashboard.WindowView'
+      previous_24h:
+        $ref: '#/definitions/dashboard.WindowView'
+      treasury:
+        $ref: '#/definitions/walletapi.TreasuryView'
+      venues:
+        items:
+          $ref: '#/definitions/walletapi.VenueActivity'
+        type: array
+    type: object
+  dashboard.TradingAnalyticsView:
+    properties:
+      current:
+        $ref: '#/definitions/dashboard.WindowView'
+      days:
+        items:
+          $ref: '#/definitions/walletapi.ActivityDay'
+        type: array
+      previous:
+        $ref: '#/definitions/dashboard.WindowView'
+      range:
+        type: string
+      venues:
+        items:
+          $ref: '#/definitions/walletapi.VenueActivity'
+        type: array
+    type: object
+  dashboard.WindowView:
+    properties:
+      from:
+        type: string
+      products:
+        items:
+          $ref: '#/definitions/walletapi.ProductActivity'
+        type: array
+      to:
+        type: string
+      traders:
+        type: integer
+    type: object
   httpapi.List-apilog_logResponse:
     properties:
       items:
@@ -1341,6 +1408,24 @@ definitions:
       next:
         type: string
     type: object
+  httpapi.List-mcp_SessionView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/mcp.SessionView'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-mcp_ToolView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/mcp.ToolView'
+        type: array
+      next:
+        type: string
+    type: object
   httpapi.List-organization_AuditEventResponse:
     properties:
       items:
@@ -1508,6 +1593,15 @@ definitions:
       items:
         items:
           $ref: '#/definitions/referral.settingsResponse'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-walletapi_ApprovalView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/walletapi.ApprovalView'
         type: array
       next:
         type: string
@@ -2011,6 +2105,88 @@ definitions:
         type: integer
       venue:
         type: string
+    type: object
+  mcp.ClientView:
+    properties:
+      first_seen_at:
+        type: string
+      last_seen_at:
+        type: string
+      name:
+        type: string
+      version:
+        type: string
+    type: object
+  mcp.SessionView:
+    properties:
+      agent_id:
+        type: string
+        x-nullable: true
+      agent_name:
+        type: string
+        x-nullable: true
+      api_key_id:
+        type: string
+      calls:
+        type: integer
+      clients:
+        items:
+          $ref: '#/definitions/mcp.ClientView'
+        type: array
+      first_call_at:
+        type: string
+        x-nullable: true
+      key_id:
+        type: string
+      key_kind:
+        type: string
+      key_label:
+        type: string
+      last_call_at:
+        type: string
+        x-nullable: true
+    type: object
+  mcp.ToolView:
+    properties:
+      description:
+        type: string
+      enabled:
+        type: boolean
+      name:
+        type: string
+      scope:
+        type: string
+      secret_key:
+        type: boolean
+      server_secret_key:
+        type: boolean
+      updated_at:
+        type: string
+        x-nullable: true
+      writes:
+        type: boolean
+    type: object
+  mcp.toolSwitch:
+    properties:
+      enabled:
+        type: boolean
+      name:
+        maxLength: 64
+        type: string
+    required:
+    - enabled
+    - name
+    type: object
+  mcp.toolsRequest:
+    properties:
+      tools:
+        items:
+          $ref: '#/definitions/mcp.toolSwitch'
+        maxItems: 100
+        minItems: 1
+        type: array
+    required:
+    - tools
     type: object
   organization.AcceptInviteRequest:
     properties:
@@ -3141,6 +3317,52 @@ definitions:
       version:
         type: integer
     type: object
+  walletapi.ActivityDay:
+    properties:
+      date:
+        type: string
+      products:
+        items:
+          $ref: '#/definitions/walletapi.ProductActivity'
+        type: array
+      traders:
+        type: integer
+    type: object
+  walletapi.ApprovalView:
+    properties:
+      amount:
+        type: string
+      asset_id:
+        type: integer
+      completed_at:
+        type: string
+      created_at:
+        type: string
+      destination_id:
+        type: string
+      failure_code:
+        type: string
+      fiat_transfer_id:
+        type: string
+      id:
+        type: string
+      proposal_status:
+        type: string
+        x-nullable: true
+      requested_by:
+        type: string
+      requested_by_name:
+        type: string
+      signatures:
+        type: integer
+      source:
+        type: string
+      status:
+        type: string
+      threshold:
+        type: integer
+        x-nullable: true
+    type: object
   walletapi.BalanceView:
     properties:
       fee_revenue:
@@ -3177,6 +3399,24 @@ definitions:
       status:
         type: string
     type: object
+  walletapi.NetworkView:
+    properties:
+      chain_id:
+        type: string
+      decimals:
+        type: integer
+      held:
+        type: string
+      unit:
+        type: string
+    type: object
+  walletapi.NetworksView:
+    properties:
+      networks:
+        items:
+          $ref: '#/definitions/walletapi.NetworkView'
+        type: array
+    type: object
   walletapi.PayoutView:
     properties:
       amount:
@@ -3199,6 +3439,22 @@ definitions:
         type: string
       status:
         type: string
+    type: object
+  walletapi.ProductActivity:
+    properties:
+      fees:
+        type: string
+      product:
+        type: string
+      traders:
+        type: integer
+      trades:
+        type: integer
+      venue_fees:
+        type: string
+      volume:
+        type: string
+        x-nullable: true
     type: object
   walletapi.RewardView:
     properties:
@@ -3249,6 +3505,24 @@ definitions:
         items:
           $ref: '#/definitions/walletapi.BalanceView'
         type: array
+    type: object
+  walletapi.VenueActivity:
+    properties:
+      fees:
+        type: string
+      product:
+        type: string
+      traders:
+        type: integer
+      trades:
+        type: integer
+      venue:
+        type: string
+      venue_fees:
+        type: string
+      volume:
+        type: string
+        x-nullable: true
     type: object
   walletapi.destinationRequest:
     properties:
@@ -8968,6 +9242,282 @@ paths:
       summary: List new markets
       tags:
       - markets
+  /console/v1/organizations/{org_id}/apps/{app_id}/mcp/sessions:
+    get:
+      description: 'The endpoint keeps no session, so a session here is a key that
+        sent MCP requests in the last 30 days, or whose client initialized in that
+        time: the key, the agent holding it, the clients that connected with it (by
+        the name and version they sent in initialize) and how many MCP requests it
+        sent with the first and last. Request counts come from the request logs, which
+        are kept for API_LOG_RETENTION (30 days by default). Latest activity first.
+        To cut a session off, pause the agent or revoke the key. Any member may read.'
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-mcp_SessionView'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: List MCP sessions
+      tags:
+      - mcp
+  /console/v1/organizations/{org_id}/apps/{app_id}/mcp/tools:
+    get:
+      description: Lists every tool the MCP endpoint serves, in tools/list order,
+        with the scope it needs, whether only a secret key or a live secret server
+        key may call it, whether it changes anything, and whether the app has it on.
+        A tool never switched is on with updated_at null. Any member may read.
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-mcp_ToolView'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: List MCP tools
+      tags:
+      - mcp
+    put:
+      consumes:
+      - application/json
+      description: Switches the named tools on or off for the app and replies with
+        every tool. A tool that is off is left out of tools/list and a call to it
+        answers tool_disabled; connected clients see the change on their next request.
+        Sending the values the tools already have changes nothing. Needs the admin
+        role, a recent second factor and an Idempotency-Key; a replay returns the
+        first response. Audited once per change as app.mcp_tools_changed.
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      - description: Replay key, at most 255 bytes
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: The tools to switch and whether each is on
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/mcp.toolsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-mcp_ToolView'
+        "400":
+          description: Invalid body, an unknown tool, or missing Idempotency-Key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not an admin, or a recent second factor check is required
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: The app is closed, or the Idempotency-Key is still running
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: Switch MCP tools on or off
+      tags:
+      - mcp
+  /console/v1/organizations/{org_id}/apps/{app_id}/overview:
+    get:
+      description: 'The Overview page in one read. last_24h and previous_24h are the
+        app''s settled trades in the last 24 hours and the 24 before: distinct traders,
+        and per product (perps, spot, predictions, other) trades, traders, volume,
+        the business''s fees and the venues'' fees. days is every UTC day of the last
+        30, oldest first, empty days included; venues are those 30 days per venue.
+        Trades are Hyperliquid and Phoenix fills as the ledger recorded them and Solana
+        swaps; volume is the USDC traded and is null for perps, whose fills do not
+        record it. Amounts are strings of USDC base units. treasury is the app''s
+        balances per unit now. health is the last 24 hours of API requests sent with
+        the app''s keys (count, server errors, server error rate and median time taken)
+        and webhook delivery attempts that got no 2xx response. Any member may read.
+        Answers 503 wallet_not_configured when this service has no WALLET_URL, and
+        502 upstream_error when the wallet fails.'
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/dashboard.OverviewView'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "502":
+          description: The wallet failed
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "503":
+          description: The wallet is not configured
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: Get the overview
+      tags:
+      - dashboard
+  /console/v1/organizations/{org_id}/apps/{app_id}/payout-approvals:
+    get:
+      description: 'Lists the app''s payouts still requested, held or sending, newest
+        first, at most 200, with the console user who asked for each. A payout the
+        reserve pays waits for UltraFinance''s reserve signers: proposal_status is
+        the state of its reserve transaction, signatures how many signers approved
+        it and threshold how many it needs; they are null and 0 while it has no reserve
+        transaction, or when the till pays it. Signers approve outside the console,
+        so this list has no approve action. Any member may read. Answers 503 wallet_not_configured
+        when this service has no WALLET_URL, and 502 upstream_error when the wallet
+        fails.'
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-walletapi_ApprovalView'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "502":
+          description: The wallet failed
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "503":
+          description: The wallet is not configured
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: List payouts waiting for approval
+      tags:
+      - wallet
   /console/v1/organizations/{org_id}/apps/{app_id}/payout-destinations:
     get:
       description: Lists the bank accounts and USDC addresses the app can be paid
@@ -10757,6 +11307,69 @@ paths:
       summary: List versions of a tier's limits
       tags:
       - tier limits
+  /console/v1/organizations/{org_id}/apps/{app_id}/trading-analytics:
+    get:
+      description: The trading Analytics page for the last 7, 30, 90 or 365 UTC days
+        ending today. current is the range and previous the same number of days just
+        before it, each with distinct traders and, per product (perps, spot, predictions,
+        other), trades, traders, volume, the business's fees and the venues' fees.
+        venues are the range per venue, and days every UTC day of the range, oldest
+        first, empty days included. Trades are Hyperliquid and Phoenix fills as the
+        ledger recorded them and Solana swaps; volume is the USDC traded and is null
+        for perps, whose fills do not record it. Amounts are strings of USDC base
+        units. Any member may read. Answers 503 wallet_not_configured when this service
+        has no WALLET_URL, and 502 upstream_error when the wallet fails.
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      - description: 7d, 30d, 90d or 365d (default 30d)
+        in: query
+        name: range
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/dashboard.TradingAnalyticsView'
+        "400":
+          description: Unknown range
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "502":
+          description: The wallet failed
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "503":
+          description: The wallet is not configured
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: Get trading analytics
+      tags:
+      - dashboard
   /console/v1/organizations/{org_id}/apps/{app_id}/trading-fee:
     get:
       description: 'Returns the saved trading fee version with the highest number
@@ -10984,6 +11597,57 @@ paths:
       security:
       - SessionAuth: []
       summary: Get treasury balances
+      tags:
+      - wallet
+  /console/v1/organizations/{org_id}/apps/{app_id}/treasury/networks:
+    get:
+      description: Returns, from the wallet service, what the app's customer wallets,
+        venue accounts and deposit addresses hold on each chain, per unit, in base
+        units with the unit's decimals. The treasury itself sits in UltraFinance's
+        shared reserve and is not split by chain; see the treasury route. Any member
+        may read. Answers 503 wallet_not_configured when this service has no WALLET_URL,
+        and 502 upstream_error when the wallet fails.
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/walletapi.NetworksView'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "502":
+          description: The wallet failed
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "503":
+          description: The wallet is not configured
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: Get holdings per network
       tags:
       - wallet
   /console/v1/organizations/{org_id}/apps/{app_id}/usage:

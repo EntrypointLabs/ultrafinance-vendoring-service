@@ -1,6 +1,6 @@
 // Wires the MCP endpoint onto the API key router: POST /v1/mcp answers JSON-RPC messages with the tools every
 // domain package hands over. GET and DELETE answer 405, since the server opens no event stream and keeps no
-// session.
+// session. The console reads and switches the app's tools and lists the keys using MCP under an organization's app.
 
 package mcp
 
@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 )
 
@@ -25,6 +26,9 @@ func Register(sources ...func(httpapi.Deps) []Tool) httpapi.Module {
 		r.API.POST(Path, h.serve)
 		r.API.GET(Path, notAllowed)
 		r.API.DELETE(Path, notAllowed)
+		r.OrgApp.GET(Path+"/tools", h.listTools)
+		r.OrgApp.PUT(Path+"/tools", r.Guards.Role(authn.RoleAdmin), r.Guards.MFA(), r.Guards.Idempotency(), h.setTools)
+		r.OrgApp.GET(Path+"/sessions", h.listSessions)
 	}
 }
 

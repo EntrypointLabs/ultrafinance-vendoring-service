@@ -8287,6 +8287,378 @@ const docTemplate = `{
                 }
             }
         },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/mcp/sessions": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "The endpoint keeps no session, so a session here is a key that sent MCP requests in the last 30 days, or whose client initialized in that time: the key, the agent holding it, the clients that connected with it (by the name and version they sent in initialize) and how many MCP requests it sent with the first and last. Request counts come from the request logs, which are kept for API_LOG_RETENTION (30 days by default). Latest activity first. To cut a session off, pause the agent or revoke the key. Any member may read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "mcp"
+                ],
+                "summary": "List MCP sessions",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-mcp_SessionView"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/mcp/tools": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Lists every tool the MCP endpoint serves, in tools/list order, with the scope it needs, whether only a secret key or a live secret server key may call it, whether it changes anything, and whether the app has it on. A tool never switched is on with updated_at null. Any member may read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "mcp"
+                ],
+                "summary": "List MCP tools",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-mcp_ToolView"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Switches the named tools on or off for the app and replies with every tool. A tool that is off is left out of tools/list and a call to it answers tool_disabled; connected clients see the change on their next request. Sending the values the tools already have changes nothing. Needs the admin role, a recent second factor and an Idempotency-Key; a replay returns the first response. Audited once per change as app.mcp_tools_changed.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "mcp"
+                ],
+                "summary": "Switch MCP tools on or off",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Replay key, at most 255 bytes",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The tools to switch and whether each is on",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/mcp.toolsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-mcp_ToolView"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid body, an unknown tool, or missing Idempotency-Key",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Not an admin, or a recent second factor check is required",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "The app is closed, or the Idempotency-Key is still running",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/overview": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "The Overview page in one read. last_24h and previous_24h are the app's settled trades in the last 24 hours and the 24 before: distinct traders, and per product (perps, spot, predictions, other) trades, traders, volume, the business's fees and the venues' fees. days is every UTC day of the last 30, oldest first, empty days included; venues are those 30 days per venue. Trades are Hyperliquid and Phoenix fills as the ledger recorded them and Solana swaps; volume is the USDC traded and is null for perps, whose fills do not record it. Amounts are strings of USDC base units. treasury is the app's balances per unit now. health is the last 24 hours of API requests sent with the app's keys (count, server errors, server error rate and median time taken) and webhook delivery attempts that got no 2xx response. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "dashboard"
+                ],
+                "summary": "Get the overview",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/dashboard.OverviewView"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet failed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The wallet is not configured",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/payout-approvals": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Lists the app's payouts still requested, held or sending, newest first, at most 200, with the console user who asked for each. A payout the reserve pays waits for UltraFinance's reserve signers: proposal_status is the state of its reserve transaction, signatures how many signers approved it and threshold how many it needs; they are null and 0 while it has no reserve transaction, or when the till pays it. Signers approve outside the console, so this list has no approve action. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "wallet"
+                ],
+                "summary": "List payouts waiting for approval",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-walletapi_ApprovalView"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet failed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The wallet is not configured",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/console/v1/organizations/{org_id}/apps/{app_id}/payout-destinations": {
             "get": {
                 "security": [
@@ -10873,6 +11245,89 @@ const docTemplate = `{
                 }
             }
         },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/trading-analytics": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "The trading Analytics page for the last 7, 30, 90 or 365 UTC days ending today. current is the range and previous the same number of days just before it, each with distinct traders and, per product (perps, spot, predictions, other), trades, traders, volume, the business's fees and the venues' fees. venues are the range per venue, and days every UTC day of the range, oldest first, empty days included. Trades are Hyperliquid and Phoenix fills as the ledger recorded them and Solana swaps; volume is the USDC traded and is null for perps, whose fills do not record it. Amounts are strings of USDC base units. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "dashboard"
+                ],
+                "summary": "Get trading analytics",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "7d, 30d, 90d or 365d (default 30d)",
+                        "name": "range",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/dashboard.TradingAnalyticsView"
+                        }
+                    },
+                    "400": {
+                        "description": "Unknown range",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet failed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The wallet is not configured",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/console/v1/organizations/{org_id}/apps/{app_id}/trading-fee": {
             "get": {
                 "security": [
@@ -11169,6 +11624,77 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/walletapi.TreasuryView"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet failed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The wallet is not configured",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/treasury/networks": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Returns, from the wallet service, what the app's customer wallets, venue accounts and deposit addresses hold on each chain, per unit, in base units with the unit's decimals. The treasury itself sits in UltraFinance's shared reserve and is not split by chain; see the treasury route. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "wallet"
+                ],
+                "summary": "Get holdings per network",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/walletapi.NetworksView"
                         }
                     },
                     "401": {
@@ -20696,6 +21222,23 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "apilog.Totals": {
+            "type": "object",
+            "properties": {
+                "error_rate": {
+                    "type": "number"
+                },
+                "p50_latency_ms": {
+                    "type": "number"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "server_errors": {
+                    "type": "integer"
+                }
+            }
+        },
         "apilog.analyticsResponse": {
             "type": "object",
             "properties": {
@@ -22374,6 +22917,92 @@ const docTemplate = `{
                 }
             }
         },
+        "dashboard.HealthView": {
+            "type": "object",
+            "properties": {
+                "api": {
+                    "$ref": "#/definitions/apilog.Totals"
+                },
+                "failed_webhooks": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dashboard.OverviewView": {
+            "type": "object",
+            "properties": {
+                "days": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.ActivityDay"
+                    }
+                },
+                "health": {
+                    "$ref": "#/definitions/dashboard.HealthView"
+                },
+                "last_24h": {
+                    "$ref": "#/definitions/dashboard.WindowView"
+                },
+                "previous_24h": {
+                    "$ref": "#/definitions/dashboard.WindowView"
+                },
+                "treasury": {
+                    "$ref": "#/definitions/walletapi.TreasuryView"
+                },
+                "venues": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.VenueActivity"
+                    }
+                }
+            }
+        },
+        "dashboard.TradingAnalyticsView": {
+            "type": "object",
+            "properties": {
+                "current": {
+                    "$ref": "#/definitions/dashboard.WindowView"
+                },
+                "days": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.ActivityDay"
+                    }
+                },
+                "previous": {
+                    "$ref": "#/definitions/dashboard.WindowView"
+                },
+                "range": {
+                    "type": "string"
+                },
+                "venues": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.VenueActivity"
+                    }
+                }
+            }
+        },
+        "dashboard.WindowView": {
+            "type": "object",
+            "properties": {
+                "from": {
+                    "type": "string"
+                },
+                "products": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.ProductActivity"
+                    }
+                },
+                "to": {
+                    "type": "string"
+                },
+                "traders": {
+                    "type": "integer"
+                }
+            }
+        },
         "httpapi.List-apilog_logResponse": {
             "type": "object",
             "properties": {
@@ -22696,6 +23325,34 @@ const docTemplate = `{
                 }
             }
         },
+        "httpapi.List-mcp_SessionView": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/mcp.SessionView"
+                    }
+                },
+                "next": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpapi.List-mcp_ToolView": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/mcp.ToolView"
+                    }
+                },
+                "next": {
+                    "type": "string"
+                }
+            }
+        },
         "httpapi.List-organization_AuditEventResponse": {
             "type": "object",
             "properties": {
@@ -22955,6 +23612,20 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/referral.settingsResponse"
+                    }
+                },
+                "next": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpapi.List-walletapi_ApprovalView": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.ApprovalView"
                     }
                 },
                 "next": {
@@ -23720,6 +24391,127 @@ const docTemplate = `{
                 },
                 "venue": {
                     "type": "string"
+                }
+            }
+        },
+        "mcp.ClientView": {
+            "type": "object",
+            "properties": {
+                "first_seen_at": {
+                    "type": "string"
+                },
+                "last_seen_at": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "mcp.SessionView": {
+            "type": "object",
+            "properties": {
+                "agent_id": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "agent_name": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "api_key_id": {
+                    "type": "string"
+                },
+                "calls": {
+                    "type": "integer"
+                },
+                "clients": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/mcp.ClientView"
+                    }
+                },
+                "first_call_at": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "key_id": {
+                    "type": "string"
+                },
+                "key_kind": {
+                    "type": "string"
+                },
+                "key_label": {
+                    "type": "string"
+                },
+                "last_call_at": {
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "mcp.ToolView": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "secret_key": {
+                    "type": "boolean"
+                },
+                "server_secret_key": {
+                    "type": "boolean"
+                },
+                "updated_at": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "writes": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "mcp.toolSwitch": {
+            "type": "object",
+            "required": [
+                "enabled",
+                "name"
+            ],
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 64
+                }
+            }
+        },
+        "mcp.toolsRequest": {
+            "type": "object",
+            "required": [
+                "tools"
+            ],
+            "properties": {
+                "tools": {
+                    "type": "array",
+                    "maxItems": 100,
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/definitions/mcp.toolSwitch"
+                    }
                 }
             }
         },
@@ -25387,6 +26179,75 @@ const docTemplate = `{
                 }
             }
         },
+        "walletapi.ActivityDay": {
+            "type": "object",
+            "properties": {
+                "date": {
+                    "type": "string"
+                },
+                "products": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.ProductActivity"
+                    }
+                },
+                "traders": {
+                    "type": "integer"
+                }
+            }
+        },
+        "walletapi.ApprovalView": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string"
+                },
+                "asset_id": {
+                    "type": "integer"
+                },
+                "completed_at": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "destination_id": {
+                    "type": "string"
+                },
+                "failure_code": {
+                    "type": "string"
+                },
+                "fiat_transfer_id": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "proposal_status": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "requested_by": {
+                    "type": "string"
+                },
+                "requested_by_name": {
+                    "type": "string"
+                },
+                "signatures": {
+                    "type": "integer"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "threshold": {
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
         "walletapi.BalanceView": {
             "type": "object",
             "properties": {
@@ -25442,6 +26303,34 @@ const docTemplate = `{
                 }
             }
         },
+        "walletapi.NetworkView": {
+            "type": "object",
+            "properties": {
+                "chain_id": {
+                    "type": "string"
+                },
+                "decimals": {
+                    "type": "integer"
+                },
+                "held": {
+                    "type": "string"
+                },
+                "unit": {
+                    "type": "string"
+                }
+            }
+        },
+        "walletapi.NetworksView": {
+            "type": "object",
+            "properties": {
+                "networks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.NetworkView"
+                    }
+                }
+            }
+        },
         "walletapi.PayoutView": {
             "type": "object",
             "properties": {
@@ -25474,6 +26363,30 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "string"
+                }
+            }
+        },
+        "walletapi.ProductActivity": {
+            "type": "object",
+            "properties": {
+                "fees": {
+                    "type": "string"
+                },
+                "product": {
+                    "type": "string"
+                },
+                "traders": {
+                    "type": "integer"
+                },
+                "trades": {
+                    "type": "integer"
+                },
+                "venue_fees": {
+                    "type": "string"
+                },
+                "volume": {
+                    "type": "string",
+                    "x-nullable": true
                 }
             }
         },
@@ -25550,6 +26463,33 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/walletapi.BalanceView"
                     }
+                }
+            }
+        },
+        "walletapi.VenueActivity": {
+            "type": "object",
+            "properties": {
+                "fees": {
+                    "type": "string"
+                },
+                "product": {
+                    "type": "string"
+                },
+                "traders": {
+                    "type": "integer"
+                },
+                "trades": {
+                    "type": "integer"
+                },
+                "venue": {
+                    "type": "string"
+                },
+                "venue_fees": {
+                    "type": "string"
+                },
+                "volume": {
+                    "type": "string",
+                    "x-nullable": true
                 }
             }
         },

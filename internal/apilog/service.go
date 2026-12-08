@@ -49,3 +49,12 @@ func fillDays(rangeName string, from time.Time, days int, rows []dayRow) analyti
 	out.To = from.AddDate(0, 0, days-1).Format(dateLayout)
 	return out
 }
+
+// WindowTotals returns the app's API request totals since the given time, read through db.
+func WindowTotals(ctx context.Context, db bun.IDB, appID int, since time.Time) (Totals, error) {
+	row, err := windowTotals(ctx, db, appID, since)
+	if err != nil {
+		return Totals{}, err
+	}
+	return Totals{Requests: row.Requests, ServerErrors: row.ServerErrors, ErrorRate: errorRate(row.Requests, row.ServerErrors), P50LatencyMS: usToMS(row.P50US)}, nil
+}
