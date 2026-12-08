@@ -30,7 +30,7 @@ type CreateOrganizationRequest struct {
 	Slug                  string `json:"slug" binding:"required,min=3,max=40"`
 	LegalName             string `json:"legal_name" binding:"required,max=200"`
 	DisplayName           string `json:"display_name" binding:"required,max=200"`
-	CountryOfRegistration string `json:"country_of_registration" binding:"required,iso3166_1_alpha2"`
+	CountryOfRegistration string `json:"country_of_registration" binding:"max=64" validate:"required"`
 }
 
 // UpdateOrganizationRequest is the body sent to rename an organization.

@@ -28,6 +28,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
 	"github.com/EntrypointLabs/ultrafinance-kit/email"
+	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/EntrypointLabs/ultrafinance-kit/idempotency"
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
 	"github.com/EntrypointLabs/ultrafinance-kit/postgres"
@@ -362,6 +363,29 @@ func TestOrganizationLifecycle(t *testing.T) {
 	require.Len(t, rest.Items, 1)
 	require.Equal(t, actionOrganizationCreated, rest.Items[0].Action)
 	require.Empty(t, rest.Next)
+}
+
+// TestCreateOrganizationCountry checks that the country is tidied before it is checked and that bad bodies get plain messages.
+func TestCreateOrganizationCountry(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	token := s.signIn(t, testdb.ConsoleUser(t, s.db), false, nil)
+	body := CreateOrganizationRequest{Slug: "acme-gb", LegalName: "Acme GB Ltd", DisplayName: "Acme GB"}
+
+	for _, country := range []string{"", "XX", "GBR"} {
+		body.CountryOfRegistration = country
+		bad := decode[httperror.Response](t, s.do(t, http.MethodPost, orgsPath, token, body), http.StatusUnprocessableEntity)
+		require.Equal(t, "Choose a valid country.", bad.Error.Message)
+	}
+	missing := decode[httperror.Response](t, s.do(t, http.MethodPost, orgsPath, token, CreateOrganizationRequest{Slug: "acme-gb", DisplayName: "Acme GB", CountryOfRegistration: "GB"}), http.StatusBadRequest)
+	require.Equal(t, "legal_name is required", missing.Error.Message)
+
+	body.CountryOfRegistration = " gb "
+	key := uuid.NewString()
+	created := decode[OrganizationResponse](t, s.call(t, http.MethodPost, orgsPath, token, key, body), http.StatusCreated)
+	require.Equal(t, "GB", created.CountryOfRegistration)
+	replay := decode[OrganizationResponse](t, s.call(t, http.MethodPost, orgsPath, token, key, body), http.StatusCreated)
+	require.Equal(t, created.ID, replay.ID)
 }
 
 // TestMemberLifecycle walks role changes, removal and leaving, checking the role rules, ended sessions and that repeats write nothing.

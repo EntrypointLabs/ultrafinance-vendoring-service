@@ -23875,7 +23875,8 @@ const docTemplate = `{
             ],
             "properties": {
                 "country_of_registration": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 64
                 },
                 "display_name": {
                     "type": "string",

@@ -14,6 +14,7 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
+	"github.com/go-playground/validator/v10"
 	"github.com/uptrace/bun"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
@@ -58,8 +59,8 @@ const (
 // slugPattern mirrors the database rule for organization slugs.
 var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$`)
 
-// countryPattern mirrors the database rule for the country of registration.
-var countryPattern = regexp.MustCompile(`^[A-Z]{2}$`)
+// countryCheck tests whether a country of registration is an ISO 3166-1 alpha-2 code.
+var countryCheck = validator.New()
 
 // Service holds the rules for organizations, their seats, invites, sign-on settings and legal acceptances.
 type Service struct {
@@ -143,7 +144,7 @@ func newOrganization(req CreateOrganizationRequest) (model.Organization, error) 
 		Slug:                  req.Slug,
 		LegalName:             strings.TrimSpace(req.LegalName),
 		DisplayName:           strings.TrimSpace(req.DisplayName),
-		CountryOfRegistration: req.CountryOfRegistration,
+		CountryOfRegistration: strings.ToUpper(strings.TrimSpace(req.CountryOfRegistration)),
 		Status:                organizationStatusPending,
 		KYBStatus:             kybStatusNotStarted,
 	}
@@ -152,8 +153,8 @@ func newOrganization(req CreateOrganizationRequest) (model.Organization, error) 
 		return org, httperror.Unprocessable("slug must be 3 to 40 lowercase letters, digits or hyphens and must not start or end with a hyphen")
 	case org.LegalName == "" || org.DisplayName == "":
 		return org, httperror.Unprocessable("legal_name and display_name must not be blank")
-	case !countryPattern.MatchString(org.CountryOfRegistration):
-		return org, httperror.Unprocessable("country_of_registration must be a two letter uppercase country code")
+	case countryCheck.Var(org.CountryOfRegistration, "required,iso3166_1_alpha2") != nil:
+		return org, httperror.Unprocessable("Choose a valid country.")
 	}
 	return org, nil
 }

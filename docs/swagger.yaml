@@ -2112,6 +2112,7 @@ definitions:
   organization.CreateOrganizationRequest:
     properties:
       country_of_registration:
+        maxLength: 64
         type: string
       display_name:
         maxLength: 200

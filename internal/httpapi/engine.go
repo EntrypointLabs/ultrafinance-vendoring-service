@@ -9,11 +9,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
+	"strings"
 	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
+	"github.com/go-playground/validator/v10"
 	"go.uber.org/zap"
 )
 
@@ -36,6 +40,9 @@ type EngineConfig struct {
 
 // NewEngine creates the web server with request IDs, crash recovery, request logging, compression and CORS.
 func NewEngine(log *zap.Logger, cfg EngineConfig) (*gin.Engine, error) {
+	if v, ok := binding.Validator.Engine().(*validator.Validate); ok {
+		v.RegisterTagNameFunc(jsonName)
+	}
 	e := gin.New()
 	e.RedirectTrailingSlash = false
 	e.HandleMethodNotAllowed = true
@@ -50,6 +57,15 @@ func NewEngine(log *zap.Logger, cfg EngineConfig) (*gin.Engine, error) {
 		middleware.CORS(cfg.CORS),
 	)
 	return e, nil
+}
+
+// jsonName returns the JSON name of a struct field so binding errors name fields the way clients send them.
+func jsonName(f reflect.StructField) string {
+	name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+	if name == "" || name == "-" {
+		return f.Name
+	}
+	return name
 }
 
 // Timeout stops a request after the given time and replies with a timeout error if nothing was sent yet.

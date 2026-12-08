@@ -15,6 +15,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
 	"github.com/gin-gonic/gin"
+	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
@@ -65,9 +66,21 @@ func Bind(c *gin.Context, v any) error {
 		if errors.As(err, &tooLarge) {
 			return httperror.New(http.StatusRequestEntityTooLarge, "payload_too_large", "request body too large")
 		}
+		var broken validator.ValidationErrors
+		if errors.As(err, &broken) && len(broken) > 0 {
+			return httperror.BadRequest(fieldProblem(broken[0]))
+		}
 		return httperror.BadRequest("invalid request body: " + err.Error())
 	}
 	return nil
+}
+
+// fieldProblem describes the first broken binding rule in plain words, without the validator's internal names.
+func fieldProblem(fe validator.FieldError) string {
+	if fe.Tag() == "required" {
+		return fe.Field() + " is required"
+	}
+	return fe.Field() + " is not valid"
 }
 
 // ParamID reads a UUID from the URL and returns a not found error when it is not one.
