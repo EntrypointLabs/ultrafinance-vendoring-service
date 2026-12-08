@@ -596,3 +596,18 @@ func retryInviteEmail(ctx context.Context, db bun.IDB, row model.OrgInviteEmail,
 	_, err := heldInviteEmail(db, row, lease).Set("available_at = ?", at).Set("last_error = ?", msg).Exec(ctx)
 	return store.Wrap(err)
 }
+
+// saveSignInRule stores an organization's sign-in rules, replacing the ones it had.
+func saveSignInRule(ctx context.Context, db bun.IDB, rule *model.OrgSignInRule) error {
+	_, err := db.NewInsert().Model(rule).
+		On("conflict (organization_id) do update").
+		Set("allow_email_code = excluded.allow_email_code").
+		Set("allow_google = excluded.allow_google").
+		Set("allow_passkey = excluded.allow_passkey").
+		Set("require_mfa = excluded.require_mfa").
+		Set("updated_by = excluded.updated_by").
+		Set("updated_at = excluded.updated_at").
+		Returning("*").
+		Exec(ctx)
+	return store.Wrap(err)
+}

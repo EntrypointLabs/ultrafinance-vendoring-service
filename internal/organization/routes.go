@@ -1,4 +1,4 @@
-// Lists every console route for organizations, members, invites, single sign-on settings and sign-in, legal
+// Lists every console route for organizations, members, invites, sign-in rules, single sign-on settings and sign-in, legal
 // documents and audit trails, plus the app audit trail for a secret API key with audit:read. Each route is added to the router that has already checked the caller, and the
 // role, second factor, Idempotency-Key and rate limit checks a route needs are attached to it here. Routes
 // that act for the person rather than one organization refuse single sign-on sessions.
@@ -48,6 +48,9 @@ func Register(d httpapi.Deps, r httpapi.Routes) {
 	r.Org.PATCH("/sso-connections/:"+ssoParam, owner, mfa, h.updateSSOConnection)
 	r.Org.POST("/sso-connections/:"+ssoParam+"/sync", owner, mfa, h.syncSSOConnection)
 	r.Org.POST("/sso-connections/:"+ssoParam+"/disable", owner, mfa, h.disableSSOConnection)
+
+	r.Org.GET("/signin-rules", h.getSignInRules)
+	r.Org.PUT("/signin-rules", owner, mfa, h.saveSignInRules)
 
 	r.Org.GET("/legal-acceptances", h.listLegalAcceptances)
 	r.Org.POST("/legal-acceptances", admin, h.acceptLegal)

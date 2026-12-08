@@ -75,6 +75,12 @@ type pauseRequest struct {
 	Reason string `json:"reason" binding:"required,max=500"`
 }
 
+// closeRequest is the body for deleting an app: its name, typed again to confirm, and an optional reason.
+type closeRequest struct {
+	Confirm string `json:"confirm" binding:"required,max=100"`
+	Reason  string `json:"reason" binding:"max=500"`
+}
+
 // capabilityRequest is the optional body for requesting a capability.
 type capabilityRequest struct {
 	EvidenceRef *string `json:"evidence_ref" binding:"omitempty,max=500"`

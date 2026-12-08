@@ -163,6 +163,7 @@ func modules(sync *marketsync.Syncer, policy *marketpolicy.Worker, up upstreams)
 		identity.Register,
 		organization.Register,
 		application.Register,
+		application.RegisterClose(up.walletRead),
 		credential.Register,
 		customer.Register(up.walletRead),
 		copytrading.Register,

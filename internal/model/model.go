@@ -114,6 +114,20 @@ type OrgMember struct {
 	UpdatedAt      time.Time  `bun:"updated_at,nullzero,default:now()"`
 }
 
+// OrgSignInRule is one row of the org_signin_rule table.
+type OrgSignInRule struct {
+	bun.BaseModel `bun:"table:org_signin_rule,alias:org_signin_rule"`
+
+	OrganizationID int       `bun:"organization_id,pk"`
+	AllowEmailCode bool      `bun:"allow_email_code"`
+	AllowGoogle    bool      `bun:"allow_google"`
+	AllowPasskey   bool      `bun:"allow_passkey"`
+	RequireMFA     bool      `bun:"require_mfa"`
+	UpdatedBy      uuid.UUID `bun:"updated_by"`
+	CreatedAt      time.Time `bun:"created_at,nullzero,default:now()"`
+	UpdatedAt      time.Time `bun:"updated_at,nullzero,default:now()"`
+}
+
 // OrgInvite is one row of the org_invite table.
 type OrgInvite struct {
 	bun.BaseModel `bun:"table:org_invite,alias:org_invite"`

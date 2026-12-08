@@ -230,6 +230,11 @@ func (s *service) closeApp(ctx context.Context, by caller, appID int, reason str
 	return s.moveApp(ctx, by, appID, statusClosed, "app.closed", reason, statusDraft, statusLive, statusSuspended)
 }
 
+// CloseApp closes an app for good in the name of one of its business's console users, through the same steps as a staff close; an app already closed is left alone.
+func CloseApp(ctx context.Context, db *bun.DB, actor audit.Actor, appID int, reason string) (model.App, error) {
+	return newService(db).closeApp(ctx, caller{Actor: actor}, appID, reason)
+}
+
 // pauseSigning switches on an app's kill switch in the caller's name; an app that is already paused is left alone.
 func (s *service) pauseSigning(ctx context.Context, by caller, appID int, reason string) (model.App, error) {
 	reason, err := requiredText("reason", reason)

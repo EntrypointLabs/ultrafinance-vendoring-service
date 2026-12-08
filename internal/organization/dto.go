@@ -370,3 +370,44 @@ func newAuditEventResponse(entry AuditEntry) AuditEventResponse {
 	}
 	return out
 }
+
+// SignInRulesRequest is the body for saving how the organization's members may sign in; every field is required.
+type SignInRulesRequest struct {
+	AllowEmailCode *bool `json:"allow_email_code" binding:"required"`
+	AllowGoogle    *bool `json:"allow_google" binding:"required"`
+	AllowPasskey   *bool `json:"allow_passkey" binding:"required"`
+	RequireMFA     *bool `json:"require_mfa" binding:"required"`
+}
+
+// SignInRulesResponse is how the organization's members may sign in; saved is false while the defaults apply.
+type SignInRulesResponse struct {
+	AllowEmailCode bool       `json:"allow_email_code"`
+	AllowGoogle    bool       `json:"allow_google"`
+	AllowPasskey   bool       `json:"allow_passkey"`
+	RequireMFA     bool       `json:"require_mfa"`
+	Saved          bool       `json:"saved"`
+	UpdatedAt      *time.Time `json:"updated_at"`
+}
+
+// signInRulesSnapshot is the part of the sign-in rules written to the audit trail.
+type signInRulesSnapshot struct {
+	AllowEmailCode bool `json:"allow_email_code"`
+	AllowGoogle    bool `json:"allow_google"`
+	AllowPasskey   bool `json:"allow_passkey"`
+	RequireMFA     bool `json:"require_mfa"`
+}
+
+// newSignInRulesResponse shapes the sign-in rules for a reply.
+func newSignInRulesResponse(rule model.OrgSignInRule) SignInRulesResponse {
+	out := SignInRulesResponse{
+		AllowEmailCode: rule.AllowEmailCode,
+		AllowGoogle:    rule.AllowGoogle,
+		AllowPasskey:   rule.AllowPasskey,
+		RequireMFA:     rule.RequireMFA,
+		Saved:          !rule.UpdatedAt.IsZero(),
+	}
+	if out.Saved {
+		out.UpdatedAt = &rule.UpdatedAt
+	}
+	return out
+}

@@ -1178,3 +1178,53 @@ func TestInviteEmailRetries(t *testing.T) {
 	require.Equal(t, 2, row.Attempts)
 	require.Nil(t, row.LastError)
 }
+
+// TestSignInRules saves the sign-in rules as an owner and checks they keep out members who signed in a way no longer allowed or without a second factor.
+func TestSignInRules(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	org := testdb.Organization(t, s.db)
+	owner, admin, viewer := s.seat(t, org, authn.RoleOwner), s.seat(t, org, authn.RoleAdmin), s.seat(t, org, authn.RoleViewer)
+	byEmail := func(user model.ConsoleUser) string {
+		token := authn.SessionTokenPrefix + secret.Token(32)
+		now := store.Now()
+		session := model.ConsoleSession{ID: store.NewID(), ConsoleUserID: user.ID, TokenHash: secret.Hash(token), AuthMethod: authn.MethodEmailCode, MFASatisfiedAt: &now, ExpiresAt: now.Add(time.Hour)}
+		_, err := s.db.NewInsert().Model(&session).Exec(context.Background())
+		require.NoError(t, err)
+		return token
+	}
+	rulesPath := orgPath(org, "/signin-rules")
+	yes, no := true, false
+	noEmail := SignInRulesRequest{AllowEmailCode: &no, AllowGoogle: &yes, AllowPasskey: &yes, RequireMFA: &no}
+
+	defaults := decode[SignInRulesResponse](t, s.do(t, http.MethodGet, rulesPath, viewer.token, nil), http.StatusOK)
+	require.Equal(t, SignInRulesResponse{AllowEmailCode: true, AllowGoogle: true, AllowPasskey: true}, defaults)
+	require.Equal(t, http.StatusForbidden, s.do(t, http.MethodPut, rulesPath, admin.mfa, noEmail).Code)
+	require.Equal(t, http.StatusForbidden, s.do(t, http.MethodPut, rulesPath, owner.token, noEmail).Code)
+	none := SignInRulesRequest{AllowEmailCode: &no, AllowGoogle: &no, AllowPasskey: &no, RequireMFA: &no}
+	require.Equal(t, http.StatusUnprocessableEntity, s.do(t, http.MethodPut, rulesPath, owner.mfa, none).Code)
+	require.Equal(t, http.StatusBadRequest, s.do(t, http.MethodPut, rulesPath, owner.mfa, map[string]any{"allow_google": true}).Code)
+
+	viewerByEmail, ownerByEmail := byEmail(viewer.user), byEmail(owner.user)
+	require.Equal(t, http.StatusOK, s.do(t, http.MethodGet, orgPath(org), viewerByEmail, nil).Code)
+	for range 2 {
+		saved := decode[SignInRulesResponse](t, s.do(t, http.MethodPut, rulesPath, owner.mfa, noEmail), http.StatusOK)
+		require.False(t, saved.AllowEmailCode)
+		require.True(t, saved.Saved)
+	}
+	require.Equal(t, []string{actionSignInRulesUpdated}, s.actions(t, org))
+	refused := s.do(t, http.MethodGet, orgPath(org), viewerByEmail, nil)
+	require.Equal(t, http.StatusForbidden, refused.Code)
+	require.Contains(t, refused.Body.String(), authn.CodeSignInMethod)
+	require.Equal(t, http.StatusOK, s.do(t, http.MethodGet, orgPath(org), ownerByEmail, nil).Code)
+	require.Equal(t, http.StatusOK, s.do(t, http.MethodGet, orgPath(org), viewer.token, nil).Code)
+
+	strict := SignInRulesRequest{AllowEmailCode: &yes, AllowGoogle: &yes, AllowPasskey: &yes, RequireMFA: &yes}
+	decode[SignInRulesResponse](t, s.do(t, http.MethodPut, rulesPath, owner.mfa, strict), http.StatusOK)
+	noFactor := s.do(t, http.MethodGet, orgPath(org), viewer.token, nil)
+	require.Equal(t, http.StatusForbidden, noFactor.Code)
+	require.Contains(t, noFactor.Body.String(), authn.CodeMFARequired)
+	require.Equal(t, http.StatusOK, s.do(t, http.MethodGet, orgPath(org), viewer.mfa, nil).Code)
+	require.Equal(t, http.StatusOK, s.do(t, http.MethodGet, orgPath(org), viewerByEmail, nil).Code)
+	require.Equal(t, []string{actionSignInRulesUpdated, actionSignInRulesUpdated}, s.actions(t, org))
+}

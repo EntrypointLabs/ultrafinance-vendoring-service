@@ -1,12 +1,14 @@
 // Rules that depend on how a console session started: passkey, emailed code, Google or single sign-on. NoSSO keeps SSO
 // sessions away from a person's own credentials and sessions. MFAOrFirstFactor lets someone with no second factor add
-// their first one on a fresh email or Google session. ssoAllowed is the check Member runs for an organization that
-// requires single sign-on.
+// their first one on a fresh email or Google session. ssoAllowed and signInAllowed are the checks Member runs for an
+// organization that requires single sign-on or limits how its members sign in.
 
 package authn
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -33,6 +35,7 @@ const (
 	FactorTOTP        = "totp"
 	CodeSSORequired   = "sso_required"
 	CodeSSOSession    = "sso_session"
+	CodeSignInMethod  = "signin_method_not_allowed"
 	FirstFactorWindow = 10 * time.Minute
 )
 
@@ -41,6 +44,8 @@ var ErrMFARequired = httperror.New(http.StatusForbidden, CodeMFARequired, "a rec
 var errSSORequired = httperror.New(http.StatusForbidden, CodeSSORequired, "this organization requires single sign-on")
 
 var errSSOSession = httperror.New(http.StatusForbidden, CodeSSOSession, "a single sign-on session cannot manage the account's own credentials or sessions")
+
+var errSignInMethod = httperror.New(http.StatusForbidden, CodeSignInMethod, "this organization does not allow this way of signing in; sign in another way")
 
 // NoSSO lets a console request through only if the session was not started through an organization's single sign-on.
 func (g *Guards) NoSSO() gin.HandlerFunc {
@@ -137,6 +142,47 @@ func (g *Guards) ssoAllowed(ctx context.Context, org model.Organization, member 
 	}
 	isEnforced := slices.ContainsFunc(live, func(conn model.SSOConnection) bool { return conn.Enforced })
 	return !isEnforced, nil
+}
+
+// SignInRuleOf returns an organization's sign-in rules, or the defaults that allow every way in when it never saved any.
+func SignInRuleOf(ctx context.Context, db bun.IDB, orgID int) (model.OrgSignInRule, error) {
+	rule := model.OrgSignInRule{OrganizationID: orgID, AllowEmailCode: true, AllowGoogle: true, AllowPasskey: true}
+	err := db.NewSelect().Model(&rule).Where("organization_id = ?", orgID).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return rule, nil
+	}
+	if err != nil {
+		return rule, fmt.Errorf("authn: read sign-in rules: %w", err)
+	}
+	return rule, nil
+}
+
+// MethodAllowed reports whether the rules let a session started this way use the organization; single sign-on sessions follow the single sign-on settings instead.
+func MethodAllowed(rule model.OrgSignInRule, method string) bool {
+	switch method {
+	case MethodEmailCode:
+		return rule.AllowEmailCode
+	case MethodGoogle:
+		return rule.AllowGoogle
+	case MethodPasskey:
+		return rule.AllowPasskey
+	}
+	return true
+}
+
+// signInAllowed returns the refusal for a session the organization's sign-in rules keep out, or nil; owners are never held to the allowed ways in.
+func (g *Guards) signInAllowed(ctx context.Context, org model.Organization, member model.OrgMember, session model.ConsoleSession) (*httperror.Error, error) {
+	rule, err := SignInRuleOf(ctx, g.db, org.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !ViaSSO(session) && member.Role != RoleOwner && !MethodAllowed(rule, session.AuthMethod) {
+		return errSignInMethod, nil
+	}
+	if rule.RequireMFA && session.MFASatisfiedAt == nil {
+		return ErrMFARequired, nil
+	}
+	return nil, nil
 }
 
 // ViaSSO reports whether a session was started through an organization's single sign-on.

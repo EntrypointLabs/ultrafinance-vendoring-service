@@ -36,6 +36,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/testdb"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
 )
 
 // world is one organization with one app, the router serving them and the URL prefixes of both.
@@ -65,8 +66,8 @@ func addWorld(t *testing.T, w world) world {
 	return w
 }
 
-// newEngine builds the real router with the real guards and only this package's routes.
-func newEngine(t *testing.T, db *postgres.DB) *gin.Engine {
+// newEngine builds the real router with the real guards and only this package's routes, plus any extra modules given.
+func newEngine(t *testing.T, db *postgres.DB, extra ...httpapi.Module) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	var cfg config.Config
@@ -86,7 +87,7 @@ func newEngine(t *testing.T, db *postgres.DB) *gin.Engine {
 	})
 	engine := gin.New()
 	deps := httpapi.Deps{DB: db, Log: zap.NewNop(), Cfg: cfg, Errors: httpapi.NewErrorMapper()}
-	httpapi.Register(engine, deps, guards, "{}", Register)
+	httpapi.Register(engine, deps, guards, "{}", append([]httpapi.Module{Register}, extra...)...)
 	return engine
 }
 
@@ -800,4 +801,43 @@ func TestClosedTenants(t *testing.T) {
 	w.must(t, http.StatusConflict, http.MethodPost, w.orgPath+"/apps", admin, "c2", newApp)
 	list := w.must(t, http.StatusOK, http.MethodGet, w.orgPath+"/apps", admin, "", nil)
 	require.Len(t, items(list), 1)
+}
+
+// TestCloseApp deletes an app only for an owner who confirms its name once the wallet holds nothing for it, and repeats safely.
+func TestCloseApp(t *testing.T) {
+	var mu sync.Mutex
+	balance := "1500000"
+	wallet := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		rw.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(rw).Encode(map[string]any{"balances": []map[string]string{{"unit": "usdc", "treasury": balance, "fee_revenue": "0", "held_for_payouts": "0"}}})
+	}))
+	t.Cleanup(wallet.Close)
+	w := newWorld(t)
+	w.engine = newEngine(t, w.db, RegisterClose(upstream.New("wallet", wallet.URL, wallet.Client())))
+	owner := w.signIn(t, authn.RoleOwner, true)
+	admin := w.signIn(t, authn.RoleAdmin, true)
+	stale := w.signIn(t, authn.RoleOwner, false)
+	path := w.appPath + "/close"
+	confirm := map[string]any{"confirm": w.app.Name}
+
+	w.must(t, http.StatusForbidden, http.MethodPost, path, admin, "c1", confirm)
+	w.must(t, http.StatusForbidden, http.MethodPost, path, stale, "c2", confirm)
+	w.must(t, http.StatusBadRequest, http.MethodPost, path, owner, "", confirm)
+	w.must(t, http.StatusUnprocessableEntity, http.MethodPost, path, owner, "c3", map[string]any{"confirm": "Wrong name"})
+	w.must(t, http.StatusConflict, http.MethodPost, path, owner, "c4", confirm)
+	require.Equal(t, appStatusDraft, appRow(t, w.db, w.app.PublicID).Status)
+
+	mu.Lock()
+	balance = "0"
+	mu.Unlock()
+	closed := w.must(t, http.StatusOK, http.MethodPost, path, owner, "c5", confirm)
+	require.Equal(t, statusClosed, closed["status"])
+	require.Equal(t, statusClosed, appRow(t, w.db, w.app.PublicID).Status)
+	again := w.must(t, http.StatusOK, http.MethodPost, path, owner, "c6", confirm)
+	require.Equal(t, statusClosed, again["status"])
+	require.Equal(t, []string{"app.closed"}, trail(t, w.db, audit.ScopeApp, w.app.AppID))
+	require.Equal(t, 1, outboxCount(t, w.db, w.app.AppID, "app.status_changed"))
+	w.must(t, http.StatusConflict, http.MethodPatch, w.appPath, owner, "", map[string]any{"name": "Back"})
 }

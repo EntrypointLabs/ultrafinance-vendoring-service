@@ -6336,6 +6336,108 @@ const docTemplate = `{
                 }
             }
         },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/close": {
+            "post": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Closes the app for good: its API keys stop working, it cannot be changed again and it cannot be reopened. Send the app's name in confirm. Refused with 409 while the wallet holds any treasury, fee revenue or payout on hold for the app, and with 503 when the wallet cannot be asked. Needs the owner role, a recent second factor check and an Idempotency-Key header. Closing an app that is already closed returns it unchanged.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "apps"
+                ],
+                "summary": "Delete an app",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Unique key that makes the request safe to retry",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The app's name, to confirm",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/application.closeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/application.appResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Owner role or second factor needed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Funds are left in the app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "confirm is not the app's name",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The wallet service cannot be reached",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/console/v1/organizations/{org_id}/apps/{app_id}/copy/follows": {
             "get": {
                 "security": [
@@ -13521,6 +13623,138 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "Would leave the organization without an owner",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/organizations/{org_id}/signin-rules": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Returns which ways of signing in (emailed code, Google, passkey) may open a session that uses the organization, and whether every session must have passed a second factor check. saved is false while the defaults apply: every way allowed and no second factor required for reads. Single sign-on sessions follow the single sign-on settings instead. Any member may call it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "organizations"
+                ],
+                "summary": "Get the sign-in rules",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/organization.SignInRulesResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Not signed in",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown organization or not a member",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Sets which ways of signing in may open a session that uses the organization, and whether every session must have passed a second factor check. They apply to every request from then on: a member whose session was opened another way is refused with 403 signin_method_not_allowed and must sign in again an allowed way, and with require_mfa a session that never passed a second factor check is refused with 403 mfa_required. Owners may always use the organization whichever way they signed in, so they cannot lock themselves out. At least one of the three ways must stay allowed (422). Needs the owner role and a recent second factor check. Sending the same rules again changes nothing.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "organizations"
+                ],
+                "summary": "Save the sign-in rules",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The rules to apply",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/organization.SignInRulesRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/organization.SignInRulesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid body",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Not signed in",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Owner role or second factor needed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown organization or not a member",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "No way of signing in left allowed",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -21532,6 +21766,22 @@ const docTemplate = `{
                 }
             }
         },
+        "application.closeRequest": {
+            "type": "object",
+            "required": [
+                "confirm"
+            ],
+            "properties": {
+                "confirm": {
+                    "type": "string",
+                    "maxLength": 100
+                },
+                "reason": {
+                    "type": "string",
+                    "maxLength": 500
+                }
+            }
+        },
         "application.createAppRequest": {
             "type": "object",
             "required": [
@@ -25022,6 +25272,52 @@ const docTemplate = `{
                     }
                 },
                 "audience_uri": {
+                    "type": "string"
+                }
+            }
+        },
+        "organization.SignInRulesRequest": {
+            "type": "object",
+            "required": [
+                "allow_email_code",
+                "allow_google",
+                "allow_passkey",
+                "require_mfa"
+            ],
+            "properties": {
+                "allow_email_code": {
+                    "type": "boolean"
+                },
+                "allow_google": {
+                    "type": "boolean"
+                },
+                "allow_passkey": {
+                    "type": "boolean"
+                },
+                "require_mfa": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "organization.SignInRulesResponse": {
+            "type": "object",
+            "properties": {
+                "allow_email_code": {
+                    "type": "boolean"
+                },
+                "allow_google": {
+                    "type": "boolean"
+                },
+                "allow_passkey": {
+                    "type": "boolean"
+                },
+                "require_mfa": {
+                    "type": "boolean"
+                },
+                "saved": {
+                    "type": "boolean"
+                },
+                "updated_at": {
                     "type": "string"
                 }
             }

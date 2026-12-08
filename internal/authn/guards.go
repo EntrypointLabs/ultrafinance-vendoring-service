@@ -292,7 +292,7 @@ func (g *Guards) MFA() gin.HandlerFunc {
 	}
 }
 
-// Member lets a console request through only if the caller holds a live seat in the organization named in the URL, a single sign-on session's own configuration is still live and, where that organization requires single sign-on, the caller came in through it or is an owner.
+// Member lets a console request through only if the caller holds a live seat in the organization named in the URL, a single sign-on session's own configuration is still live, where that organization requires single sign-on the caller came in through it or is an owner, and the session meets the organization's sign-in rules.
 func (g *Guards) Member() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		caller, ok := Console(c)
@@ -327,6 +327,15 @@ func (g *Guards) Member() gin.HandlerFunc {
 		}
 		if !allowed {
 			deny(c, errSSORequired)
+			return
+		}
+		refusal, err := g.signInAllowed(ctx, org, member, caller.Session)
+		if err != nil {
+			httperror.Handle(c, err, nil)
+			return
+		}
+		if refusal != nil {
+			deny(c, refusal)
 			return
 		}
 		if org.Status == orgStatusClosed && !slices.Contains([]string{http.MethodGet, http.MethodHead, http.MethodOptions}, c.Request.Method) {
