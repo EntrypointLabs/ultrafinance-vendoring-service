@@ -18,7 +18,7 @@ import (
 
 // createWebhook registers a webhook endpoint.
 // @Summary Create a webhook endpoint
-// @Description Registers a public https address that receives the chosen events. The signing secret in the reply is shown only this once. Needs the admin role. Retry safely with the same Idempotency-Key.
+// @Description Registers a public https address that receives the chosen events. The signing secret in the response is shown only this once. Needs the admin role. Retry safely with the same Idempotency-Key.
 // @Tags webhooks
 // @Accept json
 // @Produce json
@@ -383,7 +383,7 @@ func (h handler) keyListDeliveries(c *gin.Context) {
 
 // keyUpdateWebhook answers PATCH /v1/webhooks/{webhook_id} for an API key with the same rules as the console route.
 // @Summary Update a webhook endpoint
-// @Description Changes the address or the event list of a webhook endpoint. Fields left out stay as they are. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Changes the address or the event list of a webhook endpoint. Fields left out stay as they are. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags webhooks
 // @Accept json
 // @Produce json
@@ -404,7 +404,7 @@ func (h handler) keyUpdateWebhook(c *gin.Context) {
 
 // keyDisableWebhook answers POST /v1/webhooks/{webhook_id}/disable for an API key with the same rules as the console route.
 // @Summary Disable a webhook endpoint
-// @Description Stops deliveries to a webhook endpoint. Disabling a disabled endpoint changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Stops deliveries to a webhook endpoint. Disabling a disabled endpoint changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags webhooks
 // @Produce json
 // @Param webhook_id path string true "Webhook endpoint id"
@@ -421,7 +421,7 @@ func (h handler) keyDisableWebhook(c *gin.Context) {
 
 // keyEnableWebhook answers POST /v1/webhooks/{webhook_id}/enable for an API key with the same rules as the console route.
 // @Summary Enable a webhook endpoint
-// @Description Turns a disabled webhook endpoint back on and clears its failure count. Enabling an active endpoint changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Turns a disabled webhook endpoint back on and clears its failure count. Enabling an active endpoint changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags webhooks
 // @Produce json
 // @Param webhook_id path string true "Webhook endpoint id"
@@ -438,7 +438,7 @@ func (h handler) keyEnableWebhook(c *gin.Context) {
 
 // keyDeleteWebhook answers POST /v1/webhooks/{webhook_id}/delete for an API key with the same rules as the console route.
 // @Summary Delete a webhook endpoint
-// @Description Stops deliveries to a webhook endpoint for good and hides it from every other route, keeping its delivery history. Deleting a deleted endpoint changes nothing and answers the same. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Stops deliveries to a webhook endpoint for good and hides it from every other route, keeping its delivery history. Deleting a deleted endpoint changes nothing and answers the same. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags webhooks
 // @Produce json
 // @Param webhook_id path string true "Webhook endpoint id"
@@ -455,7 +455,7 @@ func (h handler) keyDeleteWebhook(c *gin.Context) {
 
 // keyTestWebhook answers POST /v1/webhooks/{webhook_id}/test for an API key with the same rules as the console route.
 // @Summary Send a test event
-// @Description Queues one test.ping event for this endpoint, active or disabled, signed like every other event. It is sent once and its outcome shows up in the endpoint's deliveries. Retry safely with the same Idempotency-Key; a new key queues another ping. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Queues one test.ping event for this endpoint, active or disabled, signed like every other event. It is sent once and its outcome shows up in the endpoint's deliveries. Retry safely with the same Idempotency-Key; a new key queues another ping. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags webhooks
 // @Produce json
 // @Param webhook_id path string true "Webhook endpoint id"
@@ -473,7 +473,7 @@ func (h handler) keyTestWebhook(c *gin.Context) {
 
 // keyResendDelivery answers POST /v1/webhooks/{webhook_id}/deliveries/{delivery_id}/resend for an API key with the same rules as the console route.
 // @Summary Resend a delivery
-// @Description Queues one more attempt of the delivery's event to this endpoint, with the same event id so the receiver can drop repeats. It is sent once, even if an earlier attempt succeeded, and shows up as a new delivery. Retry safely with the same Idempotency-Key; a new key queues another attempt. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Queues one more attempt of the delivery's event to this endpoint, with the same event id so the receiver can drop repeats. It is sent once, even if an earlier attempt succeeded, and shows up as a new delivery. Retry safely with the same Idempotency-Key; a new key queues another attempt. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags webhooks
 // @Produce json
 // @Param webhook_id path string true "Webhook endpoint id"

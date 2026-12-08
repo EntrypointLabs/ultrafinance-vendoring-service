@@ -169,7 +169,7 @@ func (h *handler) keyListTradingFeeVersions(c *gin.Context) {
 
 // keySaveTradingFee answers POST /v1/trading-fee for an API key with the same rules as the console route.
 // @Summary Save the trading fee
-// @Description Saves the fee customers pay on each trade as a new immutable version. Fees are Hyperliquid builder fees in tenths of a basis point: perps 0 to 100 (at most 0.1%), spot 0 to 1000 (at most 1%). Leave effective_at out to apply the fee now. The change is audited, sends the app. Saving the fee already in place returns that version with 200 and adds nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Saves the fee customers pay on each trade as a new immutable version. Fees are Hyperliquid builder fees in tenths of a basis point: perps 0 to 100 (at most 0.1%), spot 0 to 1000 (at most 1%). Leave effective_at out to apply the fee now. The change is audited, sends the app. Saving the fee already in place returns that version with 200 and adds nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags trading fee
 // @Accept json
 // @Produce json

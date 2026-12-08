@@ -387,7 +387,7 @@ func (h *handler) keyListSettingsVersions(c *gin.Context) {
 
 // keySaveSettings answers POST /v1/copy/settings for an API key with the same rules as the console route.
 // @Summary Save copy trading settings
-// @Description Saves the full set of rules as a new immutable version; earlier versions are never changed. Every rule of the settings is checked first, copy_perps, copy_spot and copy_predictions may only be true for products the app has enabled, and max_leverage may not exceed the app's perps leverage ceiling. Leave effective_at out to apply the settings now. Saving rules identical to the latest version returns that version with 200 and adds nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Saves the full set of rules as a new immutable version; earlier versions are never changed. Every rule of the settings is checked first, copy_perps, copy_spot and copy_predictions may only be true for products the app has enabled, and max_leverage may not exceed the app's perps leverage ceiling. Leave effective_at out to apply the settings now. Saving rules identical to the latest version returns that version with 200 and adds nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags copy trading
 // @Accept json
 // @Produce json
@@ -411,7 +411,7 @@ func (h *handler) keySaveSettings(c *gin.Context) {
 
 // keyApproveTrader answers POST /v1/copy/traders/{trader_id}/approve for an API key with the same rules as the console route.
 // @Summary Approve a trader
-// @Description Moves a trader from in_review to listed and stamps listed_at. Approving a trader who is already listed changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Moves a trader from in_review to listed and stamps listed_at. Approving a trader who is already listed changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags copy trading
 // @Produce json
 // @Security APIKeyAuth
@@ -432,7 +432,7 @@ func (h *handler) keyApproveTrader(c *gin.Context) {
 
 // keyRejectTrader answers POST /v1/copy/traders/{trader_id}/reject for an API key with the same rules as the console route.
 // @Summary Reject a trader
-// @Description Moves a trader from in_review to delisted, which is final: the customer cannot register as a trader again. Rejecting a trader who is already delisted changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Moves a trader from in_review to delisted, which is final: the customer cannot register as a trader again. Rejecting a trader who is already delisted changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags copy trading
 // @Produce json
 // @Security APIKeyAuth
@@ -452,7 +452,7 @@ func (h *handler) keyRejectTrader(c *gin.Context) {
 
 // keyPauseTrader answers POST /v1/copy/traders/{trader_id}/pause for an API key with the same rules as the console route.
 // @Summary Pause a trader
-// @Description Moves a trader from listed to paused, stamps paused_at and keeps the reason code. Existing follows are left as they are; new ones are refused. Pausing a trader who is already paused changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Moves a trader from listed to paused, stamps paused_at and keeps the reason code. Existing follows are left as they are; new ones are refused. Pausing a trader who is already paused changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags copy trading
 // @Accept json
 // @Produce json
@@ -476,7 +476,7 @@ func (h *handler) keyPauseTrader(c *gin.Context) {
 
 // keyResumeTrader answers POST /v1/copy/traders/{trader_id}/resume for an API key with the same rules as the console route.
 // @Summary Resume a trader
-// @Description Moves a trader from paused back to listed and clears the pause. Resuming a trader who is already listed changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Moves a trader from paused back to listed and clears the pause. Resuming a trader who is already listed changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags copy trading
 // @Produce json
 // @Security APIKeyAuth
@@ -497,7 +497,7 @@ func (h *handler) keyResumeTrader(c *gin.Context) {
 
 // keyDelistTrader answers POST /v1/copy/traders/{trader_id}/delist for an API key with the same rules as the console route.
 // @Summary Delist a trader
-// @Description Moves a trader from any state to delisted, which is final, and in the same step stops every follow of that trader with the stop reason trader_delisted. Delisting a trader who is already delisted changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Moves a trader from any state to delisted, which is final, and in the same step stops every follow of that trader with the stop reason trader_delisted. Delisting a trader who is already delisted changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags copy trading
 // @Produce json
 // @Security APIKeyAuth

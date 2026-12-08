@@ -93,7 +93,7 @@ func (h *handler) internalVenues(c *gin.Context) {
 
 // setVenue switches one prediction venue on or off for the app.
 // @Summary Switch a prediction venue on or off
-// @Description Switches one prediction venue on or off for the app. Sending the value the venue already has changes nothing. Turning a venue off keeps the app's own market picks. Needs the admin role, a recent second factor and an Idempotency-Key; a replay answers the first reply. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled.
+// @Description Switches one prediction venue on or off for the app. Sending the value the venue already has changes nothing. Turning a venue off keeps the app's own market picks. Needs the admin role, a recent second factor and an Idempotency-Key; a replay returns the first response. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled.
 // @Tags predictions
 // @Accept json
 // @Produce json
@@ -256,7 +256,7 @@ func (h *handler) keyListVenues(c *gin.Context) {
 
 // keySetVenue answers PUT /v1/prediction-venues/{venue} for an API key with the same rules as the console route.
 // @Summary Switch a prediction venue on or off
-// @Description Switches one prediction venue on or off for the app. Sending the value the venue already has changes nothing. Turning a venue off keeps the app's own market picks. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Switches one prediction venue on or off for the app. Sending the value the venue already has changes nothing. Turning a venue off keeps the app's own market picks. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags predictions
 // @Accept json
 // @Produce json

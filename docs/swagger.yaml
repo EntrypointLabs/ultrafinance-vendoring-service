@@ -7234,7 +7234,7 @@ paths:
       consumes:
       - application/json
       description: Makes a secret, publishable or agent key. A publishable key may
-        hold markets:read alone; any other scope answers 422. The token in the reply
+        hold markets:read alone; any other scope answers 422. The token in the response
         ("key_id.secret", or just the key id for a publishable key) is shown only
         this once. Needs the admin role and a recent second factor check. Retry safely
         with the same Idempotency-Key.
@@ -8728,7 +8728,7 @@ paths:
         meets a threshold. min_open_interest_usd is for perps only. A market is listed
         through the same rules as PUT on an app market, with the venue's leverage
         limit, lowered to the app's approved ceiling, as its cap. Needs the admin
-        role and an Idempotency-Key; a replay answers the first reply, and saving
+        role and an Idempotency-Key; a replay returns the first response, and saving
         the same policy again changes nothing. Audited as app.market_policy_updated.
       parameters:
       - description: Organization id
@@ -9288,7 +9288,7 @@ paths:
       description: Switches one prediction venue on or off for the app. Sending the
         value the venue already has changes nothing. Turning a venue off keeps the
         app's own market picks. Needs the admin role, a recent second factor and an
-        Idempotency-Key; a replay answers the first reply. Audited as app.prediction_venue_enabled
+        Idempotency-Key; a replay returns the first response. Audited as app.prediction_venue_enabled
         or app.prediction_venue_disabled.
       parameters:
       - description: Organization id
@@ -11079,8 +11079,8 @@ paths:
       consumes:
       - application/json
       description: Registers a public https address that receives the chosen events.
-        The signing secret in the reply is shown only this once. Needs the admin role.
-        Retry safely with the same Idempotency-Key.
+        The signing secret in the response is shown only this once. Needs the admin
+        role. Retry safely with the same Idempotency-Key.
       parameters:
       - description: Organization id
         in: path
@@ -12272,24 +12272,24 @@ paths:
       consumes:
       - application/json
       description: 'Stores a SAML single sign-on configuration and saves it at the
-        identity provider, so members can sign in through it. The reply carries, in
-        setup, the values the customer''s IT team enters in their own identity provider
-        (ACS URL, audience URI, attribute names). Rules: protocol must be saml (oidc
-        answers 422 for now); sso_url must be https; certificate must be one PEM encoded
-        X.509 certificate; the organization must be a verified business, meaning status
-        active and business verification approved (422 otherwise, and nothing is stored);
-        each domain must be a lowercase domain name that is not a public mailbox provider
-        such as gmail.com or outlook.com, on which an active member of the organization
-        has a verified email, and must not be used by another organization''s live
-        single sign-on (409); enforced must be false, because enforcing needs a first
-        sign-in through the connection. An organization has one connection that is
-        not disabled (a different one answers 409), and the service keeps a fixed
-        number of connections in total (409 when reached). The row is stored first
-        and the identity provider second: if the provider cannot be reached the answer
-        is 503, the connection is listed with live false, and sending the same request
-        again finishes it without creating a second one. Needs the owner role and
-        a recent second factor check. Requires an Idempotency-Key header; a retry
-        with the same key replays the first answer.'
+        identity provider, so members can sign in through it. The response carries,
+        in setup, the values the customer''s IT team enters in their own identity
+        provider (ACS URL, audience URI, attribute names). Rules: protocol must be
+        saml (oidc answers 422 for now); sso_url must be https; certificate must be
+        one PEM encoded X.509 certificate; the organization must be a verified business,
+        meaning status active and business verification approved (422 otherwise, and
+        nothing is stored); each domain must be a lowercase domain name that is not
+        a public mailbox provider such as gmail.com or outlook.com, on which an active
+        member of the organization has a verified email, and must not be used by another
+        organization''s live single sign-on (409); enforced must be false, because
+        enforcing needs a first sign-in through the connection. An organization has
+        one connection that is not disabled (a different one answers 409), and the
+        service keeps a fixed number of connections in total (409 when reached). The
+        row is stored first and the identity provider second: if the provider cannot
+        be reached the answer is 503, the connection is listed with live false, and
+        sending the same request again finishes it without creating a second one.
+        Needs the owner role and a recent second factor check. Requires an Idempotency-Key
+        header; a retry with the same key replays the first answer.'
       parameters:
       - description: Organization id
         in: path
@@ -12359,9 +12359,9 @@ paths:
     get:
       description: 'Returns one configuration exactly as it is stored. It is a plain
         read: nothing is sent to the identity provider and nothing is written. The
-        reply has no setup; the values the customer''s IT team needs (ACS URL, audience
-        URI, attribute names) come from the identity provider and are returned by
-        create, update and sync. Needs the owner role.'
+        response has no setup; the values the customer''s IT team needs (ACS URL,
+        audience URI, attribute names) come from the identity provider and are returned
+        by create, update and sync. Needs the owner role.'
       parameters:
       - description: Organization id
         in: path
@@ -13362,7 +13362,7 @@ paths:
       description: Pauses an active agent. Pausing a paused agent changes nothing;
         a retired agent answers 409. With an API key it needs a live secret server
         key (agent, publishable and test keys are refused) with the agents:write scope,
-        and an Idempotency-Key; a replay answers the first reply.
+        and an Idempotency-Key; a replay returns the first response.
       parameters:
       - description: Agent id
         in: path
@@ -13408,8 +13408,8 @@ paths:
       description: Retires an agent for good and revokes every one of its API keys
         in the same step. Retiring a retired agent changes nothing. With an API key
         it needs a live secret server key (agent, publishable and test keys are refused)
-        with the agents:write scope, and an Idempotency-Key; a replay answers the
-        first reply.
+        with the agents:write scope, and an Idempotency-Key; a replay returns the
+        first response.
       parameters:
       - description: Agent id
         in: path
@@ -13452,7 +13452,7 @@ paths:
         agents it paused. Paused and retired agents are left as they are, so running
         it again pauses none. With an API key it needs a live secret server key (agent,
         publishable and test keys are refused) with the agents:write scope, and an
-        Idempotency-Key; a replay answers the first reply.
+        Idempotency-Key; a replay returns the first response.
       parameters:
       - description: Replay key, at most 255 bytes
         in: header
@@ -13558,7 +13558,7 @@ paths:
       description: Changes the app's name. Status, slug and Privy ids cannot be changed
         here. Sending the same values again changes nothing. With an API key it needs
         a live secret server key (agent, publishable and test keys are refused) with
-        the apps:write scope, and an Idempotency-Key; a replay answers the first reply.
+        the apps:write scope, and an Idempotency-Key; a replay returns the first response.
       parameters:
       - description: Fields to change
         in: body
@@ -13612,7 +13612,7 @@ paths:
         it and why. Pausing an app that is already paused succeeds and changes nothing.
         With an API key it needs a live secret server key (agent, publishable and
         test keys are refused) with the apps:write scope, and an Idempotency-Key;
-        a replay answers the first reply.'
+        a replay returns the first response.'
       parameters:
       - description: Why signing is being paused
         in: body
@@ -13756,7 +13756,7 @@ paths:
         requested it is returned unchanged, except that a rejected capability is put
         back to pending. The body is optional. With an API key it needs a live secret
         server key (agent, publishable and test keys are refused) with the apps:write
-        scope, and an Idempotency-Key; a replay answers the first reply.
+        scope, and an Idempotency-Key; a replay returns the first response.
       parameters:
       - description: Capability name
         in: path
@@ -14202,7 +14202,7 @@ paths:
         out to apply the settings now. Saving rules identical to the latest version
         returns that version with 200 and adds nothing. With an API key it needs a
         live secret server key (agent, publishable and test keys are refused) with
-        the copy:write scope, and an Idempotency-Key; a replay answers the first reply.
+        the copy:write scope, and an Idempotency-Key; a replay returns the first response.
       parameters:
       - description: Replay key, at most 255 bytes
         in: header
@@ -14554,8 +14554,8 @@ paths:
       description: Moves a trader from in_review to listed and stamps listed_at. Approving
         a trader who is already listed changes nothing and returns it. With an API
         key it needs a live secret server key (agent, publishable and test keys are
-        refused) with the copy:write scope, and an Idempotency-Key; a replay answers
-        the first reply.
+        refused) with the copy:write scope, and an Idempotency-Key; a replay returns
+        the first response.
       parameters:
       - description: Trader id
         in: path
@@ -14615,7 +14615,7 @@ paths:
         Delisting a trader who is already delisted changes nothing and returns it.
         With an API key it needs a live secret server key (agent, publishable and
         test keys are refused) with the copy:write scope, and an Idempotency-Key;
-        a replay answers the first reply.
+        a replay returns the first response.
       parameters:
       - description: Trader id
         in: path
@@ -14669,7 +14669,7 @@ paths:
         Pausing a trader who is already paused changes nothing and returns it. With
         an API key it needs a live secret server key (agent, publishable and test
         keys are refused) with the copy:write scope, and an Idempotency-Key; a replay
-        answers the first reply.
+        returns the first response.
       parameters:
       - description: Trader id
         in: path
@@ -14738,7 +14738,7 @@ paths:
         customer cannot register as a trader again. Rejecting a trader who is already
         delisted changes nothing and returns it. With an API key it needs a live secret
         server key (agent, publishable and test keys are refused) with the copy:write
-        scope, and an Idempotency-Key; a replay answers the first reply.'
+        scope, and an Idempotency-Key; a replay returns the first response.'
       parameters:
       - description: Trader id
         in: path
@@ -14793,7 +14793,7 @@ paths:
         Resuming a trader who is already listed changes nothing and returns it. With
         an API key it needs a live secret server key (agent, publishable and test
         keys are refused) with the copy:write scope, and an Idempotency-Key; a replay
-        answers the first reply.
+        returns the first response.
       parameters:
       - description: Trader id
         in: path
@@ -15359,7 +15359,7 @@ paths:
         Setting the current state changes nothing; a closed customer answers 409.
         With an API key it needs a live secret server key (agent, publishable and
         test keys are refused) with the customers:write scope, and an Idempotency-Key;
-        a replay answers the first reply.
+        a replay returns the first response.
       parameters:
       - description: Customer id
         in: path
@@ -15573,7 +15573,7 @@ paths:
         limit, lowered to the app's approved ceiling, as its cap. Audited as app.market_policy_updated.
         With an API key it needs a live secret server key (agent, publishable and
         test keys are refused) with the markets:write scope, and an Idempotency-Key;
-        a replay answers the first reply.
+        a replay returns the first response.
       parameters:
       - description: Unique key that makes the request safe to retry
         in: header
@@ -15672,7 +15672,7 @@ paths:
         approved for the app. Sending the same values again changes nothing. With
         an API key it needs a live secret server key (agent, publishable and test
         keys are refused) with the markets:write scope, and an Idempotency-Key; a
-        replay answers the first reply.
+        replay returns the first response.
       parameters:
       - description: Market id
         in: path
@@ -15893,7 +15893,7 @@ paths:
         app's own market picks. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled.
         With an API key it needs a live secret server key (agent, publishable and
         test keys are refused) with the markets:write scope, and an Idempotency-Key;
-        a replay answers the first reply.
+        a replay returns the first response.
       parameters:
       - description: Prediction venue
         enum:
@@ -15992,7 +15992,7 @@ paths:
         be active to switch the product on, otherwise 422. Sending the same value
         again changes nothing. With an API key it needs a live secret server key (agent,
         publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key;
-        a replay answers the first reply.
+        a replay returns the first response.
       parameters:
       - description: Product name
         in: path
@@ -16450,7 +16450,7 @@ paths:
         rules identical to the latest version returns that version with 200 and adds
         nothing. With an API key it needs a live secret server key (agent, publishable
         and test keys are refused) with the referral:write scope, and an Idempotency-Key;
-        a replay answers the first reply.
+        a replay returns the first response.
       parameters:
       - description: Replay key, at most 255 bytes
         in: header
@@ -16747,7 +16747,7 @@ paths:
         and sends referral.linked. Approving a referral that is already active changes
         nothing and returns it. With an API key it needs a live secret server key
         (agent, publishable and test keys are refused) with the referral:write scope,
-        and an Idempotency-Key; a replay answers the first reply.
+        and an Idempotency-Key; a replay returns the first response.
       parameters:
       - description: Referral id
         in: path
@@ -16903,8 +16903,8 @@ paths:
         from effective_at (now when left out). A limit left out means no limit. max_leverage
         may not be above the ceiling approved for perps on this app. With an API key
         it needs a live secret server key (agent, publishable and test keys are refused)
-        with the apps:write scope, and an Idempotency-Key; a replay answers the first
-        reply.
+        with the apps:write scope, and an Idempotency-Key; a replay returns the first
+        response.
       parameters:
       - description: Tier number, 0 to 9
         in: path
@@ -17053,8 +17053,8 @@ paths:
         the fee now. The change is audited, sends the app. Saving the fee already
         in place returns that version with 200 and adds nothing. With an API key it
         needs a live secret server key (agent, publishable and test keys are refused)
-        with the apps:write scope, and an Idempotency-Key; a replay answers the first
-        reply.'
+        with the apps:write scope, and an Idempotency-Key; a replay returns the first
+        response.'
       parameters:
       - description: Replay key, at most 255 bytes
         in: header
@@ -17287,7 +17287,7 @@ paths:
         left out stay as they are. Sending the same values again changes nothing.
         With an API key it needs a live secret server key (agent, publishable and
         test keys are refused) with the webhooks:write scope, and an Idempotency-Key;
-        a replay answers the first reply.
+        a replay returns the first response.
       parameters:
       - description: Webhook endpoint id
         in: path
@@ -17344,7 +17344,7 @@ paths:
         every other route, keeping its delivery history. Deleting a deleted endpoint
         changes nothing and answers the same. With an API key it needs a live secret
         server key (agent, publishable and test keys are refused) with the webhooks:write
-        scope, and an Idempotency-Key; a replay answers the first reply.
+        scope, and an Idempotency-Key; a replay returns the first response.
       parameters:
       - description: Webhook endpoint id
         in: path
@@ -17435,7 +17435,7 @@ paths:
         safely with the same Idempotency-Key; a new key queues another attempt. With
         an API key it needs a live secret server key (agent, publishable and test
         keys are refused) with the webhooks:write scope, and an Idempotency-Key; a
-        replay answers the first reply.
+        replay returns the first response.
       parameters:
       - description: Webhook endpoint id
         in: path
@@ -17490,7 +17490,7 @@ paths:
       description: Stops deliveries to a webhook endpoint. Disabling a disabled endpoint
         changes nothing. With an API key it needs a live secret server key (agent,
         publishable and test keys are refused) with the webhooks:write scope, and
-        an Idempotency-Key; a replay answers the first reply.
+        an Idempotency-Key; a replay returns the first response.
       parameters:
       - description: Webhook endpoint id
         in: path
@@ -17532,8 +17532,8 @@ paths:
       description: Turns a disabled webhook endpoint back on and clears its failure
         count. Enabling an active endpoint changes nothing. With an API key it needs
         a live secret server key (agent, publishable and test keys are refused) with
-        the webhooks:write scope, and an Idempotency-Key; a replay answers the first
-        reply.
+        the webhooks:write scope, and an Idempotency-Key; a replay returns the first
+        response.
       parameters:
       - description: Webhook endpoint id
         in: path
@@ -17577,7 +17577,7 @@ paths:
         the endpoint's deliveries. Retry safely with the same Idempotency-Key; a new
         key queues another ping. With an API key it needs a live secret server key
         (agent, publishable and test keys are refused) with the webhooks:write scope,
-        and an Idempotency-Key; a replay answers the first reply.
+        and an Idempotency-Key; a replay returns the first response.
       parameters:
       - description: Webhook endpoint id
         in: path

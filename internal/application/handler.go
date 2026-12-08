@@ -273,7 +273,7 @@ func (h *handler) keyGetApp(c *gin.Context) {
 
 // keyUpdateApp answers PATCH /v1/app for an API key with the same rules as the console route.
 // @Summary Update an app
-// @Description Changes the app's name. Status, slug and Privy ids cannot be changed here. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Changes the app's name. Status, slug and Privy ids cannot be changed here. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags apps
 // @Accept json
 // @Produce json
@@ -293,7 +293,7 @@ func (h *handler) keyUpdateApp(c *gin.Context) {
 
 // keyPauseSigning answers POST /v1/app/signing/pause for an API key with the same rules as the console route.
 // @Summary Pause signing
-// @Description Kill switch: stops all signing for the app and records who paused it and why. Pausing an app that is already paused succeeds and changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Kill switch: stops all signing for the app and records who paused it and why. Pausing an app that is already paused succeeds and changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags apps
 // @Accept json
 // @Produce json

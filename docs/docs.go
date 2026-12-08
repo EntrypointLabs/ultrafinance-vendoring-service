@@ -5758,7 +5758,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Makes a secret, publishable or agent key. A publishable key may hold markets:read alone; any other scope answers 422. The token in the reply (\"key_id.secret\", or just the key id for a publishable key) is shown only this once. Needs the admin role and a recent second factor check. Retry safely with the same Idempotency-Key.",
+                "description": "Makes a secret, publishable or agent key. A publishable key may hold markets:read alone; any other scope answers 422. The token in the response (\"key_id.secret\", or just the key id for a publishable key) is shown only this once. Needs the admin role and a recent second factor check. Retry safely with the same Idempotency-Key.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7943,7 +7943,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Sets what happens when the catalog lists a new market of the product. mode notify (the default) tells the app by webhook; auto_all lists every new market for the app; auto_threshold lists it when it meets every min_* threshold given (at least one is needed); off does nothing. venues limits the policy to those venues (empty means all). notify holds the same thresholds as a filter on which markets the app is told about. A figure the venue did not send never meets a threshold. min_open_interest_usd is for perps only. A market is listed through the same rules as PUT on an app market, with the venue's leverage limit, lowered to the app's approved ceiling, as its cap. Needs the admin role and an Idempotency-Key; a replay answers the first reply, and saving the same policy again changes nothing. Audited as app.market_policy_updated.",
+                "description": "Sets what happens when the catalog lists a new market of the product. mode notify (the default) tells the app by webhook; auto_all lists every new market for the app; auto_threshold lists it when it meets every min_* threshold given (at least one is needed); off does nothing. venues limits the policy to those venues (empty means all). notify holds the same thresholds as a filter on which markets the app is told about. A figure the venue did not send never meets a threshold. min_open_interest_usd is for perps only. A market is listed through the same rules as PUT on an app market, with the venue's leverage limit, lowered to the app's approved ceiling, as its cap. Needs the admin role and an Idempotency-Key; a replay returns the first response, and saving the same policy again changes nothing. Audited as app.market_policy_updated.",
                 "consumes": [
                     "application/json"
                 ],
@@ -8746,7 +8746,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Switches one prediction venue on or off for the app. Sending the value the venue already has changes nothing. Turning a venue off keeps the app's own market picks. Needs the admin role, a recent second factor and an Idempotency-Key; a replay answers the first reply. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled.",
+                "description": "Switches one prediction venue on or off for the app. Sending the value the venue already has changes nothing. Turning a venue off keeps the app's own market picks. Needs the admin role, a recent second factor and an Idempotency-Key; a replay returns the first response. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled.",
                 "consumes": [
                     "application/json"
                 ],
@@ -11345,7 +11345,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Registers a public https address that receives the chosen events. The signing secret in the reply is shown only this once. Needs the admin role. Retry safely with the same Idempotency-Key.",
+                "description": "Registers a public https address that receives the chosen events. The signing secret in the response is shown only this once. Needs the admin role. Retry safely with the same Idempotency-Key.",
                 "consumes": [
                     "application/json"
                 ],
@@ -13083,7 +13083,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Stores a SAML single sign-on configuration and saves it at the identity provider, so members can sign in through it. The reply carries, in setup, the values the customer's IT team enters in their own identity provider (ACS URL, audience URI, attribute names). Rules: protocol must be saml (oidc answers 422 for now); sso_url must be https; certificate must be one PEM encoded X.509 certificate; the organization must be a verified business, meaning status active and business verification approved (422 otherwise, and nothing is stored); each domain must be a lowercase domain name that is not a public mailbox provider such as gmail.com or outlook.com, on which an active member of the organization has a verified email, and must not be used by another organization's live single sign-on (409); enforced must be false, because enforcing needs a first sign-in through the connection. An organization has one connection that is not disabled (a different one answers 409), and the service keeps a fixed number of connections in total (409 when reached). The row is stored first and the identity provider second: if the provider cannot be reached the answer is 503, the connection is listed with live false, and sending the same request again finishes it without creating a second one. Needs the owner role and a recent second factor check. Requires an Idempotency-Key header; a retry with the same key replays the first answer.",
+                "description": "Stores a SAML single sign-on configuration and saves it at the identity provider, so members can sign in through it. The response carries, in setup, the values the customer's IT team enters in their own identity provider (ACS URL, audience URI, attribute names). Rules: protocol must be saml (oidc answers 422 for now); sso_url must be https; certificate must be one PEM encoded X.509 certificate; the organization must be a verified business, meaning status active and business verification approved (422 otherwise, and nothing is stored); each domain must be a lowercase domain name that is not a public mailbox provider such as gmail.com or outlook.com, on which an active member of the organization has a verified email, and must not be used by another organization's live single sign-on (409); enforced must be false, because enforcing needs a first sign-in through the connection. An organization has one connection that is not disabled (a different one answers 409), and the service keeps a fixed number of connections in total (409 when reached). The row is stored first and the identity provider second: if the provider cannot be reached the answer is 503, the connection is listed with live false, and sending the same request again finishes it without creating a second one. Needs the owner role and a recent second factor check. Requires an Idempotency-Key header; a retry with the same key replays the first answer.",
                 "consumes": [
                     "application/json"
                 ],
@@ -13184,7 +13184,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Returns one configuration exactly as it is stored. It is a plain read: nothing is sent to the identity provider and nothing is written. The reply has no setup; the values the customer's IT team needs (ACS URL, audience URI, attribute names) come from the identity provider and are returned by create, update and sync. Needs the owner role.",
+                "description": "Returns one configuration exactly as it is stored. It is a plain read: nothing is sent to the identity provider and nothing is written. The response has no setup; the values the customer's IT team needs (ACS URL, audience URI, attribute names) come from the identity provider and are returned by create, update and sync. Needs the owner role.",
                 "produces": [
                     "application/json"
                 ],
@@ -14542,7 +14542,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Pauses every active agent of the app in one step and lists the agents it paused. Paused and retired agents are left as they are, so running it again pauses none. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the agents:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Pauses every active agent of the app in one step and lists the agents it paused. Paused and retired agents are left as they are, so running it again pauses none. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the agents:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "produces": [
                     "application/json"
                 ],
@@ -14646,7 +14646,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Pauses an active agent. Pausing a paused agent changes nothing; a retired agent answers 409. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the agents:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Pauses an active agent. Pausing a paused agent changes nothing; a retired agent answers 409. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the agents:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "produces": [
                     "application/json"
                 ],
@@ -14711,7 +14711,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Retires an agent for good and revokes every one of its API keys in the same step. Retiring a retired agent changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the agents:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Retires an agent for good and revokes every one of its API keys in the same step. Retiring a retired agent changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the agents:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "produces": [
                     "application/json"
                 ],
@@ -14868,7 +14868,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Changes the app's name. Status, slug and Privy ids cannot be changed here. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Changes the app's name. Status, slug and Privy ids cannot be changed here. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -14944,7 +14944,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Kill switch: stops all signing for the app and records who paused it and why. Pausing an app that is already paused succeeds and changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Kill switch: stops all signing for the app and records who paused it and why. Pausing an app that is already paused succeeds and changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -15150,7 +15150,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Requests a capability (perps, spot, predictions or copy_trading); it stays pending until platform staff decide. If the capability was already requested it is returned unchanged, except that a rejected capability is put back to pending. The body is optional. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Requests a capability (perps, spot, predictions or copy_trading); it stays pending until platform staff decide. If the capability was already requested it is returned unchanged, except that a rejected capability is put back to pending. The body is optional. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -15789,7 +15789,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Saves the full set of rules as a new immutable version; earlier versions are never changed. Every rule of the settings is checked first, copy_perps, copy_spot and copy_predictions may only be true for products the app has enabled, and max_leverage may not exceed the app's perps leverage ceiling. Leave effective_at out to apply the settings now. Saving rules identical to the latest version returns that version with 200 and adds nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Saves the full set of rules as a new immutable version; earlier versions are never changed. Every rule of the settings is checked first, copy_perps, copy_spot and copy_predictions may only be true for products the app has enabled, and max_leverage may not exceed the app's perps leverage ceiling. Leave effective_at out to apply the settings now. Saving rules identical to the latest version returns that version with 200 and adds nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -16294,7 +16294,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Moves a trader from in_review to listed and stamps listed_at. Approving a trader who is already listed changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Moves a trader from in_review to listed and stamps listed_at. Approving a trader who is already listed changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "produces": [
                     "application/json"
                 ],
@@ -16377,7 +16377,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Moves a trader from any state to delisted, which is final, and in the same step stops every follow of that trader with the stop reason trader_delisted. Delisting a trader who is already delisted changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Moves a trader from any state to delisted, which is final, and in the same step stops every follow of that trader with the stop reason trader_delisted. Delisting a trader who is already delisted changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "produces": [
                     "application/json"
                 ],
@@ -16448,7 +16448,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Moves a trader from listed to paused, stamps paused_at and keeps the reason code. Existing follows are left as they are; new ones are refused. Pausing a trader who is already paused changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Moves a trader from listed to paused, stamps paused_at and keeps the reason code. Existing follows are left as they are; new ones are refused. Pausing a trader who is already paused changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -16549,7 +16549,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Moves a trader from in_review to delisted, which is final: the customer cannot register as a trader again. Rejecting a trader who is already delisted changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Moves a trader from in_review to delisted, which is final: the customer cannot register as a trader again. Rejecting a trader who is already delisted changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "produces": [
                     "application/json"
                 ],
@@ -16626,7 +16626,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Moves a trader from paused back to listed and clears the pause. Resuming a trader who is already listed changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Moves a trader from paused back to listed and clears the pause. Resuming a trader who is already listed changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "produces": [
                     "application/json"
                 ],
@@ -17435,7 +17435,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Sets risk_state to clear, review or blocked and records the reason. Setting the current state changes nothing; a closed customer answers 409. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the customers:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Sets risk_state to clear, review or blocked and records the reason. Setting the current state changes nothing; a closed customer answers 409. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the customers:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -17735,7 +17735,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Sets what happens when the catalog lists a new market of the product. mode notify (the default) tells the app by webhook; auto_all lists every new market for the app; auto_threshold lists it when it meets every min_* threshold given (at least one is needed); off does nothing. venues limits the policy to those venues (empty means all). notify holds the same thresholds as a filter on which markets the app is told about. A figure the venue did not send never meets a threshold. min_open_interest_usd is for perps only. A market is listed through the same rules as PUT on an app market, with the venue's leverage limit, lowered to the app's approved ceiling, as its cap. Audited as app.market_policy_updated. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Sets what happens when the catalog lists a new market of the product. mode notify (the default) tells the app by webhook; auto_all lists every new market for the app; auto_threshold lists it when it meets every min_* threshold given (at least one is needed); off does nothing. venues limits the policy to those venues (empty means all). notify holds the same thresholds as a filter on which markets the app is told about. A figure the venue did not send never meets a threshold. min_open_interest_usd is for perps only. A market is listed through the same rules as PUT on an app market, with the venue's leverage limit, lowered to the app's approved ceiling, as its cap. Audited as app.market_policy_updated. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -18045,7 +18045,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out removes the cap. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling approved for the app. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out removes the cap. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling approved for the app. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -18189,7 +18189,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Switches one prediction venue on or off for the app. Sending the value the venue already has changes nothing. Turning a venue off keeps the app's own market picks. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Switches one prediction venue on or off for the app. Sending the value the venue already has changes nothing. Turning a venue off keeps the app's own market picks. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -18331,7 +18331,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Switches a product (perps, spot, predictions or copy_trading) on or off. The capability for the product must have been requested, and must be active to switch the product on, otherwise 422. Sending the same value again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Switches a product (perps, spot, predictions or copy_trading) on or off. The capability for the product must have been requested, and must be active to switch the product on, otherwise 422. Sending the same value again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -18978,7 +18978,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Saves the full set of referral rules as a new immutable version; earlier versions are never changed and each referral keeps the version it was made under. A reward left out is switched off. payout_mode auto has UltraFinance pay rewards into the customer's balance, from the app's fee revenue first and then its treasury; business has the app told by webhook so it pays its customers itself. Rewards wait hold_days before they are paid, so the business can cancel them. fee_share_pct is the referrer's share of the trading fee each referee pays, for fee_share_days (left out means for good); referee_discount_pct is taken off that fee for the referee for referee_discount_days. Fixed bonuses go to bonus_recipient (referrer by default). referrer_cap_usd caps what one referrer earns for good; app_monthly_cap_usd caps what the app pays in one calendar month (UTC). Leave effective_at out to apply the settings now. Saving rules identical to the latest version returns that version with 200 and adds nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the referral:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Saves the full set of referral rules as a new immutable version; earlier versions are never changed and each referral keeps the version it was made under. A reward left out is switched off. payout_mode auto has UltraFinance pay rewards into the customer's balance, from the app's fee revenue first and then its treasury; business has the app told by webhook so it pays its customers itself. Rewards wait hold_days before they are paid, so the business can cancel them. fee_share_pct is the referrer's share of the trading fee each referee pays, for fee_share_days (left out means for good); referee_discount_pct is taken off that fee for the referee for referee_discount_days. Fixed bonuses go to bonus_recipient (referrer by default). referrer_cap_usd caps what one referrer earns for good; app_monthly_cap_usd caps what the app pays in one calendar month (UTC). Leave effective_at out to apply the settings now. Saving rules identical to the latest version returns that version with 200 and adds nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the referral:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -19407,7 +19407,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Moves a referral from review to active, so it earns from now on, and sends referral.linked. Approving a referral that is already active changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the referral:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Moves a referral from review to active, so it earns from now on, and sends referral.linked. Approving a referral that is already active changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the referral:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "produces": [
                     "application/json"
                 ],
@@ -19628,7 +19628,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Saves a new, unchangeable version of one tier's limits; it applies from effective_at (now when left out). A limit left out means no limit. max_leverage may not be above the ceiling approved for perps on this app. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Saves a new, unchangeable version of one tier's limits; it applies from effective_at (now when left out). A limit left out means no limit. max_leverage may not be above the ceiling approved for perps on this app. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -19840,7 +19840,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Saves the fee customers pay on each trade as a new immutable version. Fees are Hyperliquid builder fees in tenths of a basis point: perps 0 to 100 (at most 0.1%), spot 0 to 1000 (at most 1%). Leave effective_at out to apply the fee now. The change is audited, sends the app. Saving the fee already in place returns that version with 200 and adds nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Saves the fee customers pay on each trade as a new immutable version. Fees are Hyperliquid builder fees in tenths of a basis point: perps 0 to 100 (at most 0.1%), spot 0 to 1000 (at most 1%). Leave effective_at out to apply the fee now. The change is audited, sends the app. Saving the fee already in place returns that version with 200 and adds nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -20228,7 +20228,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Changes the address or the event list of a webhook endpoint. Fields left out stay as they are. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Changes the address or the event list of a webhook endpoint. Fields left out stay as they are. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -20311,7 +20311,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Stops deliveries to a webhook endpoint for good and hides it from every other route, keeping its delivery history. Deleting a deleted endpoint changes nothing and answers the same. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Stops deliveries to a webhook endpoint for good and hides it from every other route, keeping its delivery history. Deleting a deleted endpoint changes nothing and answers the same. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "produces": [
                     "application/json"
                 ],
@@ -20440,7 +20440,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Queues one more attempt of the delivery's event to this endpoint, with the same event id so the receiver can drop repeats. It is sent once, even if an earlier attempt succeeded, and shows up as a new delivery. Retry safely with the same Idempotency-Key; a new key queues another attempt. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Queues one more attempt of the delivery's event to this endpoint, with the same event id so the receiver can drop repeats. It is sent once, even if an earlier attempt succeeded, and shows up as a new delivery. Retry safely with the same Idempotency-Key; a new key queues another attempt. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "produces": [
                     "application/json"
                 ],
@@ -20518,7 +20518,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Stops deliveries to a webhook endpoint. Disabling a disabled endpoint changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Stops deliveries to a webhook endpoint. Disabling a disabled endpoint changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "produces": [
                     "application/json"
                 ],
@@ -20577,7 +20577,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Turns a disabled webhook endpoint back on and clears its failure count. Enabling an active endpoint changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Turns a disabled webhook endpoint back on and clears its failure count. Enabling an active endpoint changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "produces": [
                     "application/json"
                 ],
@@ -20636,7 +20636,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Queues one test.ping event for this endpoint, active or disabled, signed like every other event. It is sent once and its outcome shows up in the endpoint's deliveries. Retry safely with the same Idempotency-Key; a new key queues another ping. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay answers the first reply.",
+                "description": "Queues one test.ping event for this endpoint, active or disabled, signed like every other event. It is sent once and its outcome shows up in the endpoint's deliveries. Retry safely with the same Idempotency-Key; a new key queues another ping. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "produces": [
                     "application/json"
                 ],

@@ -126,7 +126,7 @@ func (h handler) consoleRiskState(c *gin.Context) {
 
 // keyRiskState answers PUT /v1/customers/{customer_id}/risk-state for an API key with the same rules as the console route.
 // @Summary Set a customer's risk state
-// @Description Sets risk_state to clear, review or blocked and records the reason. Setting the current state changes nothing; a closed customer answers 409. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the customers:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Sets risk_state to clear, review or blocked and records the reason. Setting the current state changes nothing; a closed customer answers 409. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the customers:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags console customers
 // @Accept json
 // @Produce json

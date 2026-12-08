@@ -272,7 +272,7 @@ func (h handler) keyGetAgent(c *gin.Context) {
 
 // keyPauseAgent answers POST /v1/agents/{agent_id}/pause for an API key with the same rules as the console route.
 // @Summary Pause an agent
-// @Description Pauses an active agent. Pausing a paused agent changes nothing; a retired agent answers 409. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the agents:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Pauses an active agent. Pausing a paused agent changes nothing; a retired agent answers 409. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the agents:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags agents
 // @Produce json
 // @Param agent_id path string true "Agent id"
@@ -290,7 +290,7 @@ func (h handler) keyPauseAgent(c *gin.Context) {
 
 // keyPauseAllAgents answers POST /v1/agents/pause-all for an API key with the same rules as the console route.
 // @Summary Pause all agents
-// @Description Pauses every active agent of the app in one step and lists the agents it paused. Paused and retired agents are left as they are, so running it again pauses none. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the agents:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Pauses every active agent of the app in one step and lists the agents it paused. Paused and retired agents are left as they are, so running it again pauses none. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the agents:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags agents
 // @Produce json
 // @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
@@ -306,7 +306,7 @@ func (h handler) keyPauseAllAgents(c *gin.Context) {
 
 // keyRetireAgent answers POST /v1/agents/{agent_id}/retire for an API key with the same rules as the console route.
 // @Summary Retire an agent
-// @Description Retires an agent for good and revokes every one of its API keys in the same step. Retiring a retired agent changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the agents:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Retires an agent for good and revokes every one of its API keys in the same step. Retiring a retired agent changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the agents:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags agents
 // @Produce json
 // @Param agent_id path string true "Agent id"

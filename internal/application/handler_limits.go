@@ -248,7 +248,7 @@ func (h *handler) keyListTierVersions(c *gin.Context) {
 
 // keySaveTierLimit answers POST /v1/tier-limits/{tier} for an API key with the same rules as the console route.
 // @Summary Save a new version of a tier's limits
-// @Description Saves a new, unchangeable version of one tier's limits; it applies from effective_at (now when left out). A limit left out means no limit. max_leverage may not be above the ceiling approved for perps on this app. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay answers the first reply.
+// @Description Saves a new, unchangeable version of one tier's limits; it applies from effective_at (now when left out). A limit left out means no limit. max_leverage may not be above the ceiling approved for perps on this app. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags tier limits
 // @Accept json
 // @Produce json
