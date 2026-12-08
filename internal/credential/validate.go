@@ -397,7 +397,7 @@ func (s keySpec) checkKind() error {
 	return nil
 }
 
-// scopesFor lists the scopes a kind of key may hold; publishable keys only get read scopes.
+// scopesFor lists the scopes a kind of key may hold; publishable keys only get markets:read.
 func scopesFor(kind string) []string {
 	if kind == apikey.KindPublishable {
 		return apikey.ReadScopes

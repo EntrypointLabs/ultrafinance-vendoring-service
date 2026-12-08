@@ -23,5 +23,5 @@ import (
 // @Failure 500 {object} httperror.Response "Internal error"
 // @Router /internal/v1/apps/{app_id}/customers/{customer_id} [get]
 func (h handler) internalGet(c *gin.Context) {
-	h.get(c)
+	h.get(c, false)
 }

@@ -1,7 +1,8 @@
 // Lists every customer route for the four kinds of caller: API keys of the business, console users, platform
 // staff holding an access grant, and other backend services. Each group is added to the router that has
-// already checked that caller, with the scope, role or grant it needs; API key writes replay from the app's
-// stored answers when the same Idempotency-Key is sent again.
+// already checked that caller, with the scope, role or grant it needs; API key reads also list each customer's
+// wallets, and API key writes need a live key and replay from the app's stored answers when the same
+// Idempotency-Key is sent again.
 
 package customer
 
@@ -10,15 +11,18 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
 )
 
-// Register adds this package's routes to the service.
-func Register(d httpapi.Deps, r httpapi.Routes) {
-	h := handler{d: d, svc: NewService(d.DB.DB, d.Cfg.Secrets)}
-	registerAPI(h, r)
-	registerConsole(h, r)
-	registerAdmin(h, r)
-	registerInternal(h, r)
+// Register returns the module that adds this package's routes, reading customer wallets for API key reads through wallets.
+func Register(wallets *upstream.Client) httpapi.Module {
+	return func(d httpapi.Deps, r httpapi.Routes) {
+		h := handler{d: d, svc: NewService(d.DB.DB, d.Cfg.Secrets), wallets: wallets}
+		registerAPI(h, r)
+		registerConsole(h, r)
+		registerAdmin(h, r)
+		registerInternal(h, r)
+	}
 }
 
 // registerAPI adds the routes business servers call with an API key.
@@ -27,7 +31,7 @@ func registerAPI(h handler, r httpapi.Routes) {
 	read := g.Scope(apikey.ScopeCustomersRead)
 	r.API.GET("/customers", read, h.apiList)
 	r.API.GET("/customers/:"+customerParam, read, h.apiGet)
-	write := r.API.Group("", g.SecretKey(), g.Scope(apikey.ScopeCustomersWrite), g.KeyIdempotency())
+	write := r.API.Group("", g.SecretWrite(apikey.ScopeCustomersWrite)...)
 	write.POST("/customers", h.apiCreate)
 	write.PATCH("/customers/:"+customerParam, h.apiUpdate)
 	write.POST("/customers/:"+customerParam+"/freeze", h.apiFreeze)

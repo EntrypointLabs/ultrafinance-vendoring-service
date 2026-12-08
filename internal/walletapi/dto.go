@@ -74,6 +74,13 @@ type TreasuryView struct {
 	Balances []BalanceView `json:"balances"`
 }
 
+// CustomerWalletView is one of a customer's wallets: its chain family (evm or solana) and the address trading takes as account.
+type CustomerWalletView struct {
+	CustomerID  uuid.UUID `json:"customer_id"`
+	ChainFamily string    `json:"chain_family"`
+	Address     string    `json:"address"`
+}
+
 // destinationRequest is the body of adding a payout destination: a bank account or a USDC address.
 type destinationRequest struct {
 	Kind               string `json:"kind" binding:"required,oneof=bank usdc"`

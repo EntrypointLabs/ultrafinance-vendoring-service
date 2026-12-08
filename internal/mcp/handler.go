@@ -113,7 +113,7 @@ func (h *handler) run(c *gin.Context, t Tool, args Args) ([]byte, error) {
 	return json.Marshal(out)
 }
 
-// allowed returns a forbidden error unless the request's key holds the tool's scope and, where needed, is secret.
+// allowed returns a forbidden error unless the request's key holds the tool's scope, is secret where needed, and is live for a tool that changes something.
 func allowed(ctx context.Context, t Tool) error {
 	if t.Secret {
 		if err := authn.RequireSecret(ctx); err != nil {
@@ -122,6 +122,11 @@ func allowed(ctx context.Context, t Tool) error {
 	}
 	if t.ServerSecret {
 		if err := authn.RequireServerSecret(ctx); err != nil {
+			return err
+		}
+	}
+	if t.Write {
+		if err := authn.RequireLiveKey(ctx); err != nil {
 			return err
 		}
 	}

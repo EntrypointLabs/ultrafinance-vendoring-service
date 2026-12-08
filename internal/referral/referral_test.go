@@ -44,7 +44,7 @@ const (
 	referralsAPI = "/v1/referrals"
 )
 
-// world is one app behind the router, with an admin session and a secret API key that can read and write referrals.
+// world is one live app behind the router, with an admin session and a live secret API key that can read and write referrals.
 type world struct {
 	db         *postgres.DB
 	h          http.Handler
@@ -74,11 +74,11 @@ func newWorld(t *testing.T) world {
 	return addWorld(t, db, engine)
 }
 
-// addWorld adds another organization and app behind the same router.
+// addWorld adds another organization and live app behind the same router.
 func addWorld(t *testing.T, db *postgres.DB, h http.Handler) world {
 	t.Helper()
 	w := world{db: db, h: h, org: testdb.Organization(t, db)}
-	w.app = testdb.App(t, db, w.org)
+	w.app = testdb.LiveApp(t, db, w.org)
 	w.admin = signIn(t, w, authn.RoleAdmin, true)
 	w.key = addKey(t, w, apikey.KindSecret, apikey.ScopeReferralRead, apikey.ScopeReferralWrite)
 	return w
@@ -105,7 +105,7 @@ func signIn(t *testing.T, w world, role string, mfa bool) string {
 	return token
 }
 
-// addKey creates an API key of the given kind and scopes for the world's app and returns the token a caller sends.
+// addKey creates a live secret key or a test publishable key with the given scopes for the world's app and returns the token a caller sends.
 func addKey(t *testing.T, w world, kind string, scopes ...string) string {
 	t.Helper()
 	user := testdb.ConsoleUser(t, w.db)
@@ -114,7 +114,7 @@ func addKey(t *testing.T, w world, kind string, scopes ...string) string {
 	if kind == apikey.KindPublishable {
 		key.KeyID, key.AllowedOrigins = "uf_pk_test_"+secret.Token(20), []string{"https://app.example"}
 	} else {
-		key.KeyID, key.SecretHash = "uf_sk_test_"+secret.Token(20), secret.Hash(keySecret)
+		key.KeyID, key.SecretHash = "uf_sk_live_"+secret.Token(20), secret.Hash(keySecret)
 	}
 	_, err := w.db.NewInsert().Model(&key).Exec(context.Background())
 	require.NoError(t, err)
@@ -515,4 +515,41 @@ func TestTenantIsolation(t *testing.T) {
 	expect(t, w, http.MethodGet, other.console("/referrals/"+link.ID.String()), other.admin, nil, http.StatusNotFound, "")
 	list := ask[httpapi.List[referralResponse]](t, w, http.MethodGet, referralsAPI, other.key, nil, http.StatusOK)
 	require.Empty(t, list.Items)
+}
+
+// TestTestKeysMayOnlyRead checks test secret and agent keys read referrals but every API key write refuses them with test_key_read_only and changes nothing, while a live key still writes.
+func TestTestKeysMayOnlyRead(t *testing.T) {
+	w := newWorld(t)
+	switchOn(t, w)
+	ann, bob, cat := addCustomer(t, w, nil), addCustomer(t, w, nil), addCustomer(t, w, nil)
+	code := autoCodeOf(t, w, ann.ID)
+	made := ask[referralResponse](t, w, http.MethodPost, referralsAPI, w.key, linkRequest{Code: code.Code, RefereeCustomerID: bob.ID}, http.StatusCreated)
+	_, testKey := testdb.APIKey(t, w.db, w.app, apikey.KindSecret, "test", nil, apikey.ScopeReferralRead, apikey.ScopeReferralWrite)
+	agent := testdb.Agent(t, w.db, w.app)
+	_, testAgent := testdb.APIKey(t, w.db, w.app, apikey.KindAgent, "test", &agent.ID, apikey.ScopeReferralRead, apikey.ScopeReferralWrite)
+	codePath := codesAPI + "/" + code.ID.String()
+	referralPath := referralsAPI + "/" + made.ID.String()
+	for _, token := range []string{testKey, testAgent} {
+		ask[codeResponse](t, w, http.MethodGet, codePath, token, nil, http.StatusOK)
+		ask[referralResponse](t, w, http.MethodGet, referralPath, token, nil, http.StatusOK)
+		for _, a := range []struct {
+			method, path string
+			body         any
+		}{
+			{http.MethodPost, codesAPI + "/auto", autoCodeRequest{CustomerID: cat.ID}},
+			{http.MethodPost, codesAPI, customCodeRequest{CustomerID: cat.ID, Code: "CAT-VIP"}},
+			{http.MethodPost, codePath + "/disable", nil},
+			{http.MethodPost, codePath + "/enable", nil},
+			{http.MethodPost, referralsAPI, linkRequest{Code: code.Code, RefereeCustomerID: cat.ID}},
+			{http.MethodPost, referralPath + "/void", reasonRequest{ReasonCode: "fraud"}},
+		} {
+			expect(t, w, a.method, a.path, token, a.body, http.StatusForbidden, authn.CodeTestKeyReadOnly)
+		}
+	}
+	expect(t, w, http.MethodPost, "/v1/referral-settings", testKey, validSettings(), http.StatusForbidden, authn.CodeTestKeyReadOnly)
+	expect(t, w, http.MethodPost, referralPath+"/approve", testKey, nil, http.StatusForbidden, authn.CodeTestKeyReadOnly)
+	require.Equal(t, codeActive, ask[codeResponse](t, w, http.MethodGet, codePath, w.key, nil, http.StatusOK).Status)
+	require.Equal(t, referralActive, ask[referralResponse](t, w, http.MethodGet, referralPath, w.key, nil, http.StatusOK).Status)
+	require.Equal(t, 1, auditCount(t, w, "referral_code.created"))
+	require.Equal(t, codeDisabled, ask[codeResponse](t, w, http.MethodPost, codePath+"/disable", w.key, nil, http.StatusOK).Status)
 }

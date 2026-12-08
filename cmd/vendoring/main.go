@@ -163,7 +163,7 @@ func modules(sync *marketsync.Syncer, policy *marketpolicy.Worker, up upstreams)
 		organization.Register,
 		application.Register,
 		credential.Register,
-		customer.Register,
+		customer.Register(up.walletRead),
 		copytrading.Register,
 		referral.Register,
 		apilog.Register,
@@ -172,7 +172,7 @@ func modules(sync *marketsync.Syncer, policy *marketpolicy.Worker, up upstreams)
 		marketpolicy.Register(policy),
 		walletapi.Register(up.walletRead, up.walletWrite),
 		predictions.Register(up.routing),
-		mcp.Register(application.Tools, credential.Tools, customer.Tools, referral.Tools, copytrading.Tools, trading.Tools(up.trading)),
+		mcp.Register(application.Tools, credential.Tools, customer.Tools(up.walletRead), referral.Tools, copytrading.Tools, trading.Tools(up.trading)),
 	}
 }
 

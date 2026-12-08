@@ -30,7 +30,7 @@ import (
 // @Failure 500 {object} httperror.Response "Internal error"
 // @Router /admin/v1/apps/{app_id}/data/customers [get]
 func (h handler) adminList(c *gin.Context) {
-	h.list(c, false)
+	h.list(c, false, false)
 }
 
 // adminGet returns one customer for platform staff holding a live access grant.
@@ -49,7 +49,7 @@ func (h handler) adminList(c *gin.Context) {
 // @Failure 500 {object} httperror.Response "Internal error"
 // @Router /admin/v1/apps/{app_id}/data/customers/{customer_id} [get]
 func (h handler) adminGet(c *gin.Context) {
-	h.get(c)
+	h.get(c, false)
 }
 
 // adminFreeze freezes a customer on behalf of platform staff holding a live access grant.

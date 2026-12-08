@@ -43,7 +43,7 @@ const (
 	followsAPI = "/v1/copy/follows"
 )
 
-// world is one app with copy trading switched on, the router in front of it, an admin session and a secret API key.
+// world is one live app with copy trading switched on, the router in front of it, an admin session and a live secret API key.
 type world struct {
 	db         *postgres.DB
 	h          http.Handler
@@ -80,12 +80,12 @@ func newWorld(t *testing.T) world {
 	return addWorld(t, db, engine)
 }
 
-// addWorld adds another organization and app with copy trading, perps and spot switched on behind the same router.
+// addWorld adds another organization and live app with copy trading, perps and spot switched on behind the same router.
 func addWorld(t *testing.T, db *postgres.DB, h http.Handler) world {
 	t.Helper()
 	w := world{db: db, h: h, org: testdb.Organization(t, db), user: testdb.ConsoleUser(t, db)}
 	testdb.Member(t, db, w.org, w.user, authn.RoleAdmin)
-	w.app = testdb.App(t, db, w.org)
+	w.app = testdb.LiveApp(t, db, w.org)
 	staff := testdb.PlatformUser(t, db, "admin")
 	now := store.Now()
 	for _, product := range []string{productCopyTrading, productPerps, productSpot} {
@@ -122,7 +122,7 @@ func signIn(t *testing.T, w world, role string, mfa bool) string {
 	return token
 }
 
-// addKey creates an API key of the given kind and scopes for the world's app and returns the token a caller sends.
+// addKey creates a live secret key or a test publishable key with the given scopes for the world's app and returns the token a caller sends.
 func addKey(t *testing.T, w world, kind string, scopes ...string) string {
 	t.Helper()
 	key := model.APIKey{AppID: w.app.AppID, ID: store.NewID(), Kind: kind, Label: "test", Scopes: scopes, CreatedBy: w.user.ID}
@@ -130,7 +130,7 @@ func addKey(t *testing.T, w world, kind string, scopes ...string) string {
 	if kind == apikey.KindPublishable {
 		key.KeyID, key.AllowedOrigins = "uf_pk_test_"+secret.Token(20), []string{testOrigin}
 	} else {
-		key.KeyID, key.SecretHash = "uf_sk_test_"+secret.Token(20), secret.Hash(keySecret)
+		key.KeyID, key.SecretHash = "uf_sk_live_"+secret.Token(20), secret.Hash(keySecret)
 	}
 	_, err := w.db.NewInsert().Model(&key).Exec(context.Background())
 	require.NoError(t, err)
@@ -551,10 +551,9 @@ func TestWhoMayCall(t *testing.T) {
 	require.Equal(t, 1, countAudit(t, w, "copy_trader.registered"))
 	require.Equal(t, followActive, getFollow(t, w, follow.ID).Status)
 
-	require.Equal(t, traderListed, ask[traderResponse](t, w, http.MethodGet, traderAPI, browser, nil, http.StatusOK).Status)
+	expect(t, w, http.MethodGet, traderAPI, browser, nil, http.StatusForbidden)
+	expect(t, w, http.MethodGet, tradersAPI, browser, nil, http.StatusForbidden)
 	expect(t, w, http.MethodPost, traderConsole+"/pause", operator, reason, http.StatusOK)
-	expect(t, w, http.MethodGet, traderAPI, browser, nil, http.StatusNotFound)
-	require.Empty(t, ask[httpapi.List[traderResponse]](t, w, http.MethodGet, tradersAPI, browser, nil, http.StatusOK).Items)
 	require.Equal(t, traderPaused, ask[traderResponse](t, w, http.MethodGet, traderAPI, readOnly, nil, http.StatusOK).Status)
 }
 
@@ -622,9 +621,8 @@ func TestRejectTrader(t *testing.T) {
 // TestSettingsAndTradersWithServerKey checks a live secret server key saves the copy rules and decides on traders with a retry key, recorded as the key, while a test key may only read.
 func TestSettingsAndTradersWithServerKey(t *testing.T) {
 	w := newWorld(t)
-	_, err := w.db.NewUpdate().Model((*model.App)(nil)).Set("status = ?", "live").Where("app_id = ?", w.app.AppID).Exec(context.Background())
-	require.NoError(t, err)
 	server, token := testdb.APIKey(t, w.db, w.app, apikey.KindSecret, "live", nil, apikey.ScopeCopyRead, apikey.ScopeCopyWrite)
+	_, testKey := testdb.APIKey(t, w.db, w.app, apikey.KindSecret, "test", nil, apikey.ScopeCopyRead, apikey.ScopeCopyWrite)
 
 	key := uuid.NewString()
 	first := call(t, w.h, http.MethodPost, "/v1/copy/settings", token, key, validSettings())
@@ -634,14 +632,47 @@ func TestSettingsAndTradersWithServerKey(t *testing.T) {
 	require.Equal(t, "api_key:"+server.ID.String(), *saved.ChangedByActor)
 	require.JSONEq(t, first.Body.String(), call(t, w.h, http.MethodPost, "/v1/copy/settings", token, key, validSettings()).Body.String())
 	require.Equal(t, saved.Version, ask[settingsResponse](t, w, http.MethodGet, "/v1/copy/settings", token, nil, http.StatusOK).Version)
-	expect(t, w, http.MethodPost, "/v1/copy/settings", w.key, validSettings(), http.StatusForbidden)
+	expect(t, w, http.MethodPost, "/v1/copy/settings", testKey, validSettings(), http.StatusForbidden)
 
 	register := traderRegisterRequest{CustomerID: addCustomer(t, w, nil).ID, PublicName: "Applicant"}
 	trader := ask[traderResponse](t, w, http.MethodPost, tradersAPI, token, register, http.StatusCreated)
 	path := "/v1/copy/traders/" + trader.ID.String()
-	expect(t, w, http.MethodPost, path+"/approve", w.key, nil, http.StatusForbidden)
+	expect(t, w, http.MethodPost, path+"/approve", testKey, nil, http.StatusForbidden)
 	for range 2 {
 		require.Equal(t, traderListed, ask[traderResponse](t, w, http.MethodPost, path+"/approve", token, nil, http.StatusOK).Status)
 	}
 	require.Equal(t, 1, countAudit(t, w, "copy_trader.approved"))
+}
+
+// TestTestKeysMayOnlyRead checks test secret and agent keys read copy trading but every API key write refuses them with test_key_read_only and changes nothing, while a live key still writes; agents are kept off the settings routes by their own check.
+func TestTestKeysMayOnlyRead(t *testing.T) {
+	w := newWorld(t)
+	saveSettings(t, w, validSettings())
+	trader := listTrader(t, w, "leader")
+	follow := startFollow(t, w, trader.ID)
+	_, testKey := testdb.APIKey(t, w.db, w.app, apikey.KindSecret, "test", nil, apikey.ScopeCopyRead, apikey.ScopeCopyWrite)
+	agent := testdb.Agent(t, w.db, w.app)
+	_, testAgent := testdb.APIKey(t, w.db, w.app, apikey.KindAgent, "test", &agent.ID, apikey.ScopeCopyRead, apikey.ScopeCopyWrite)
+	traderAPI := tradersAPI + "/" + trader.ID.String()
+	followAPI := followsAPI + "/" + follow.ID.String()
+	for _, token := range []string{testKey, testAgent} {
+		expect(t, w, http.MethodGet, followAPI, token, nil, http.StatusOK)
+		expect(t, w, http.MethodGet, traderAPI, token, nil, http.StatusOK)
+		refuseAll(t, w, http.StatusForbidden, authn.CodeTestKeyReadOnly, []attempt{
+			{"register a trader", http.MethodPost, tradersAPI, token, traderRegisterRequest{CustomerID: addCustomer(t, w, nil).ID, PublicName: "late"}},
+			{"rename a trader", http.MethodPatch, traderAPI, token, traderUpdateRequest{PublicName: new("renamed")}},
+			{"withdraw a trader", http.MethodPost, traderAPI + "/withdraw", token, nil},
+			{"start a follow", http.MethodPost, followsAPI, token, validFollow(addCustomer(t, w, nil).ID, trader.ID)},
+			{"pause a follow", http.MethodPost, followAPI + "/pause", token, nil},
+			{"resume a follow", http.MethodPost, followAPI + "/resume", token, nil},
+			{"stop a follow", http.MethodPost, followAPI + "/stop", token, nil},
+		})
+	}
+	refuseAll(t, w, http.StatusForbidden, authn.CodeTestKeyReadOnly, []attempt{
+		{"save settings", http.MethodPost, "/v1/copy/settings", testKey, validSettings()},
+		{"pause a trader", http.MethodPost, traderAPI + "/pause", testKey, reasonRequest{ReasonCode: "risk_review"}},
+	})
+	require.Equal(t, followActive, getFollow(t, w, follow.ID).Status)
+	require.Equal(t, trader.PublicName, ask[traderResponse](t, w, http.MethodGet, traderAPI, w.key, nil, http.StatusOK).PublicName)
+	require.Equal(t, followPaused, ask[followResponse](t, w, http.MethodPost, followAPI+"/pause", w.key, nil, http.StatusOK).Status)
 }

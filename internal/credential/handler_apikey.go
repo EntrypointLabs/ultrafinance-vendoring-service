@@ -17,7 +17,7 @@ import (
 
 // createAPIKey makes a new API key.
 // @Summary Create an API key
-// @Description Makes a secret, publishable or agent key. The token in the reply ("key_id.secret", or just the key id for a publishable key) is shown only this once. Needs the admin role and a recent second factor check. Retry safely with the same Idempotency-Key.
+// @Description Makes a secret, publishable or agent key. A publishable key may hold markets:read alone; any other scope answers 422. The token in the reply ("key_id.secret", or just the key id for a publishable key) is shown only this once. Needs the admin role and a recent second factor check. Retry safely with the same Idempotency-Key.
 // @Tags api-keys
 // @Accept json
 // @Produce json
@@ -135,7 +135,7 @@ func (h handler) revokeAPIKey(c *gin.Context) {
 
 // rotateAPIKey replaces an API key with a new one.
 // @Summary Rotate an API key
-// @Description Makes a new key with the same settings and returns its token once. The old key is revoked at once, or keeps working for expire_old_in (at most 168h) when that is given. Needs the admin role and a recent second factor check. Retry safely with the same Idempotency-Key; rotating an already rotated key with a new Idempotency-Key answers 409 and names the successor.
+// @Description Makes a new key with the same settings and returns its token once. The old key is revoked at once, or keeps working for expire_old_in (at most 168h) when that is given. Needs the admin role and a recent second factor check. Retry safely with the same Idempotency-Key; rotating an already rotated key with a new Idempotency-Key answers 409 and names the successor. A key holding a scope its kind may no longer have (a publishable key may hold markets:read alone) answers 422; make a new key instead.
 // @Tags api-keys
 // @Accept json
 // @Produce json

@@ -40,7 +40,7 @@ func Tools(d httpapi.Deps) []mcp.Tool {
 		},
 		{
 			Name:        "get_copy_trader",
-			Description: "Returns one of the app's copy traders; a publishable key only sees listed traders.",
+			Description: "Returns one of the app's copy traders, in any state.",
 			Params:      []mcp.Param{{Name: traderParam, Description: "Trader id", Required: true}},
 			Scope:       apikey.ScopeCopyRead,
 			Call: func(ctx context.Context, app model.App, args mcp.Args) (any, error) {

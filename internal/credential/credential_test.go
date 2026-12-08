@@ -325,7 +325,7 @@ func TestKeyLimitsHoldAtTheRealGuard(t *testing.T) {
 	req.AllowedIPs = []string{"198.51.100.0/24"}
 	require.Equal(t, http.StatusForbidden, s.probeStatus(t, s.mint(t, admin, req).Token, ""))
 	req = secretKey()
-	req.Kind, req.AllowedOrigins = apikey.KindPublishable, []string{"https://app.example.com"}
+	req.Kind, req.AllowedOrigins, req.Scopes = apikey.KindPublishable, []string{"https://app.example.com"}, []string{apikey.ScopeMarketsRead}
 	web := s.mint(t, admin, req)
 	require.Equal(t, web.KeyID, web.Token)
 	require.Equal(t, http.StatusOK, s.probeStatus(t, web.Token, "https://app.example.com"))
@@ -390,7 +390,7 @@ func TestAppAccessAtTheRealGuard(t *testing.T) {
 	require.Equal(t, http.StatusOK, s.probeStatus(t, narrow.Token, ""))
 
 	web := secretKey()
-	web.Kind, web.AllowedOrigins = apikey.KindPublishable, []string{"https://other.example"}
+	web.Kind, web.AllowedOrigins, web.Scopes = apikey.KindPublishable, []string{"https://other.example"}, []string{apikey.ScopeMarketsRead}
 	in = call{method: http.MethodPost, path: base(s.a) + "/api-keys", token: admin, retry: uuid.NewString(), body: web}
 	require.Equal(t, http.StatusUnprocessableEntity, s.do(t, in).Code)
 	web.AllowedOrigins = []string{"https://shop.example"}
@@ -404,7 +404,7 @@ func TestAppAccessAtTheRealGuard(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, s.probeStatus(t, plain.KeyID+".wrong", ""))
 
 	other := secretKey()
-	other.Kind, other.AllowedOrigins = apikey.KindPublishable, []string{"https://b.example"}
+	other.Kind, other.AllowedOrigins, other.Scopes = apikey.KindPublishable, []string{"https://b.example"}, []string{apikey.ScopeMarketsRead}
 	in = call{method: http.MethodPost, path: base(s.b) + "/api-keys", token: s.signIn(t, s.b, authn.RoleAdmin, true), retry: uuid.NewString(), body: other}
 	require.Equal(t, http.StatusCreated, s.do(t, in).Code)
 	origins := apikey.NewOrigins(s.db, 0)
@@ -929,4 +929,33 @@ func TestTradingScopesOnNewKeys(t *testing.T) {
 		_, err = newKeySpec(pub, now)
 		require.ErrorContains(t, err, "scopes", scope)
 	}
+}
+
+// TestPublishableKeysHoldMarketsReadAlone checks a publishable key is made and rotated with markets:read alone, any other scope answers 422, and an older publishable key still holding customers:read cannot be rotated and stays as it was.
+func TestPublishableKeysHoldMarketsReadAlone(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	admin := s.signIn(t, s.a, authn.RoleAdmin, true)
+	keys := base(s.a) + "/api-keys"
+	pub := CreateAPIKeyRequest{Kind: apikey.KindPublishable, Mode: ModeTest, Label: "web", Scopes: []string{apikey.ScopeMarketsRead}, AllowedOrigins: []string{"https://app.example"}}
+	for _, scope := range []string{apikey.ScopeCustomersRead, apikey.ScopeCopyRead, apikey.ScopeReferralRead} {
+		pub.Scopes = []string{apikey.ScopeMarketsRead, scope}
+		refused := s.do(t, call{method: http.MethodPost, path: keys, token: admin, retry: uuid.NewString(), body: pub})
+		require.Equal(t, http.StatusUnprocessableEntity, refused.Code, scope)
+		require.Contains(t, refused.Body.String(), "scopes", scope)
+	}
+	pub.Scopes = []string{apikey.ScopeMarketsRead}
+	made := s.mint(t, admin, pub)
+	require.Equal(t, []string{apikey.ScopeMarketsRead}, made.Scopes)
+	rotated := fetch[CreatedAPIKeyResponse](t, s, call{method: http.MethodPost, path: keys + "/" + made.ID.String() + "/rotate", token: admin, retry: uuid.NewString()}, http.StatusCreated)
+	require.Equal(t, []string{apikey.ScopeMarketsRead}, rotated.Scopes)
+
+	old, _ := testdb.APIKey(t, s.db, s.a.app, apikey.KindPublishable, "test", nil, apikey.ScopeCustomersRead, apikey.ScopeMarketsRead)
+	refused := s.do(t, call{method: http.MethodPost, path: keys + "/" + old.ID.String() + "/rotate", token: admin, retry: uuid.NewString()})
+	require.Equal(t, http.StatusUnprocessableEntity, refused.Code, refused.Body.String())
+	require.Contains(t, refused.Body.String(), "scopes")
+	var stored model.APIKey
+	require.NoError(t, s.db.NewSelect().Model(&stored).Where("id = ?", old.ID).Scan(context.Background()))
+	require.Nil(t, stored.RevokedAt)
+	require.Nil(t, stored.ExpiresAt)
 }

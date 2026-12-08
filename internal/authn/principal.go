@@ -8,8 +8,8 @@ package authn
 import (
 	"context"
 	"slices"
-	"strings"
 
+	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
 	"github.com/EntrypointLabs/ultrafinance-kit/idempotency"
@@ -83,11 +83,7 @@ const (
 
 // KeyMode reads live or test out of a key id such as uf_sk_live_abc, or returns an empty string for anything else.
 func KeyMode(keyID string) string {
-	parts := strings.Split(keyID, "_")
-	if len(parts) < 4 {
-		return ""
-	}
-	return parts[2]
+	return apikey.Mode(keyID)
 }
 
 // ConsoleUserID returns the signed-in console user's id, or nil when an API key or a service sent the request.
@@ -148,6 +144,11 @@ func App(c *gin.Context) (model.App, bool) {
 // Key returns the API key that sent the request.
 func Key(c *gin.Context) (KeyCaller, bool) {
 	return KeyFromContext(c.Request.Context())
+}
+
+// WithKey returns ctx carrying the API key caller, as the APIKey guard saves it.
+func WithKey(ctx context.Context, caller KeyCaller) context.Context {
+	return context.WithValue(ctx, apiKeyKey{}, caller)
 }
 
 // KeyFromContext returns the API key saved on a request's context.

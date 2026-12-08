@@ -24,7 +24,7 @@ import (
 // @Success 201 {object} CustomerView "Created"
 // @Failure 400 {object} httperror.Response "Invalid input"
 // @Failure 401 {object} httperror.Response "Missing or invalid credentials"
-// @Failure 403 {object} httperror.Response "Caller may not do this"
+// @Failure 403 {object} httperror.Response "Caller may not do this, or the key is a test key (test_key_read_only)"
 // @Failure 404 {object} httperror.Response "Not found, or it belongs to another app"
 // @Failure 409 {object} httperror.Response "Clashes with the current state"
 // @Failure 422 {object} httperror.Response "Idempotency-Key reused with a different request"
@@ -37,7 +37,7 @@ func (h handler) apiCreate(c *gin.Context) {
 
 // apiList lists the calling app's customers, or looks one up by the business's reference.
 // @Summary List customers
-// @Description Pages through the app's customers, newest first. With ref it returns only the customers registered under that exact reference. Needs the customers:read scope.
+// @Description Pages through the app's customers, newest first. With ref it returns only the customers registered under that exact reference. Each customer lists its active wallets, one per chain family (evm, solana); send a wallet's address to trading as account. A customer with no wallet yet has no wallets field. Needs a secret or agent key with the customers:read scope; publishable keys are refused.
 // @Tags customers
 // @Produce json
 // @Security APIKeyAuth
@@ -49,31 +49,33 @@ func (h handler) apiCreate(c *gin.Context) {
 // @Success 200 {object} httpapi.List[customer.CustomerView]
 // @Failure 400 {object} httperror.Response "Invalid filter or paging value"
 // @Failure 401 {object} httperror.Response "Missing or invalid credentials"
-// @Failure 403 {object} httperror.Response "Caller may not do this"
+// @Failure 403 {object} httperror.Response "Caller may not do this, the key lacks customers:read or is publishable"
 // @Failure 404 {object} httperror.Response "Not found, or it belongs to another app"
 // @Failure 429 {object} httperror.Response "Rate limit exceeded"
 // @Failure 500 {object} httperror.Response "Internal error"
+// @Failure 502 {object} httperror.Response "The wallet service failed (upstream_error)"
 // @Router /v1/customers [get]
 func (h handler) apiList(c *gin.Context) {
-	h.list(c, true)
+	h.list(c, true, true)
 }
 
 // apiGet returns one of the calling app's customers.
 // @Summary Get a customer
-// @Description Returns one customer of the app. Needs the customers:read scope.
+// @Description Returns one customer of the app with its active wallets, one per chain family (evm, solana); send a wallet's address to trading as account. A customer with no wallet yet has no wallets field. Needs a secret or agent key with the customers:read scope; publishable keys are refused.
 // @Tags customers
 // @Produce json
 // @Security APIKeyAuth
 // @Param customer_id path string true "Customer id"
 // @Success 200 {object} CustomerView
 // @Failure 401 {object} httperror.Response "Missing or invalid credentials"
-// @Failure 403 {object} httperror.Response "Caller may not do this"
+// @Failure 403 {object} httperror.Response "Caller may not do this, the key lacks customers:read or is publishable"
 // @Failure 404 {object} httperror.Response "Not found, or it belongs to another app"
 // @Failure 429 {object} httperror.Response "Rate limit exceeded"
 // @Failure 500 {object} httperror.Response "Internal error"
+// @Failure 502 {object} httperror.Response "The wallet service failed (upstream_error)"
 // @Router /v1/customers/{customer_id} [get]
 func (h handler) apiGet(c *gin.Context) {
-	h.get(c)
+	h.get(c, true)
 }
 
 // apiUpdate changes the tier of one of the calling app's customers.
@@ -89,7 +91,7 @@ func (h handler) apiGet(c *gin.Context) {
 // @Success 200 {object} CustomerView
 // @Failure 400 {object} httperror.Response "Invalid input"
 // @Failure 401 {object} httperror.Response "Missing or invalid credentials"
-// @Failure 403 {object} httperror.Response "Caller may not do this"
+// @Failure 403 {object} httperror.Response "Caller may not do this, or the key is a test key (test_key_read_only)"
 // @Failure 404 {object} httperror.Response "Not found, or it belongs to another app"
 // @Failure 409 {object} httperror.Response "Clashes with the current state"
 // @Failure 422 {object} httperror.Response "Idempotency-Key reused with a different request"
@@ -113,7 +115,7 @@ func (h handler) apiUpdate(c *gin.Context) {
 // @Success 200 {object} CustomerView
 // @Failure 400 {object} httperror.Response "Invalid input"
 // @Failure 401 {object} httperror.Response "Missing or invalid credentials"
-// @Failure 403 {object} httperror.Response "Caller may not do this"
+// @Failure 403 {object} httperror.Response "Caller may not do this, or the key is a test key (test_key_read_only)"
 // @Failure 404 {object} httperror.Response "Not found, or it belongs to another app"
 // @Failure 409 {object} httperror.Response "Clashes with the current state"
 // @Failure 422 {object} httperror.Response "Idempotency-Key reused with a different request"
@@ -135,7 +137,7 @@ func (h handler) apiFreeze(c *gin.Context) {
 // @Success 200 {object} CustomerView
 // @Failure 400 {object} httperror.Response "Invalid input"
 // @Failure 401 {object} httperror.Response "Missing or invalid credentials"
-// @Failure 403 {object} httperror.Response "Caller may not do this"
+// @Failure 403 {object} httperror.Response "Caller may not do this, or the key is a test key (test_key_read_only)"
 // @Failure 404 {object} httperror.Response "Not found, or it belongs to another app"
 // @Failure 409 {object} httperror.Response "Clashes with the current state"
 // @Failure 422 {object} httperror.Response "Idempotency-Key reused with a different request"
@@ -157,7 +159,7 @@ func (h handler) apiUnfreeze(c *gin.Context) {
 // @Success 200 {object} CustomerView
 // @Failure 400 {object} httperror.Response "Invalid input"
 // @Failure 401 {object} httperror.Response "Missing or invalid credentials"
-// @Failure 403 {object} httperror.Response "Caller may not do this"
+// @Failure 403 {object} httperror.Response "Caller may not do this, or the key is a test key (test_key_read_only)"
 // @Failure 404 {object} httperror.Response "Not found, or it belongs to another app"
 // @Failure 409 {object} httperror.Response "Clashes with the current state"
 // @Failure 422 {object} httperror.Response "Idempotency-Key reused with a different request"
@@ -179,7 +181,7 @@ func (h handler) apiClose(c *gin.Context) {
 // @Success 200 {object} CustomerView
 // @Failure 400 {object} httperror.Response "Invalid input"
 // @Failure 401 {object} httperror.Response "Missing or invalid credentials"
-// @Failure 403 {object} httperror.Response "Caller may not do this"
+// @Failure 403 {object} httperror.Response "Caller may not do this, or the key is a test key (test_key_read_only)"
 // @Failure 404 {object} httperror.Response "Not found, or it belongs to another app"
 // @Failure 409 {object} httperror.Response "Clashes with the current state"
 // @Failure 422 {object} httperror.Response "Idempotency-Key reused with a different request"

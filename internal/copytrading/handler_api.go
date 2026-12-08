@@ -1,7 +1,7 @@
 // Handlers for the routes a business's servers call with an API key: register, rename, reprice and withdraw a
 // trader, and start, pause, resume and stop a follow. Each reads the request, calls the service and replies.
-// The trader list shows listed traders only, and a browser (publishable) key is told a trader that is not
-// listed does not exist.
+// The trader list shows listed traders only. Publishable keys hold markets:read alone, so they never reach these
+// routes; should one get through, it is still told a trader that is not listed does not exist.
 
 package copytrading
 
@@ -31,7 +31,7 @@ import (
 // @Success 200 {object} traderResponse "The customer already is a trader"
 // @Failure 400 {object} httperror.Response "Invalid input"
 // @Failure 401 {object} httperror.Response "Missing or invalid API key"
-// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the copy:write scope"
+// @Failure 403 {object} httperror.Response "Not a secret key, a test key (test_key_read_only), or the key lacks the copy:write scope"
 // @Failure 404 {object} httperror.Response "Unknown customer"
 // @Failure 409 {object} httperror.Response "Public name taken, or the customer was delisted as a trader"
 // @Failure 422 {object} httperror.Response "The customer or the fee breaks a rule, or copy trading is not enabled or set up for this app"
@@ -59,7 +59,7 @@ func (h *handler) registerTrader(c *gin.Context) {
 
 // apiListTraders replies with one page of the app's listed traders.
 // @Summary List listed traders
-// @Description Lists the traders of the app that are listed and open to copiers, newest first. Needs the copy:read scope.
+// @Description Lists the traders of the app that are listed and open to copiers, newest first. Needs a secret or agent key with the copy:read scope; publishable keys are refused.
 // @Tags copy trading
 // @Produce json
 // @Security APIKeyAuth
@@ -68,7 +68,7 @@ func (h *handler) registerTrader(c *gin.Context) {
 // @Success 200 {object} httpapi.List[copytrading.traderResponse]
 // @Failure 400 {object} httperror.Response "Invalid page"
 // @Failure 401 {object} httperror.Response "Missing or invalid API key"
-// @Failure 403 {object} httperror.Response "The key lacks the copy:read scope"
+// @Failure 403 {object} httperror.Response "The key lacks the copy:read scope or is publishable"
 // @Failure 429 {object} httperror.Response "Rate limit exceeded"
 // @Failure 500 {object} httperror.Response "Internal error"
 // @Router /v1/copy/traders [get]
@@ -78,15 +78,15 @@ func (h *handler) apiListTraders(c *gin.Context) {
 
 // apiGetTrader replies with one of the app's traders.
 // @Summary Get a trader
-// @Description Returns one trader of the app. A secret key sees a trader in any state; a publishable key only sees listed traders and gets 404 for the rest. Needs the copy:read scope.
+// @Description Returns one trader of the app, in any state. Needs a secret or agent key with the copy:read scope; publishable keys are refused.
 // @Tags copy trading
 // @Produce json
 // @Security APIKeyAuth
 // @Param trader_id path string true "Trader id"
 // @Success 200 {object} traderResponse
 // @Failure 401 {object} httperror.Response "Missing or invalid API key"
-// @Failure 403 {object} httperror.Response "The key lacks the copy:read scope"
-// @Failure 404 {object} httperror.Response "Unknown trader, or not listed and the key is publishable"
+// @Failure 403 {object} httperror.Response "The key lacks the copy:read scope or is publishable"
+// @Failure 404 {object} httperror.Response "Unknown trader"
 // @Failure 429 {object} httperror.Response "Rate limit exceeded"
 // @Failure 500 {object} httperror.Response "Internal error"
 // @Router /v1/copy/traders/{trader_id} [get]
@@ -119,7 +119,7 @@ func (h *handler) keyTrader(ctx context.Context, appID int, id uuid.UUID) (model
 // @Success 200 {object} traderResponse
 // @Failure 400 {object} httperror.Response "Invalid input, or nothing to change"
 // @Failure 401 {object} httperror.Response "Missing or invalid API key"
-// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the copy:write scope"
+// @Failure 403 {object} httperror.Response "Not a secret key, a test key (test_key_read_only), or the key lacks the copy:write scope"
 // @Failure 404 {object} httperror.Response "Unknown trader"
 // @Failure 409 {object} httperror.Response "Public name taken, or the trader is delisted"
 // @Failure 422 {object} httperror.Response "The name or fee breaks a rule, or copy trading is not enabled for this app"
@@ -147,7 +147,7 @@ func (h *handler) updateTrader(c *gin.Context) {
 // @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
 // @Success 200 {object} traderResponse
 // @Failure 401 {object} httperror.Response "Missing or invalid API key"
-// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the copy:write scope"
+// @Failure 403 {object} httperror.Response "Not a secret key, a test key (test_key_read_only), or the key lacks the copy:write scope"
 // @Failure 404 {object} httperror.Response "Unknown trader"
 // @Failure 429 {object} httperror.Response "Rate limit exceeded"
 // @Failure 500 {object} httperror.Response "Internal error"
@@ -171,7 +171,7 @@ func (h *handler) withdrawTrader(c *gin.Context) {
 // @Success 200 {object} followResponse "The copier already follows this trader"
 // @Failure 400 {object} httperror.Response "Invalid input"
 // @Failure 401 {object} httperror.Response "Missing or invalid API key"
-// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the copy:write scope"
+// @Failure 403 {object} httperror.Response "Not a secret key, a test key (test_key_read_only), or the key lacks the copy:write scope"
 // @Failure 404 {object} httperror.Response "Unknown customer or trader"
 // @Failure 422 {object} httperror.Response "The follow breaks a rule, or copy trading is not enabled or set up for this app"
 // @Failure 429 {object} httperror.Response "Rate limit exceeded"
@@ -246,7 +246,7 @@ func (h *handler) apiGetFollow(c *gin.Context) {
 // @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
 // @Success 200 {object} followResponse
 // @Failure 401 {object} httperror.Response "Missing or invalid API key"
-// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the copy:write scope"
+// @Failure 403 {object} httperror.Response "Not a secret key, a test key (test_key_read_only), or the key lacks the copy:write scope"
 // @Failure 404 {object} httperror.Response "Unknown follow"
 // @Failure 409 {object} httperror.Response "The follow is stopped"
 // @Failure 429 {object} httperror.Response "Rate limit exceeded"
@@ -266,7 +266,7 @@ func (h *handler) pauseFollow(c *gin.Context) {
 // @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
 // @Success 200 {object} followResponse
 // @Failure 401 {object} httperror.Response "Missing or invalid API key"
-// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the copy:write scope"
+// @Failure 403 {object} httperror.Response "Not a secret key, a test key (test_key_read_only), or the key lacks the copy:write scope"
 // @Failure 404 {object} httperror.Response "Unknown follow"
 // @Failure 409 {object} httperror.Response "The follow is stopped"
 // @Failure 422 {object} httperror.Response "Copy trading is not enabled for this app"
@@ -290,7 +290,7 @@ func (h *handler) resumeFollow(c *gin.Context) {
 // @Success 200 {object} followResponse
 // @Failure 400 {object} httperror.Response "Invalid input"
 // @Failure 401 {object} httperror.Response "Missing or invalid API key"
-// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the copy:write scope"
+// @Failure 403 {object} httperror.Response "Not a secret key, a test key (test_key_read_only), or the key lacks the copy:write scope"
 // @Failure 404 {object} httperror.Response "Unknown follow"
 // @Failure 422 {object} httperror.Response "Invalid reason code"
 // @Failure 429 {object} httperror.Response "Rate limit exceeded"

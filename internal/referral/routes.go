@@ -1,6 +1,6 @@
 // Wires the referral routes. Console routes sit under an organization's app: settings and custom codes need an
 // admin with a second factor, other code changes an operator with a second factor, and referral decisions an
-// operator. API key routes need a secret key with the referral scopes, and a retry key on writes. Staff get two
+// operator. API key routes need a secret key with the referral scopes, and a live key and a retry key on writes. Staff get two
 // read-only lists behind a live access grant.
 
 package referral
@@ -50,7 +50,7 @@ func registerAPI(h *handler, r gin.IRouter, g *authn.Guards) {
 	reads.GET("/referral-codes/:"+codeParam, h.apiGetCode)
 	reads.GET("/referrals", h.apiListReferrals)
 	reads.GET("/referrals/:"+referralParam, h.apiGetReferral)
-	writes := r.Group("", g.SecretKey(), g.Scope(apikey.ScopeReferralWrite), g.KeyIdempotency())
+	writes := r.Group("", g.SecretWrite(apikey.ScopeReferralWrite)...)
 	writes.POST("/referral-codes/auto", h.autoCode)
 	writes.POST("/referral-codes", h.customCode)
 	writes.POST("/referral-codes/:"+codeParam+"/disable", h.disableCode)

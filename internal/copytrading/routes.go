@@ -1,6 +1,6 @@
 // Wires the copy trading routes onto the shared routers. Console routes sit under an organization's app, with
 // saving settings limited to admins with a second factor and trader decisions to operators. API key routes
-// need the copy read or write scope, a secret key for follows and all writes, and a retry key on writes.
+// need the copy read or write scope, a secret key for follows and all writes, a live key and a retry key on writes.
 // Platform staff get two read-only lists that need a live access grant.
 
 package copytrading
@@ -47,7 +47,7 @@ func registerAPI(h *handler, r gin.IRouter, g *authn.Guards) {
 	private := reads.Group("", g.SecretKey())
 	private.GET("/follows", h.apiListFollows)
 	private.GET("/follows/:"+followParam, h.apiGetFollow)
-	writes := r.Group("/copy", g.SecretKey(), g.Scope(apikey.ScopeCopyWrite), g.KeyIdempotency())
+	writes := r.Group("/copy", g.SecretWrite(apikey.ScopeCopyWrite)...)
 	writes.POST("/traders", h.registerTrader)
 	writes.PATCH("/traders/:"+traderParam, h.updateTrader)
 	writes.POST("/traders/:"+traderParam+"/withdraw", h.withdrawTrader)

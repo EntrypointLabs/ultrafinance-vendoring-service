@@ -130,7 +130,7 @@ func (s *Service) RevokeAPIKey(ctx context.Context, by Caller, id uuid.UUID, req
 	return row, err
 }
 
-// RotateAPIKey replaces a live key with a new one that has the same settings and returns the new key with its token.
+// RotateAPIKey replaces a live key with a new one that has the same settings and returns the new key with its token; a key holding a scope its kind may no longer have is refused, so a new key must be made instead.
 func (s *Service) RotateAPIKey(ctx context.Context, by Caller, id uuid.UUID, req RotateAPIKeyRequest) (model.APIKey, string, error) {
 	grace, err := parseGrace(req.ExpireOldIn)
 	if err != nil {
@@ -145,6 +145,9 @@ func (s *Service) RotateAPIKey(ctx context.Context, by Caller, id uuid.UUID, req
 	err = store.InTx(ctx, s.db, func(ctx context.Context, tx bun.Tx) error {
 		old, err := lockKeyForRotation(ctx, tx, by.AppID, id)
 		if err != nil {
+			return err
+		}
+		if _, err := cleanList("scopes", old.Scopes, oneOf(scopesFor(old.Kind))); err != nil {
 			return err
 		}
 		next, token = mintKey(by.AppID, creator, specOf(old))

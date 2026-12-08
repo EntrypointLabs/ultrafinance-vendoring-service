@@ -320,7 +320,7 @@ func TestAPIKey(t *testing.T) {
 	r := gin.New()
 	g := f.guards
 	api := r.Group("/v1", g.APIKey())
-	api.GET("/read", g.Scope(apikey.ScopeCustomersRead), ok)
+	api.GET("/read", g.Scope(apikey.ScopeMarketsRead), ok)
 	api.POST("/write", g.SecretKey(), g.Scope(apikey.ScopeCustomersWrite), g.KeyIdempotency(), func(c *gin.Context) {
 		hits++
 		c.JSON(http.StatusCreated, gin.H{"hit": hits})

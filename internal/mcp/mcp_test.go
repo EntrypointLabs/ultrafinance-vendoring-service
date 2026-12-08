@@ -1,7 +1,7 @@
 // Tests for the MCP endpoint: each one posts a JSON-RPC message to the handler on a bare router, with no database or
 // API key, and checks the reply for initialize, tools/list, an unknown method and an unknown tool. Also checks a write
-// tool's schema and hints, how tool errors read to an agent, that caller credentials round-trip on a context, and
-// that a settings tool needs a live secret server key.
+// tool's schema and hints, how tool errors read to an agent, that caller credentials round-trip on a context, that
+// a settings tool needs a live secret server key, and that test keys may call read tools but no write tool.
 
 package mcp
 
@@ -14,12 +14,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 )
@@ -150,4 +152,33 @@ func TestSettingTools(t *testing.T) {
 	out, err := tool.Call(context.Background(), model.App{}, Args{"agent_id": uuid.NewString()})
 	require.NoError(t, err)
 	require.Equal(t, "done", out)
+}
+
+// TestTestKeysMayOnlyRead checks a test secret or agent key may call a read tool but every write tool refuses it with test_key_read_only, while a live key passes.
+func TestTestKeysMayOnlyRead(t *testing.T) {
+	keyed := func(kind, keyID string) context.Context {
+		key := model.APIKey{Kind: kind, KeyID: keyID, Scopes: []string{"copy:read", "copy:write", "agents:write"}}
+		return authn.WithKey(context.Background(), authn.KeyCaller{Key: key})
+	}
+	read := Tool{Name: "list_copy_traders", Scope: "copy:read"}
+	write := Tool{Name: "place_order", Scope: "copy:write", Secret: true, Write: true}
+	setting := Setting("pause_all_agents", "Pauses agents.", "agents:write", nil, func(context.Context, model.App, Args) (any, error) { return nil, nil })
+	live := keyed(apikey.KindSecret, "uf_sk_live_abcdefghijklmnop")
+	for _, tool := range []Tool{read, write, setting} {
+		require.NoError(t, allowed(live, tool), tool.Name)
+	}
+	agentID := uuid.New()
+	for _, ctx := range []context.Context{
+		keyed(apikey.KindSecret, "uf_sk_test_abcdefghijklmnop"),
+		authn.WithKey(context.Background(), authn.KeyCaller{Key: model.APIKey{Kind: apikey.KindAgent, KeyID: "uf_ak_test_abcdefghijklmnop", AgentID: &agentID, Scopes: []string{"copy:read", "copy:write"}}}),
+	} {
+		require.NoError(t, allowed(ctx, read))
+		var he *httperror.Error
+		require.ErrorAs(t, allowed(ctx, write), &he)
+		require.Equal(t, http.StatusForbidden, he.Status)
+		require.Equal(t, authn.CodeTestKeyReadOnly, he.Code)
+	}
+	var he *httperror.Error
+	require.ErrorAs(t, allowed(keyed(apikey.KindSecret, "uf_sk_test_abcdefghijklmnop"), setting), &he)
+	require.Equal(t, authn.CodeTestKeyReadOnly, he.Code)
 }

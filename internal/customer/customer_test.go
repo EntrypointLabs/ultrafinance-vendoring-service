@@ -1,12 +1,14 @@
 // End-to-end tests for the customer routes. Each test builds the real router with the real sign-in checks on
 // a fresh Postgres and walks one full flow over HTTP: the API key lifecycle with a reference key rotation, racing
-// creates, wrong callers and other tenants, and console and staff controls.
+// creates, wrong callers and other tenants, console and staff controls, test keys that may only read, customer
+// wallets on API key reads and MCP tools served by a fake wallet service, and publishable keys kept off customers.
 // Database rows, audit events and queued messages are read back directly to prove what was written.
 
 package customer
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -34,10 +36,13 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/config"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/mcp"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/testdb"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/walletapi"
 )
 
 // These are the token audience and issuer names the test server trusts.
@@ -47,7 +52,7 @@ const (
 	testService     = "wallet-test"
 )
 
-// env is a real server on a fresh database, with signers for staff and service tokens.
+// env is a real server on a fresh database, with signers for staff and service tokens and a fake wallet service.
 type env struct {
 	db      *postgres.DB
 	guards  *authn.Guards
@@ -55,6 +60,56 @@ type env struct {
 	secrets config.Secrets
 	staff   *auth.Signer
 	service *auth.Signer
+	wallet  *fakeWallet
+}
+
+// fakeWallet stands in for the wallet service's customer wallet lookup, answering from a fixed list or failing.
+type fakeWallet struct {
+	mu      sync.Mutex
+	wallets []walletapi.CustomerWalletView
+	status  int
+	srv     *httptest.Server
+}
+
+// newFakeWallet starts a fake wallet service that answers the customer wallet lookup.
+func newFakeWallet(t *testing.T) *fakeWallet {
+	t.Helper()
+	f := &fakeWallet{status: http.StatusOK}
+	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+// serve answers the lookup with the known wallets of the customers named in the query, or with the set failure status.
+func (f *fakeWallet) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !strings.HasSuffix(r.URL.Path, "/customer-wallets") || f.status != http.StatusOK {
+		w.WriteHeader(cmp.Or(f.status, http.StatusNotFound))
+		_, _ = w.Write([]byte(`{"error":{"code":"broken","message":"wallet down"}}`))
+		return
+	}
+	items := []walletapi.CustomerWalletView{}
+	for _, wallet := range f.wallets {
+		if slices.Contains(r.URL.Query()["customer_id"], wallet.CustomerID.String()) {
+			items = append(items, wallet)
+		}
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+}
+
+// add gives a customer a wallet on a chain family.
+func (f *fakeWallet) add(customerID, family, address string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.wallets = append(f.wallets, walletapi.CustomerWalletView{CustomerID: uuid.MustParse(customerID), ChainFamily: family, Address: address})
+}
+
+// fail makes every later lookup answer the given status.
+func (f *fakeWallet) fail(status int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.status = status
 }
 
 // tenant is one organization with one app, its owner, a secret API key holding every scope and the app's URL on each surface.
@@ -107,7 +162,7 @@ func newEnv(t *testing.T) *env {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = fetcher.Close() })
 	require.NoError(t, fetcher.FetchOnStartup(context.Background()))
-	e := &env{db: db, staff: staff, service: service}
+	e := &env{db: db, staff: staff, service: service, wallet: newFakeWallet(t)}
 	e.secrets = config.Secrets{CustomerRefKeys: map[int16]string{1: randomKey()}, CustomerRefVersion: 1}
 	e.guards = authn.NewGuards(db.DB, auth.NewVerifier(fetcher), authn.Config{
 		Audience: testAudience, StaffIssuer: testStaffIssuer, MFAWindow: 15 * time.Minute, LastUsedEvery: time.Minute,
@@ -127,29 +182,30 @@ func (e *env) serve(t *testing.T, secrets config.Secrets) *gin.Engine {
 	engine, err := httpapi.NewEngine(zap.NewNop(), httpapi.EngineConfig{})
 	require.NoError(t, err)
 	deps := httpapi.Deps{DB: e.db, Log: zap.NewNop(), Cfg: cfg, Errors: httpapi.NewErrorMapper()}
-	httpapi.Register(engine, deps, e.guards, "{}", Register)
+	wallets := upstream.New("wallet", e.wallet.srv.URL, e.wallet.srv.Client())
+	httpapi.Register(engine, deps, e.guards, "{}", Register(wallets), mcp.Register(Tools(wallets)))
 	return engine
 }
 
-// newTenant creates an organization with a draft app, an owner and a test secret key holding every scope.
+// newTenant creates an organization with a live app, an owner and a live secret key holding every scope.
 func (e *env) newTenant(t *testing.T) tenant {
 	t.Helper()
 	org := testdb.Organization(t, e.db)
 	user := testdb.ConsoleUser(t, e.db)
 	testdb.Member(t, e.db, org, user, authn.RoleOwner)
-	tn := tenant{org: org, app: testdb.App(t, e.db, org), user: user}
+	tn := tenant{org: org, app: testdb.LiveApp(t, e.db, org), user: user}
 	tn.console = "/console/v1/organizations/" + org.PublicID.String() + "/apps/" + tn.app.PublicID.String()
 	tn.admin, tn.internal = "/admin/v1/apps/"+tn.app.PublicID.String()+"/data", "/internal/v1/apps/"+tn.app.PublicID.String()
 	tn.key = e.apiKey(t, tn, apikey.Scopes...)
 	return tn
 }
 
-// apiKey stores a test secret key with the given scopes for the tenant's app and returns its bearer token.
+// apiKey stores a live secret key with the given scopes for the tenant's app and returns its bearer token.
 func (e *env) apiKey(t *testing.T, tn tenant, scopes ...string) string {
 	t.Helper()
 	keySecret := secret.Token(32)
 	key := model.APIKey{
-		AppID: tn.app.AppID, ID: store.NewID(), Kind: apikey.KindSecret, KeyID: "uf_sk_test_" + secret.Token(20),
+		AppID: tn.app.AppID, ID: store.NewID(), Kind: apikey.KindSecret, KeyID: "uf_sk_live_" + secret.Token(20),
 		SecretHash: secret.Hash(keySecret), Label: "test key", Scopes: scopes, CreatedBy: tn.user.ID,
 	}
 	_, err := e.db.NewInsert().Model(&key).Exec(context.Background())
@@ -520,4 +576,128 @@ func convert[R, T any](rows []R, to func(R) T) []T {
 		out = append(out, to(row))
 	}
 	return out
+}
+
+// TestTestKeysMayOnlyRead checks test secret and agent keys read customers but every API key write refuses them with test_key_read_only and changes nothing, while a live key still writes.
+func TestTestKeysMayOnlyRead(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tn := e.newTenant(t)
+	one := "/v1/customers/" + e.customer(t, tn, "user-1")
+	_, testKey := testdb.APIKey(t, e.db, tn.app, apikey.KindSecret, "test", nil, apikey.Scopes...)
+	agent := testdb.Agent(t, e.db, tn.app)
+	_, testAgent := testdb.APIKey(t, e.db, tn.app, apikey.KindAgent, "test", &agent.ID, apikey.Scopes...)
+	writes := []string{"POST /v1/customers", "PATCH " + one, "POST " + one + "/freeze", "POST " + one + "/unfreeze", "POST " + one + "/close", "POST " + one + "/erase"}
+	body := map[string]any{"ref": "user-9", "tier": 5, "reason_code": "x"}
+	for _, token := range []string{testKey, testAgent} {
+		e.want(t, http.StatusOK, http.MethodGet, one, token, nil)
+		for _, route := range writes {
+			method, path, _ := strings.Cut(route, " ")
+			out := e.want(t, http.StatusForbidden, method, path, token, body)
+			require.Equal(t, authn.CodeTestKeyReadOnly, out["error"].(map[string]any)["code"], route)
+		}
+	}
+	out := e.want(t, http.StatusForbidden, http.MethodPut, one+"/risk-state", testKey, map[string]any{"risk_state": "blocked", "reason": "x"})
+	require.Equal(t, authn.CodeTestKeyReadOnly, out["error"].(map[string]any)["code"])
+	require.Equal(t, 1, e.count(t, (*model.Customer)(nil), "app_id = ?", tn.app.AppID))
+	require.Equal(t, []string{actionCreated}, e.auditActions(t, tn))
+	e.want(t, http.StatusOK, http.MethodPost, one+"/freeze", tn.key, map[string]any{"reason_code": "x"})
+}
+
+// callTool calls one MCP tool over HTTP with the given headers and returns its text and whether it is an error.
+func (e *env) callTool(t *testing.T, header http.Header, name string, args map[string]any) (string, bool) {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/v1/mcp", bytes.NewReader(body))
+	req.Header = header.Clone()
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	e.engine.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var reply struct {
+		Result struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			IsError bool `json:"isError"`
+		} `json:"result"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &reply), rec.Body.String())
+	require.Len(t, reply.Result.Content, 1)
+	return reply.Result.Content[0].Text, reply.Result.IsError
+}
+
+// TestWalletsOnAPIKeyReads checks API key reads and the MCP customer tools list each customer's wallets for trading, console reads leave them out, and a wallet failure is not hidden.
+func TestWalletsOnAPIKeyReads(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tn := e.newTenant(t)
+	ann, bob := e.customer(t, tn, "user-1"), e.customer(t, tn, "user-2")
+	e.wallet.add(ann, "evm", "0x52908400098527886e0f7030069857d2e4169ee7")
+	e.wallet.add(ann, "solana", "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T")
+	want := []any{
+		map[string]any{"chain_family": "evm", "address": "0x52908400098527886e0f7030069857d2e4169ee7"},
+		map[string]any{"chain_family": "solana", "address": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T"},
+	}
+
+	require.Equal(t, want, e.want(t, http.StatusOK, http.MethodGet, "/v1/customers/"+ann, tn.key, nil)["wallets"])
+	items := e.want(t, http.StatusOK, http.MethodGet, "/v1/customers", tn.key, nil)["items"].([]any)
+	require.Len(t, items, 2)
+	for _, item := range items {
+		view := item.(map[string]any)
+		if view["id"] == ann {
+			require.Equal(t, want, view["wallets"])
+		} else {
+			require.Equal(t, bob, view["id"])
+			require.NotContains(t, view, "wallets", "a customer without wallets lists none")
+		}
+	}
+	require.NotContains(t, e.want(t, http.StatusOK, http.MethodGet, tn.console+"/customers/"+ann, e.session(t, tn.user), nil), "wallets")
+
+	header := http.Header{"Authorization": {"Bearer " + tn.key}}
+	text, isError := e.callTool(t, header, "get_customer", map[string]any{"customer_id": ann})
+	require.False(t, isError, text)
+	var one CustomerView
+	require.NoError(t, json.Unmarshal([]byte(text), &one))
+	require.Equal(t, []WalletView{{ChainFamily: "evm", Address: "0x52908400098527886e0f7030069857d2e4169ee7"}, {ChainFamily: "solana", Address: "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T"}}, one.Wallets)
+	text, isError = e.callTool(t, header, "list_customers", map[string]any{"ref": "user-1"})
+	require.False(t, isError, text)
+	var page httpapi.List[CustomerView]
+	require.NoError(t, json.Unmarshal([]byte(text), &page))
+	require.Len(t, page.Items, 1)
+	require.Equal(t, one.Wallets, page.Items[0].Wallets)
+
+	e.wallet.fail(http.StatusInternalServerError)
+	e.want(t, http.StatusBadGateway, http.MethodGet, "/v1/customers", tn.key, nil)
+	e.want(t, http.StatusBadGateway, http.MethodGet, "/v1/customers/"+ann, tn.key, nil)
+	e.want(t, http.StatusOK, http.MethodGet, tn.console+"/customers/"+ann, e.session(t, tn.user), nil)
+}
+
+// TestPublishableKeysCannotReadCustomers checks a publishable key is refused on the customer reads and the MCP customer tools even when an old key still carries customers:read.
+func TestPublishableKeysCannotReadCustomers(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tn := e.newTenant(t)
+	ann := e.customer(t, tn, "user-1")
+	key := model.APIKey{
+		AppID: tn.app.AppID, ID: store.NewID(), Kind: apikey.KindPublishable, KeyID: "uf_pk_live_" + secret.Token(20), Label: "old browser key",
+		Scopes: []string{apikey.ScopeCustomersRead, apikey.ScopeCopyRead, apikey.ScopeMarketsRead}, AllowedBundleIDs: []string{"com.example.app"}, CreatedBy: tn.user.ID,
+	}
+	_, err := e.db.NewInsert().Model(&key).Exec(context.Background())
+	require.NoError(t, err)
+	header := http.Header{"Authorization": {"Bearer " + key.KeyID}}
+	header.Set(apikey.BundleIDHeader, "com.example.app")
+	for _, path := range []string{"/v1/customers", "/v1/customers/" + ann} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header = header.Clone()
+		rec := httptest.NewRecorder()
+		e.engine.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusForbidden, rec.Code, "%s: %s", path, rec.Body.String())
+	}
+	for name, args := range map[string]map[string]any{"list_customers": {}, "get_customer": {"customer_id": ann}} {
+		text, isError := e.callTool(t, header, name, args)
+		require.True(t, isError, name)
+		require.Contains(t, text, "customers:read", name)
+	}
 }

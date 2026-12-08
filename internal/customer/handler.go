@@ -17,15 +17,18 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/walletapi"
 )
 
 // customerParam is the URL parameter name that carries the customer id.
 const customerParam = "customer_id"
 
-// handler serves the customer routes for every kind of caller on top of the one shared service.
+// handler serves the customer routes for every kind of caller on top of the one shared service, reading customer wallets through the wallet client.
 type handler struct {
-	d   httpapi.Deps
-	svc *Service
+	d       httpapi.Deps
+	svc     *Service
+	wallets *upstream.Client
 }
 
 // transition is a customer change that needs nothing but the customer's id.
@@ -78,23 +81,56 @@ func (h handler) create(c *gin.Context) {
 	c.JSON(httpapi.CreatedStatus(created), toView(row))
 }
 
-// get replies with one customer.
-func (h handler) get(c *gin.Context) {
+// get replies with one customer, with its wallets when withWallets is set.
+func (h handler) get(c *gin.Context, withWallets bool) {
 	app, id, err := h.target(c, customerParam)
 	if err != nil {
 		h.d.Fail(c, err)
 		return
 	}
-	row, err := h.svc.Get(c.Request.Context(), app, id)
+	view, err := h.one(c.Request.Context(), app, id, withWallets)
 	if err != nil {
 		h.d.Fail(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toView(row))
+	c.JSON(http.StatusOK, view)
 }
 
-// list replies with one page of customers, looking up by the business's reference only where byRef allows it.
-func (h handler) list(c *gin.Context, byRef bool) {
+// one returns one of the app's customers in its reply shape, with its wallets when withWallets is set.
+func (h handler) one(ctx context.Context, app model.App, id uuid.UUID, withWallets bool) (CustomerView, error) {
+	row, err := h.svc.Get(ctx, app, id)
+	if err != nil {
+		return CustomerView{}, err
+	}
+	views := []CustomerView{toView(row)}
+	if withWallets {
+		err = h.addWallets(ctx, app, views)
+	}
+	return views[0], err
+}
+
+// addWallets fills in each customer's active wallets from the wallet service; with no wallet service configured it adds none.
+func (h handler) addWallets(ctx context.Context, app model.App, views []CustomerView) error {
+	ids := make([]uuid.UUID, len(views))
+	for i, v := range views {
+		ids[i] = v.ID
+	}
+	wallets, err := walletapi.CustomerWallets(ctx, h.wallets, app.AppID, ids)
+	if err != nil {
+		return err
+	}
+	byCustomer := map[uuid.UUID][]WalletView{}
+	for _, w := range wallets {
+		byCustomer[w.CustomerID] = append(byCustomer[w.CustomerID], WalletView{ChainFamily: w.ChainFamily, Address: w.Address})
+	}
+	for i := range views {
+		views[i].Wallets = byCustomer[views[i].ID]
+	}
+	return nil
+}
+
+// list replies with one page of customers, looking up by the business's reference only where byRef allows it, with their wallets when withWallets is set.
+func (h handler) list(c *gin.Context, byRef, withWallets bool) {
 	app, err := h.app(c)
 	if err != nil {
 		h.d.Fail(c, err)
@@ -105,7 +141,7 @@ func (h handler) list(c *gin.Context, byRef bool) {
 		h.d.Fail(c, err)
 		return
 	}
-	list, err := h.page(c.Request.Context(), app, filterOf(c, byRef), page)
+	list, err := h.page(c.Request.Context(), app, filterOf(c, byRef), page, withWallets)
 	if err != nil {
 		h.d.Fail(c, err)
 		return
@@ -113,13 +149,17 @@ func (h handler) list(c *gin.Context, byRef bool) {
 	c.JSON(http.StatusOK, list)
 }
 
-// page returns one page of the app's customers that match the filter, in their reply shape.
-func (h handler) page(ctx context.Context, app model.App, f Filter, page store.Page) (httpapi.List[CustomerView], error) {
+// page returns one page of the app's customers that match the filter, in their reply shape, with their wallets when withWallets is set.
+func (h handler) page(ctx context.Context, app model.App, f Filter, page store.Page, withWallets bool) (httpapi.List[CustomerView], error) {
 	rows, err := h.svc.List(ctx, app, f, page)
 	if err != nil {
 		return httpapi.List[CustomerView]{}, err
 	}
-	return httpapi.NewList(rows, page, customerID, toView), nil
+	list := httpapi.NewList(rows, page, customerID, toView)
+	if withWallets {
+		err = h.addWallets(ctx, app, list.Items)
+	}
+	return list, err
 }
 
 // filterOf reads the status, risk state and, where byRef allows it, reference filters of a customer list.

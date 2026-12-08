@@ -1,4 +1,4 @@
-// Package walletapi makes the calls to the wallet's internal routes for one app.
+// Package walletapi makes the calls to the wallet's internal routes for one app, including the customer wallet lookup other packages share.
 package walletapi
 
 import (
@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
+	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
@@ -59,6 +60,19 @@ func (s *service) destinations(ctx context.Context, appID int, query url.Values)
 // rewards reads one page of the app's referral rewards.
 func (s *service) rewards(ctx context.Context, appID int, query url.Values) (httpapi.List[RewardView], error) {
 	return list[RewardView](ctx, s.read, appID, "/referral-rewards", query)
+}
+
+// CustomerWallets reads the active wallets of the given customers of an app, or none when the wallet service is not configured.
+func CustomerWallets(ctx context.Context, c *upstream.Client, appID int, customerIDs []uuid.UUID) ([]CustomerWalletView, error) {
+	if !c.Configured() || len(customerIDs) == 0 {
+		return nil, nil
+	}
+	query := url.Values{}
+	for _, id := range customerIDs {
+		query.Add("customer_id", id.String())
+	}
+	out, err := list[CustomerWalletView](ctx, c, appID, "/customer-wallets", query)
+	return out.Items, err
 }
 
 // treasury reads the app's balances per unit.

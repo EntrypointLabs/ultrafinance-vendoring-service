@@ -38,7 +38,7 @@ const (
 	orgStatusClosed       = "closed"
 	CodeMFARequired       = "mfa_required"
 	CodeServerKeyRequired = "server_key_required"
-	CodeTestKeyReadOnly   = "test_key_read_only"
+	CodeTestKeyReadOnly   = apikey.CodeTestKeyReadOnly
 )
 
 // These are the names of the strict limits on sensitive routes; routes sharing a name share an allowance.
@@ -389,7 +389,7 @@ func (g *Guards) APIKey() gin.HandlerFunc {
 			return
 		}
 		caller := KeyCaller{App: app, Key: key, Method: c.Request.Method, Path: c.FullPath()}
-		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), apiKeyKey{}, caller))
+		c.Request = c.Request.WithContext(WithKey(c.Request.Context(), caller))
 		c.Set(appKey{}, app)
 		c.Next()
 	}
@@ -407,8 +407,13 @@ func (g *Guards) VerifyKey(ctx context.Context, req apikey.Request) (model.App, 
 
 // Scope lets an API key request through only if the key was given the named permission.
 func (g *Guards) Scope(scope string) gin.HandlerFunc {
+	return keyCheck(func(ctx context.Context) *httperror.Error { return RequireScope(ctx, scope) })
+}
+
+// keyCheck turns a check of the request's API key into a guard that stops the request when the check fails.
+func keyCheck(check func(context.Context) *httperror.Error) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if err := RequireScope(c.Request.Context(), scope); err != nil {
+		if err := check(c.Request.Context()); err != nil {
 			deny(c, err)
 			return
 		}
@@ -427,13 +432,7 @@ func RequireScope(ctx context.Context, scope string) *httperror.Error {
 
 // SecretKey lets an API key request through only if the key is a server secret key or an agent credential.
 func (g *Guards) SecretKey() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if err := RequireSecret(c.Request.Context()); err != nil {
-			deny(c, err)
-			return
-		}
-		c.Next()
-	}
+	return keyCheck(RequireSecret)
 }
 
 // RequireSecret returns a forbidden error unless the request's API key is a server secret key or an agent credential.
@@ -447,13 +446,12 @@ func RequireSecret(ctx context.Context) *httperror.Error {
 
 // ServerSecretKey lets an API key request through only if the key is a live secret server key: agent, publishable and test keys are refused, as every settings write needs.
 func (g *Guards) ServerSecretKey() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if err := RequireServerSecret(c.Request.Context()); err != nil {
-			deny(c, err)
-			return
-		}
-		c.Next()
-	}
+	return keyCheck(RequireServerSecret)
+}
+
+// LiveKey lets an API key request through only if the key is a live key; test keys may read but never change anything.
+func (g *Guards) LiveKey() gin.HandlerFunc {
+	return keyCheck(RequireLiveKey)
 }
 
 // KeyRead returns the checks an API key read of the everyday app settings needs: a secret key with the scope.
@@ -466,16 +464,24 @@ func (g *Guards) KeyWrite(scope string) []gin.HandlerFunc {
 	return []gin.HandlerFunc{g.ServerSecretKey(), g.Scope(scope), g.KeyIdempotency()}
 }
 
+// SecretWrite returns the checks an API key write that agents may also make needs: a live secret or agent key with the scope, and a retry key.
+func (g *Guards) SecretWrite(scope string) []gin.HandlerFunc {
+	return []gin.HandlerFunc{g.SecretKey(), g.LiveKey(), g.Scope(scope), g.KeyIdempotency()}
+}
+
 // RequireServerSecret returns a forbidden error unless the request's API key is a live secret key that no agent holds.
 func RequireServerSecret(ctx context.Context) *httperror.Error {
 	caller, ok := KeyFromContext(ctx)
-	switch {
-	case !ok || caller.Key.Kind != apikey.KindSecret || caller.Key.AgentID != nil:
+	if !ok || caller.Key.Kind != apikey.KindSecret || caller.Key.AgentID != nil {
 		return httperror.New(http.StatusForbidden, CodeServerKeyRequired, "a secret server key is required; agent and publishable keys cannot change settings")
-	case KeyMode(caller.Key.KeyID) != ModeLive:
-		return httperror.New(http.StatusForbidden, CodeTestKeyReadOnly, "test keys may read but not change settings")
 	}
-	return nil
+	return RequireLiveKey(ctx)
+}
+
+// RequireLiveKey returns a 403 test_key_read_only error unless the request's API key is a live key.
+func RequireLiveKey(ctx context.Context) *httperror.Error {
+	caller, _ := KeyFromContext(ctx)
+	return apikey.RequireLive(caller.Key.KeyID)
 }
 
 // appByPublicID loads the app named in the URL and answers not found when it does not exist.

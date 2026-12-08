@@ -123,6 +123,14 @@ func App(t *testing.T, db *postgres.DB, org model.Organization) model.App {
 	return app
 }
 
+// LiveApp inserts a live app in an organization and returns it, so live keys may call it.
+func LiveApp(t *testing.T, db *postgres.DB, org model.Organization) model.App {
+	t.Helper()
+	app := model.App{OrganizationID: org.ID, Name: "Test App", Slug: "app-" + suffix(), Status: "live"}
+	insert(t, db, &app)
+	return app
+}
+
 // PlatformUser inserts an active platform staff member with the given role and returns it.
 func PlatformUser(t *testing.T, db *postgres.DB, role string) model.PlatformUser {
 	t.Helper()

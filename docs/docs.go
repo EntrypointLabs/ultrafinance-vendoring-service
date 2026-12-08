@@ -5758,7 +5758,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Makes a secret, publishable or agent key. The token in the reply (\"key_id.secret\", or just the key id for a publishable key) is shown only this once. Needs the admin role and a recent second factor check. Retry safely with the same Idempotency-Key.",
+                "description": "Makes a secret, publishable or agent key. A publishable key may hold markets:read alone; any other scope answers 422. The token in the reply (\"key_id.secret\", or just the key id for a publishable key) is shown only this once. Needs the admin role and a recent second factor check. Retry safely with the same Idempotency-Key.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5998,7 +5998,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Makes a new key with the same settings and returns its token once. The old key is revoked at once, or keeps working for expire_old_in (at most 168h) when that is given. Needs the admin role and a recent second factor check. Retry safely with the same Idempotency-Key; rotating an already rotated key with a new Idempotency-Key answers 409 and names the successor.",
+                "description": "Makes a new key with the same settings and returns its token once. The old key is revoked at once, or keeps working for expire_old_in (at most 168h) when that is given. Needs the admin role and a recent second factor check. Retry safely with the same Idempotency-Key; rotating an already rotated key with a new Idempotency-Key answers 409 and names the successor. A key holding a scope its kind may no longer have (a publishable key may hold markets:read alone) answers 422; make a new key instead.",
                 "consumes": [
                     "application/json"
                 ],
@@ -15378,7 +15378,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Not a secret key, or the key lacks the copy:write scope",
+                        "description": "Not a secret key, a test key (test_key_read_only), or the key lacks the copy:write scope",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -15519,7 +15519,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Not a secret key, or the key lacks the copy:write scope",
+                        "description": "Not a secret key, a test key (test_key_read_only), or the key lacks the copy:write scope",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -15596,7 +15596,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Not a secret key, or the key lacks the copy:write scope",
+                        "description": "Not a secret key, a test key (test_key_read_only), or the key lacks the copy:write scope",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -15697,7 +15697,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Not a secret key, or the key lacks the copy:write scope",
+                        "description": "Not a secret key, a test key (test_key_read_only), or the key lacks the copy:write scope",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -15964,7 +15964,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Lists the traders of the app that are listed and open to copiers, newest first. Needs the copy:read scope.",
+                "description": "Lists the traders of the app that are listed and open to copiers, newest first. Needs a secret or agent key with the copy:read scope; publishable keys are refused.",
                 "produces": [
                     "application/json"
                 ],
@@ -16006,7 +16006,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "The key lacks the copy:read scope",
+                        "description": "The key lacks the copy:read scope or is publishable",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -16086,7 +16086,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Not a secret key, or the key lacks the copy:write scope",
+                        "description": "Not a secret key, a test key (test_key_read_only), or the key lacks the copy:write scope",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -16131,7 +16131,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Returns one trader of the app. A secret key sees a trader in any state; a publishable key only sees listed traders and gets 404 for the rest. Needs the copy:read scope.",
+                "description": "Returns one trader of the app, in any state. Needs a secret or agent key with the copy:read scope; publishable keys are refused.",
                 "produces": [
                     "application/json"
                 ],
@@ -16162,13 +16162,13 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "The key lacks the copy:read scope",
+                        "description": "The key lacks the copy:read scope or is publishable",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
                     },
                     "404": {
-                        "description": "Unknown trader, or not listed and the key is publishable",
+                        "description": "Unknown trader",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -16249,7 +16249,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Not a secret key, or the key lacks the copy:write scope",
+                        "description": "Not a secret key, a test key (test_key_read_only), or the key lacks the copy:write scope",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -16747,7 +16747,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Not a secret key, or the key lacks the copy:write scope",
+                        "description": "Not a secret key, a test key (test_key_read_only), or the key lacks the copy:write scope",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -16780,7 +16780,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Pages through the app's customers, newest first. With ref it returns only the customers registered under that exact reference. Needs the customers:read scope.",
+                "description": "Pages through the app's customers, newest first. With ref it returns only the customers registered under that exact reference. Each customer lists its active wallets, one per chain family (evm, solana); send a wallet's address to trading as account. A customer with no wallet yet has no wallets field. Needs a secret or agent key with the customers:read scope; publishable keys are refused.",
                 "produces": [
                     "application/json"
                 ],
@@ -16850,7 +16850,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Caller may not do this",
+                        "description": "Caller may not do this, the key lacks customers:read or is publishable",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -16869,6 +16869,12 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet service failed (upstream_error)",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -16936,7 +16942,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Caller may not do this",
+                        "description": "Caller may not do this, or the key is a test key (test_key_read_only)",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -16981,7 +16987,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Returns one customer of the app. Needs the customers:read scope.",
+                "description": "Returns one customer of the app with its active wallets, one per chain family (evm, solana); send a wallet's address to trading as account. A customer with no wallet yet has no wallets field. Needs a secret or agent key with the customers:read scope; publishable keys are refused.",
                 "produces": [
                     "application/json"
                 ],
@@ -17012,7 +17018,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Caller may not do this",
+                        "description": "Caller may not do this, the key lacks customers:read or is publishable",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -17031,6 +17037,12 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet service failed (upstream_error)",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -17099,7 +17111,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Caller may not do this",
+                        "description": "Caller may not do this, or the key is a test key (test_key_read_only)",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -17188,7 +17200,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Caller may not do this",
+                        "description": "Caller may not do this, or the key is a test key (test_key_read_only)",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -17277,7 +17289,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Caller may not do this",
+                        "description": "Caller may not do this, or the key is a test key (test_key_read_only)",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -17378,7 +17390,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Caller may not do this",
+                        "description": "Caller may not do this, or the key is a test key (test_key_read_only)",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -17562,7 +17574,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Caller may not do this",
+                        "description": "Caller may not do this, or the key is a test key (test_key_read_only)",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -18556,7 +18568,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Not a secret key, or the key lacks the referral:write scope",
+                        "description": "Not a secret key, a test key (test_key_read_only), or the key lacks the referral:write scope",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -18656,7 +18668,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Not a secret key, or the key lacks the referral:write scope",
+                        "description": "Not a secret key, a test key (test_key_read_only), or the key lacks the referral:write scope",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -18797,7 +18809,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Not a secret key, or the key lacks the referral:write scope",
+                        "description": "Not a secret key, a test key (test_key_read_only), or the key lacks the referral:write scope",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -18874,7 +18886,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Not a secret key, or the key lacks the referral:write scope",
+                        "description": "Not a secret key, a test key (test_key_read_only), or the key lacks the referral:write scope",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -19286,7 +19298,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Not a secret key, or the key lacks the referral:write scope",
+                        "description": "Not a secret key, a test key (test_key_read_only), or the key lacks the referral:write scope",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -19528,7 +19540,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Not a secret key, or the key lacks the referral:write scope",
+                        "description": "Not a secret key, a test key (test_key_read_only), or the key lacks the referral:write scope",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -22294,6 +22306,12 @@ const docTemplate = `{
                 },
                 "updated_at": {
                     "type": "string"
+                },
+                "wallets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/customer.WalletView"
+                    }
                 }
             }
         },
@@ -22340,6 +22358,19 @@ const docTemplate = `{
                     "type": "integer",
                     "maximum": 9,
                     "minimum": 0
+                }
+            }
+        },
+        "customer.WalletView": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string",
+                    "example": "0x52908400098527886e0f7030069857d2e4169ee7"
+                },
+                "chain_family": {
+                    "type": "string",
+                    "example": "evm"
                 }
             }
         },

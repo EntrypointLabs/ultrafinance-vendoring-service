@@ -1,5 +1,6 @@
 // Defines the JSON bodies this package accepts and the reply it sends. A customer reply never carries the
-// business's reference. The helper functions copy database rows into these shapes.
+// business's reference; an API key read also lists the customer's wallets. The helper functions copy database rows
+// into these shapes.
 
 package customer
 
@@ -42,17 +43,24 @@ type Filter struct {
 
 // CustomerView is a customer as shown to callers; it never carries the business's reference.
 type CustomerView struct {
-	ID               uuid.UUID  `json:"id"`
-	Status           string     `json:"status"`
-	RiskState        string     `json:"risk_state"`
-	Tier             int16      `json:"tier"`
-	FirstSeenAt      time.Time  `json:"first_seen_at"`
-	FrozenAt         *time.Time `json:"frozen_at"`
-	FrozenReasonCode *string    `json:"frozen_reason_code"`
-	ClosedAt         *time.Time `json:"closed_at"`
-	ErasedAt         *time.Time `json:"erased_at"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
+	ID               uuid.UUID    `json:"id"`
+	Status           string       `json:"status"`
+	RiskState        string       `json:"risk_state"`
+	Tier             int16        `json:"tier"`
+	FirstSeenAt      time.Time    `json:"first_seen_at"`
+	FrozenAt         *time.Time   `json:"frozen_at"`
+	FrozenReasonCode *string      `json:"frozen_reason_code"`
+	ClosedAt         *time.Time   `json:"closed_at"`
+	ErasedAt         *time.Time   `json:"erased_at"`
+	CreatedAt        time.Time    `json:"created_at"`
+	UpdatedAt        time.Time    `json:"updated_at"`
+	Wallets          []WalletView `json:"wallets,omitempty"`
+}
+
+// WalletView is one of a customer's active wallets: its chain family (evm or solana) and the address to send to trading as account.
+type WalletView struct {
+	ChainFamily string `json:"chain_family" example:"evm"`
+	Address     string `json:"address" example:"0x52908400098527886e0f7030069857d2e4169ee7"`
 }
 
 // toView turns a customer row into the shape shown to callers.

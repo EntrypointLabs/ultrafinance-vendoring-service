@@ -31,7 +31,7 @@ import (
 // @Failure 500 {object} httperror.Response "Internal error"
 // @Router /console/v1/organizations/{org_id}/apps/{app_id}/customers [get]
 func (h handler) consoleList(c *gin.Context) {
-	h.list(c, false)
+	h.list(c, false, false)
 }
 
 // consoleGet returns one customer for console users.
@@ -51,7 +51,7 @@ func (h handler) consoleList(c *gin.Context) {
 // @Failure 500 {object} httperror.Response "Internal error"
 // @Router /console/v1/organizations/{org_id}/apps/{app_id}/customers/{customer_id} [get]
 func (h handler) consoleGet(c *gin.Context) {
-	h.get(c)
+	h.get(c, false)
 }
 
 // consoleFreeze freezes a customer on behalf of console users.
