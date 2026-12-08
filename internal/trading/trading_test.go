@@ -278,7 +278,7 @@ func TestRoutingRefusalsReachTheAgent(t *testing.T) {
 		require.Equal(t, http.StatusAccepted, status, name)
 		require.Equal(t, middleware.CodeOutcomeUnknown, code, name)
 		require.ErrorContains(t, err, "order submitted but not confirmed", name)
-		require.ErrorContains(t, err, "before you retry", name)
+		require.ErrorContains(t, err, "then retry with a new idempotency_key", name)
 	}
 
 	fake.mu.Lock()

@@ -347,7 +347,7 @@ func outcomeUnknown(msg string) error {
 	if msg == "" {
 		msg = "the venue received the request but the result is unclear"
 	}
-	return httperror.New(http.StatusAccepted, middleware.CodeOutcomeUnknown, msg+"; check open orders, fills or the account before you retry, and retry only with the same idempotency_key")
+	return httperror.New(http.StatusAccepted, middleware.CodeOutcomeUnknown, msg+"; check open orders, fills or the account first, then retry with a new idempotency_key only if the order is not there")
 }
 
 // venueOf reads the venue argument and refuses one routing does not serve.
