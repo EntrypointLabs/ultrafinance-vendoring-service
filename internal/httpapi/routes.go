@@ -1,5 +1,6 @@
-// One router per kind of caller, handed to each module. Every group runs a rate limit by address, the lockout (not
-// KeyCheck or MCP, whose 401s are a key another service passed on or an MCP client's sign-in probe), a timeout and a
+// One router per kind of caller, handed to each module. Every group runs a rate limit by address (MCP limits by token
+// instead, and by address only without one), the lockout (not KeyCheck or MCP, whose 401s are a key another service
+// passed on or an MCP client's sign-in probe), a timeout and a
 // body limit, then its sign-in guard and a rate limit by caller; narrower groups add seat, app and staff checks, and
 // Deps hooks run first on /v1. Also serves health, probes, the API reference and, when signing tokens, its public keys.
 
@@ -93,7 +94,7 @@ func Register(r gin.IRouter, d Deps, g *authn.Guards, spec string, modules ...Mo
 	admin.Use(g.Staff()...)
 	admin.Use(limit)
 
-	mcp := []gin.HandlerFunc{g.RateLimit(), Timeout(d.Cfg.Server.RequestTimeout), BodyLimit(d.Cfg.Server.MaxBodyBytes), g.MCP(d.MCPTokens, d.Cfg.MCP.OAuthIssuer+ResourceMetadataPath), limit}
+	mcp := []gin.HandlerFunc{g.MCPRateLimit(), Timeout(d.Cfg.Server.RequestTimeout), BodyLimit(d.Cfg.Server.MaxBodyBytes), g.MCP(d.MCPTokens, d.Cfg.MCP.OAuthIssuer+ResourceMetadataPath), limit}
 	routes := Routes{
 		Public:    r.Group("", common...),
 		Open:      console,

@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -465,4 +466,27 @@ func TestStaffGrantAndService(t *testing.T) {
 	require.Equal(t, http.StatusOK, call(t, r, http.MethodPost, "/internal", write).Code)
 	require.Equal(t, http.StatusForbidden, call(t, r, http.MethodPost, "/internal", token(admin)).Code)
 	require.Equal(t, http.StatusForbidden, call(t, r, http.MethodGet, "/admin/me", write).Code)
+}
+
+// TestMCPRateLimitByToken checks MCP requests without a token share their address's limit while each key and access token has its own, so connector users behind one address do not throttle each other.
+func TestMCPRateLimitByToken(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	guards := authn.NewGuards(testdb.New(t).DB, nil, authn.Config{RateLimitRPS: 0.001, RateLimitBurst: 2})
+	r := gin.New()
+	r.POST("/v1/mcp", guards.MCPRateLimit(), ok)
+
+	for range 2 {
+		require.Equal(t, http.StatusOK, call(t, r, http.MethodPost, "/v1/mcp", "").Code)
+	}
+	require.Equal(t, http.StatusTooManyRequests, call(t, r, http.MethodPost, "/v1/mcp", "").Code, "requests without a token share the address limit")
+
+	for i := range 5 {
+		key := fmt.Sprintf("uf_key_%d.secret", i)
+		require.Equal(t, http.StatusOK, call(t, r, http.MethodPost, "/v1/mcp", key).Code, "each key has its own limit")
+	}
+	for range 2 {
+		require.Equal(t, http.StatusOK, call(t, r, http.MethodPost, "/v1/mcp", "ufmcp_access_token_a").Code)
+	}
+	require.Equal(t, http.StatusTooManyRequests, call(t, r, http.MethodPost, "/v1/mcp", "ufmcp_access_token_a").Code)
+	require.Equal(t, http.StatusOK, call(t, r, http.MethodPost, "/v1/mcp", "ufmcp_access_token_b").Code)
 }

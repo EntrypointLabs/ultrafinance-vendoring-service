@@ -6,7 +6,9 @@ package authn
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"slices"
@@ -93,6 +95,26 @@ func NewGuards(db *bun.DB, verifier *auth.Verifier, cfg Config) *Guards {
 // RateLimit limits how fast one caller, or one address when nobody is signed in yet, may send requests, shared by every replica through the rate store.
 func (g *Guards) RateLimit() gin.HandlerFunc {
 	return g.shield.Limit("api", g.cfg.RateLimitRPS, g.cfg.RateLimitBurst, callerKey)
+}
+
+// MCPRateLimit limits MCP requests before sign-in: one without a bearer token by its address, and one with a token by
+// that token's API key id, or the token itself for an MCP access token, so connector users who share an address do not
+// throttle each other. Signed-in requests are then limited per caller by RateLimit.
+func (g *Guards) MCPRateLimit() gin.HandlerFunc {
+	return g.shield.Limit("mcp", g.cfg.RateLimitRPS, g.cfg.RateLimitBurst, mcpCallerKey)
+}
+
+// mcpCallerKey names an MCP request before sign-in: its API key id, a digest of its access token, or its address when it has no token.
+func mcpCallerKey(c *gin.Context) string {
+	token, ok := auth.ExtractBearer(c.Request)
+	if !ok {
+		return "ip:" + c.ClientIP()
+	}
+	if keyID, ok := apikey.KeyIDOf(token); ok {
+		return "key:" + keyID
+	}
+	sum := sha256.Sum256([]byte(token))
+	return "token:" + hex.EncodeToString(sum[:16])
 }
 
 // Lockout refuses addresses and API keys with too many recent failed sign-ins and counts every 401 against them.
