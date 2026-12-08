@@ -109,7 +109,7 @@ func (h handler) one(ctx context.Context, app model.App, id uuid.UUID, withWalle
 	return views[0], err
 }
 
-// addWallets fills in each customer's active wallets from the wallet service; with no wallet service configured it adds none.
+// addWallets fills in each customer's active wallets from the wallet service, an empty list for a customer with none yet.
 func (h handler) addWallets(ctx context.Context, app model.App, views []CustomerView) error {
 	ids := make([]uuid.UUID, len(views))
 	for i, v := range views {
@@ -124,7 +124,11 @@ func (h handler) addWallets(ctx context.Context, app model.App, views []Customer
 		byCustomer[w.CustomerID] = append(byCustomer[w.CustomerID], WalletView{ChainFamily: w.ChainFamily, Address: w.Address})
 	}
 	for i := range views {
-		views[i].Wallets = byCustomer[views[i].ID]
+		ws := byCustomer[views[i].ID]
+		if ws == nil {
+			ws = []WalletView{}
+		}
+		views[i].Wallets = &ws
 	}
 	return nil
 }

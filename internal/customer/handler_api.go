@@ -37,7 +37,7 @@ func (h handler) apiCreate(c *gin.Context) {
 
 // apiList lists the calling app's customers, or looks one up by the business's reference.
 // @Summary List customers
-// @Description Pages through the app's customers, newest first. With ref it returns only the customers registered under that exact reference. Each customer lists its active wallets, one per chain family (evm, solana); send a wallet's address to trading as account. A customer with no wallet yet has no wallets field. Needs a secret or agent key with the customers:read scope; publishable keys are refused.
+// @Description Pages through the app's customers, newest first. With ref it returns only the customers registered under that exact reference. Each customer lists its active wallets, one per chain family (evm, solana); send a wallet's address to trading as account. A customer with no wallet yet lists an empty wallets array; a wallet is created on the first allocation. Needs a secret or agent key with the customers:read scope; publishable keys are refused.
 // @Tags customers
 // @Produce json
 // @Security APIKeyAuth
@@ -61,7 +61,7 @@ func (h handler) apiList(c *gin.Context) {
 
 // apiGet returns one of the calling app's customers.
 // @Summary Get a customer
-// @Description Returns one customer of the app with its active wallets, one per chain family (evm, solana); send a wallet's address to trading as account. A customer with no wallet yet has no wallets field. Needs a secret or agent key with the customers:read scope; publishable keys are refused.
+// @Description Returns one customer of the app with its active wallets, one per chain family (evm, solana); send a wallet's address to trading as account. A customer with no wallet yet lists an empty wallets array; a wallet is created on the first allocation. Needs a secret or agent key with the customers:read scope; publishable keys are refused.
 // @Tags customers
 // @Produce json
 // @Security APIKeyAuth

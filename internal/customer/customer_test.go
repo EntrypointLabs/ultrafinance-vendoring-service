@@ -650,7 +650,7 @@ func TestWalletsOnAPIKeyReads(t *testing.T) {
 			require.Equal(t, want, view["wallets"])
 		} else {
 			require.Equal(t, bob, view["id"])
-			require.NotContains(t, view, "wallets", "a customer without wallets lists none")
+			require.Equal(t, []any{}, view["wallets"], "a customer without wallets lists an empty list")
 		}
 	}
 	require.NotContains(t, e.want(t, http.StatusOK, http.MethodGet, tn.console+"/customers/"+ann, e.session(t, tn.user), nil), "wallets")
@@ -660,7 +660,7 @@ func TestWalletsOnAPIKeyReads(t *testing.T) {
 	require.False(t, isError, text)
 	var one CustomerView
 	require.NoError(t, json.Unmarshal([]byte(text), &one))
-	require.Equal(t, []WalletView{{ChainFamily: "evm", Address: "0x52908400098527886e0f7030069857d2e4169ee7"}, {ChainFamily: "solana", Address: "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T"}}, one.Wallets)
+	require.Equal(t, []WalletView{{ChainFamily: "evm", Address: "0x52908400098527886e0f7030069857d2e4169ee7"}, {ChainFamily: "solana", Address: "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T"}}, *one.Wallets)
 	text, isError = e.callTool(t, header, "list_customers", map[string]any{"ref": "user-1"})
 	require.False(t, isError, text)
 	var page httpapi.List[CustomerView]

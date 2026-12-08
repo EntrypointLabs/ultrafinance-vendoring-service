@@ -16780,7 +16780,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Pages through the app's customers, newest first. With ref it returns only the customers registered under that exact reference. Each customer lists its active wallets, one per chain family (evm, solana); send a wallet's address to trading as account. A customer with no wallet yet has no wallets field. Needs a secret or agent key with the customers:read scope; publishable keys are refused.",
+                "description": "Pages through the app's customers, newest first. With ref it returns only the customers registered under that exact reference. Each customer lists its active wallets, one per chain family (evm, solana); send a wallet's address to trading as account. A customer with no wallet yet lists an empty wallets array; a wallet is created on the first allocation. Needs a secret or agent key with the customers:read scope; publishable keys are refused.",
                 "produces": [
                     "application/json"
                 ],
@@ -16987,7 +16987,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Returns one customer of the app with its active wallets, one per chain family (evm, solana); send a wallet's address to trading as account. A customer with no wallet yet has no wallets field. Needs a secret or agent key with the customers:read scope; publishable keys are refused.",
+                "description": "Returns one customer of the app with its active wallets, one per chain family (evm, solana); send a wallet's address to trading as account. A customer with no wallet yet lists an empty wallets array; a wallet is created on the first allocation. Needs a secret or agent key with the customers:read scope; publishable keys are refused.",
                 "produces": [
                     "application/json"
                 ],

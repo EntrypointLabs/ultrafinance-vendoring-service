@@ -43,18 +43,18 @@ type Filter struct {
 
 // CustomerView is a customer as shown to callers; it never carries the business's reference.
 type CustomerView struct {
-	ID               uuid.UUID    `json:"id"`
-	Status           string       `json:"status"`
-	RiskState        string       `json:"risk_state"`
-	Tier             int16        `json:"tier"`
-	FirstSeenAt      time.Time    `json:"first_seen_at"`
-	FrozenAt         *time.Time   `json:"frozen_at"`
-	FrozenReasonCode *string      `json:"frozen_reason_code"`
-	ClosedAt         *time.Time   `json:"closed_at"`
-	ErasedAt         *time.Time   `json:"erased_at"`
-	CreatedAt        time.Time    `json:"created_at"`
-	UpdatedAt        time.Time    `json:"updated_at"`
-	Wallets          []WalletView `json:"wallets,omitempty"`
+	ID               uuid.UUID     `json:"id"`
+	Status           string        `json:"status"`
+	RiskState        string        `json:"risk_state"`
+	Tier             int16         `json:"tier"`
+	FirstSeenAt      time.Time     `json:"first_seen_at"`
+	FrozenAt         *time.Time    `json:"frozen_at"`
+	FrozenReasonCode *string       `json:"frozen_reason_code"`
+	ClosedAt         *time.Time    `json:"closed_at"`
+	ErasedAt         *time.Time    `json:"erased_at"`
+	CreatedAt        time.Time     `json:"created_at"`
+	UpdatedAt        time.Time     `json:"updated_at"`
+	Wallets          *[]WalletView `json:"wallets,omitempty"`
 }
 
 // WalletView is one of a customer's active wallets: its chain family (evm or solana) and the address to send to trading as account.
