@@ -912,6 +912,50 @@ func TestVerifyAPIKeyForAnotherService(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, s.verify(t, service, VerifyAPIKeyRequest{Token: web.Token, IP: "nowhere"}).Code)
 }
 
+// TestVerifyAgentKeySpendLimit checks the internal key check returns an agent key's agent and its daily spend limit, follows limit changes, leaves both out for other keys and refuses a paused agent's key.
+func TestVerifyAgentKeySpendLimit(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	admin := s.signIn(t, s.a, authn.RoleAdmin, true)
+	service, err := s.service.ServiceTokenWithScopes(testAudience, httpapi.ScopeInternalRead)
+	require.NoError(t, err)
+	agentsPath := base(s.a) + "/agents"
+	agent := fetch[AgentResponse](t, s, call{method: http.MethodPost, path: agentsPath, token: admin, retry: "limit-agent", body: map[string]any{"name": "Trader", "spend_limit_usd_day": "250.50"}}, http.StatusCreated)
+	agentPath := agentsPath + "/" + agent.ID.String()
+	bot := s.mint(t, admin, CreateAPIKeyRequest{Kind: apikey.KindAgent, Mode: ModeTest, Label: "bot", Scopes: []string{apikey.ScopeTradingWrite}, AgentID: &agent.ID})
+	check := func() VerifiedAPIKeyResponse {
+		return fetch[VerifiedAPIKeyResponse](t, s, call{method: http.MethodPost, path: verifyPath, token: service, body: VerifyAPIKeyRequest{Token: bot.Token, IP: "203.0.113.7"}}, http.StatusOK)
+	}
+
+	got := check()
+	require.Equal(t, apikey.KindAgent, got.Kind)
+	require.Equal(t, &agent.ID, got.AgentID)
+	require.NotNil(t, got.AgentSpendLimitUSDDay)
+	require.Equal(t, "250.50", *got.AgentSpendLimitUSDDay)
+
+	for _, limit := range []any{"0", nil} {
+		fetch[AgentResponse](t, s, call{method: http.MethodPatch, path: agentPath, token: admin, body: map[string]any{"spend_limit_usd_day": limit}}, http.StatusOK)
+		got = check()
+		require.Equal(t, &agent.ID, got.AgentID)
+		if limit == nil {
+			require.Nil(t, got.AgentSpendLimitUSDDay, "no limit leaves the field out")
+		} else {
+			require.NotNil(t, got.AgentSpendLimitUSDDay)
+			require.Equal(t, "0.00", *got.AgentSpendLimitUSDDay, "a zero limit is a limit, not its absence")
+		}
+	}
+
+	server := s.mint(t, admin, secretKey())
+	plain := fetch[VerifiedAPIKeyResponse](t, s, call{method: http.MethodPost, path: verifyPath, token: service, body: VerifyAPIKeyRequest{Token: server.Token, IP: "203.0.113.7"}}, http.StatusOK)
+	require.Nil(t, plain.AgentID)
+	require.Nil(t, plain.AgentSpendLimitUSDDay)
+
+	fetch[AgentResponse](t, s, call{method: http.MethodPost, path: agentPath + "/pause", token: admin}, http.StatusOK)
+	paused := s.verify(t, service, VerifyAPIKeyRequest{Token: bot.Token, IP: "203.0.113.7"})
+	require.Equal(t, http.StatusUnauthorized, paused.Code)
+	require.Equal(t, CodeInvalidAPIKey, errorCode(t, paused))
+}
+
 // TestTradingScopesOnNewKeys checks secret keys may hold the market and trading scopes while publishable keys may only hold markets:read.
 func TestTradingScopesOnNewKeys(t *testing.T) {
 	t.Parallel()

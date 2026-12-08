@@ -154,25 +154,29 @@ type VerifyAPIKeyRequest struct {
 	BundleID string `json:"bundle_id" binding:"max=155" example:""`
 }
 
-// VerifiedAPIKeyResponse is a key another service may accept: its id, its app, its kind, live or test mode and its permissions.
+// VerifiedAPIKeyResponse is a key another service may accept: its id, its app, its kind, live or test mode, its permissions and, for an agent key, its agent and that agent's daily spend limit in USD, left out when the agent has none.
 type VerifiedAPIKeyResponse struct {
-	KeyID       string    `json:"key_id" example:"uf_sk_live_abc"`
-	AppID       int       `json:"app_id" example:"12"`
-	AppPublicID uuid.UUID `json:"app_public_id"`
-	Kind        string    `json:"kind" enums:"secret,publishable,agent"`
-	Mode        string    `json:"mode" enums:"live,test"`
-	Scopes      []string  `json:"scopes"`
+	KeyID                 string     `json:"key_id" example:"uf_sk_live_abc"`
+	AppID                 int        `json:"app_id" example:"12"`
+	AppPublicID           uuid.UUID  `json:"app_public_id"`
+	Kind                  string     `json:"kind" enums:"secret,publishable,agent"`
+	Mode                  string     `json:"mode" enums:"live,test"`
+	Scopes                []string   `json:"scopes"`
+	AgentID               *uuid.UUID `json:"agent_id,omitempty"`
+	AgentSpendLimitUSDDay *string    `json:"agent_spend_limit_usd_day,omitempty" example:"250.00"`
 }
 
 // newVerifiedAPIKeyResponse shows a verified key and its app to the service that asked.
 func newVerifiedAPIKeyResponse(app model.App, key model.APIKey) VerifiedAPIKeyResponse {
 	return VerifiedAPIKeyResponse{
-		KeyID:       key.KeyID,
-		AppID:       app.AppID,
-		AppPublicID: app.PublicID,
-		Kind:        key.Kind,
-		Mode:        authn.KeyMode(key.KeyID),
-		Scopes:      listOrEmpty(key.Scopes),
+		KeyID:                 key.KeyID,
+		AppID:                 app.AppID,
+		AppPublicID:           app.PublicID,
+		Kind:                  key.Kind,
+		Mode:                  authn.KeyMode(key.KeyID),
+		Scopes:                listOrEmpty(key.Scopes),
+		AgentID:               key.AgentID,
+		AgentSpendLimitUSDDay: key.AgentSpendLimitUSDDay,
 	}
 }
 

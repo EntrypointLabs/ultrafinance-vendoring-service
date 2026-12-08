@@ -15165,7 +15165,7 @@ const docTemplate = `{
                         "ServiceAuth": []
                     }
                 ],
-                "description": "Checks an API key another service's caller presented, exactly as the /v1 key guard does: the secret, expiry, revocation, the app accepting the key, an agent key's agent being active, and the caller's address (secret and agent keys) or website or mobile app (publishable keys). Records the key's last use. Needs a service token with the vendoring:read scope. Read-only, so no Idempotency-Key. Failed checks here never lock the calling service out.",
+                "description": "Checks an API key another service's caller presented, exactly as the /v1 key guard does: the secret, expiry, revocation, the app accepting the key, an agent key's agent being active, and the caller's address (secret and agent keys) or website or mobile app (publishable keys). An agent key also returns its agent_id and the agent's daily spend limit in USD, agent_spend_limit_usd_day, which is left out when the agent has no limit. Records the key's last use. Needs a service token with the vendoring:read scope. Read-only, so no Idempotency-Key. Failed checks here never lock the calling service out.",
                 "consumes": [
                     "application/json"
                 ],
@@ -23354,6 +23354,13 @@ const docTemplate = `{
         "credential.VerifiedAPIKeyResponse": {
             "type": "object",
             "properties": {
+                "agent_id": {
+                    "type": "string"
+                },
+                "agent_spend_limit_usd_day": {
+                    "type": "string",
+                    "example": "250.00"
+                },
                 "app_id": {
                     "type": "integer",
                     "example": 12
