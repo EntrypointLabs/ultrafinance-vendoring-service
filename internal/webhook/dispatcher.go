@@ -1,9 +1,7 @@
-// Claims due outbox rows under a lease, hands each to the webhook or the email sender by topic, and finishes
-// the row only while the lease is still ours: done when every target was reached, otherwise offered again
-// after a growing wait, and given up after the last allowed attempt. The lease is renewed before each row and
-// each send, so a long batch never outlives it; on shutdown the current row is recorded and finished, and rows
-// not yet started are handed back.
-
+// Package webhook claims due outbox rows under a lease, hands each to the webhook or email sender by topic, and finishes
+// the row only while it still holds the lease: done when every target was reached, otherwise retried after a growing
+// wait and given up after the last attempt. The lease is renewed before each row and send; on shutdown the current
+// row is finished and rows not yet started are handed back.
 package webhook
 
 import (

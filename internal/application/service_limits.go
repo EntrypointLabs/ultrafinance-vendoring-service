@@ -73,7 +73,7 @@ func (s *service) listTierVersions(ctx context.Context, app model.App, tier int1
 
 // saveTierLimit stores a new version of one tier's limits; older versions are never changed.
 func (s *service) saveTierLimit(ctx context.Context, app model.App, by caller, tier int16, req tierLimitRequest) (model.TierLimit, error) {
-	if err := requireOpen(app); err != nil {
+	if err := RequireOpen(app); err != nil {
 		return model.TierLimit{}, err
 	}
 	name := strings.TrimSpace(req.Name)

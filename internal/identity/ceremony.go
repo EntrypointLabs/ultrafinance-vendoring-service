@@ -1,8 +1,7 @@
-// The state kept between the begin and finish steps of a passkey ceremony. The server stores nothing: the
-// state (kind, challenge data, user and expiry) is encrypted with the sealer and handed to the client as
-// "key name.sealed bytes" in base64, and openCeremony refuses it when it was altered, has expired or was made
-// for another kind of ceremony. Also holds the adapter that shows a user to the passkey library and the
-// helpers that seal and open JSON.
+// The state kept between the begin and finish steps of a passkey ceremony. Nothing is stored server side: the state is
+// sealed and handed to the client as "key name.sealed bytes" in base64, and openCeremony refuses it when altered,
+// expired or made for another kind of ceremony. Also holds the adapter that shows a user to the passkey library and the
+// JSON seal helpers.
 
 package identity
 

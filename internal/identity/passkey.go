@@ -1,8 +1,7 @@
-// Listing, adding and revoking passkeys for a signed-in user. Adding is a two step ceremony whose sealed state
-// must belong to the caller; the new passkey is inserted unless its credential id already exists, so sending
-// the same answer twice returns the same passkey. Adding and revoking lock the user's row, so a first factor is
-// only ever added once; revoking refuses to remove the last live passkey and is harmless when repeated.
-// Both write an audit event to each of the user's organizations.
+// Listing, adding and revoking a signed-in user's passkeys. Adding is a two step ceremony whose sealed state must
+// belong to the caller, and the same answer twice returns the same passkey. Adding and revoking lock the user's row, so
+// a first factor is added only once; the last live passkey cannot be revoked and revoking is safe to repeat. Both are
+// audited to each of the user's organizations.
 
 package identity
 

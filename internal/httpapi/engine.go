@@ -1,8 +1,7 @@
-// Builds the gin web server with the steps every request passes through: request id, crash recovery, request
-// logging, compression of large replies and browser origin rules. Also defines the two per-request limits:
+// Package httpapi builds the gin web server with the steps every request passes through: request id, crash recovery,
+// request logging, compression of large replies and browser origin rules. Also defines the two per-request limits:
 // Timeout puts a deadline on the request and answers with a JSON 504 if nothing was sent by then, and
 // BodyLimit caps how many bytes of the request body may be read.
-
 package httpapi
 
 import (

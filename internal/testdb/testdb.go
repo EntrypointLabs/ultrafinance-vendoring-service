@@ -1,8 +1,7 @@
-// Test helpers for a real Postgres. New reads POSTGRES_TEST_DSN (skipping the test when it is not set), creates
-// a database with a random name, applies every embedded migration and drops the database when the test ends.
+// Package testdb holds test helpers for a real Postgres. New reads POSTGRES_TEST_DSN (skipping the test when it is not
+// set), creates a database with a random name, applies every embedded migration and drops it when the test ends.
 // The other helpers insert one valid organization, console user, seat, app or staff member with a unique name
 // and return the row as the database stored it.
-
 package testdb
 
 import (

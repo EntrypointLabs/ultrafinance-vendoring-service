@@ -1,8 +1,7 @@
-// Holds the customer rules shared by every kind of caller. Only a keyed fingerprint of the business's
+// Package customer holds the customer rules shared by every kind of caller. Only a keyed fingerprint of the business's
 // reference is stored; create looks it up under every key version and returns the open customer that already
 // has it. Update, freeze, unfreeze, close, erase and risk state go through apply, which locks the row, writes nothing when nothing would change, and saves,
 // audits and queues a message in one transaction.
-
 package customer
 
 import (

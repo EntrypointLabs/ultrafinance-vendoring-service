@@ -1,8 +1,7 @@
-// Checks the audit coverage of the whole service: every route that changes something either writes an audit event,
-// named here and present in the code, or sits on a reviewed list with the reason it does not. Every request reaching
-// a route carries the caller's address, user agent and device id, so each event written records them. The shared
-// stores keep retry keys, sign-in tries, rate limits and lockouts in Postgres so two replicas agree without Redis, and
-// production refuses to start without the business Redis.
+// Checks audit coverage: every changing route writes a named audit event or sits on a reviewed list with its reason,
+// and each event records the caller's address, user agent and device id. Also checks the shared Postgres stores keep
+// retry keys, sign-in tries, rate limits and lockouts consistent across replicas without Redis, and that production
+// refuses to start without the business Redis.
 
 package main
 
@@ -119,6 +118,10 @@ var audited = map[string]string{
 	"POST /console/v1/passkeys/:passkey_id/revoke":                                                            "console_passkey.revoked",
 	"POST /console/v1/passkeys/finish":                                                                        "console_passkey.added",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/trading-fee":                                         "app.trading_fee_saved",
+	"POST /console/v1/organizations/:org_id/apps/:app_id/referral-codes":                                      "referral_code.created",
+	"POST /console/v1/organizations/:org_id/apps/:app_id/referral-codes/auto":                                 "referral_code.created",
+	"POST /console/v1/organizations/:org_id/apps/:app_id/referral-codes/:code_id/disable":                     "referral_code.disabled",
+	"POST /console/v1/organizations/:org_id/apps/:app_id/referral-codes/:code_id/enable":                      "referral_code.enabled",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/referral-settings":                                   "referral_settings.saved",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/referrals/:referral_id/approve":                      "referral.approved",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/referrals/:referral_id/void":                         "referral.voided",
@@ -128,6 +131,9 @@ var audited = map[string]string{
 	"PUT /console/v1/organizations/:org_id/apps/:app_id/markets/:market_id":                                   "app.market_updated",
 	"PUT /console/v1/organizations/:org_id/apps/:app_id/market-policy":                                        "app.market_policy_updated",
 	"PUT /console/v1/organizations/:org_id/apps/:app_id/products/:product":                                    "app.product_enabled",
+	"PUT /console/v1/organizations/:org_id/apps/:app_id/prediction-venues/:venue":                             "app.prediction_venue_enabled",
+	"POST /console/v1/organizations/:org_id/apps/:app_id/referral-rewards/:reward_id/paid":                    "referral_reward.marked_paid",
+	"POST /console/v1/organizations/:org_id/apps/:app_id/referral-rewards/:reward_id/cancel":                  "referral_reward.cancelled",
 
 	"PATCH /v1/copy/traders/:trader_id":         "copy_trader.updated",
 	"PATCH /v1/customers/:customer_id":          "customer.updated",
@@ -183,7 +189,7 @@ func engine(t *testing.T) *gin.Engine {
 	})
 	e := gin.New()
 	deps := httpapi.Deps{DB: db, Log: zap.NewNop(), Sealer: sealer, Cfg: cfg, Errors: httpapi.NewErrorMapper(), IDP: idptest.New()}
-	httpapi.Register(e, deps, guards, "{}", modules(marketsync.New(db.DB, nil, marketsync.Config{Venues: []string{"jupiter"}}, nil), marketpolicy.New(db.DB, marketpolicy.Config{}, nil))...)
+	httpapi.Register(e, deps, guards, "{}", modules(marketsync.New(db.DB, nil, marketsync.Config{Venues: []string{"jupiter"}}, nil), marketpolicy.New(db.DB, marketpolicy.Config{}, nil), newUpstreams(cfg, nil))...)
 	return e
 }
 

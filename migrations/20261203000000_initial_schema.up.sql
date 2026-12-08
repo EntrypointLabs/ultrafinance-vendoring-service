@@ -315,6 +315,17 @@ create table app_market (
 );
 comment on table app_market is 'Which markets this app lists and its own leverage cap per market. Narrows, never grants.';
 
+create table app_prediction_venue (
+  app_id     int not null references app (app_id),
+  venue      text not null check (venue in ('world','jupiter_pm')),
+  enabled    boolean not null,
+  updated_by uuid references console_user (id),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (app_id, venue)
+);
+comment on table app_prediction_venue is 'Which prediction venues the business has switched on for its app; no row means off. Turning one off leaves app_market alone.';
+
 create table market_sync_state (
   venue                text primary key check (venue ~ '^[a-z0-9_]{2,32}$'),
   last_attempt_at      timestamptz,

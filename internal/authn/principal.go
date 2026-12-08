@@ -1,8 +1,6 @@
-// The role and grant names and the types under which the guards save a caller on a request, plus the functions
-// handlers use to read them back: Staff, Console, Org, App and Key. RoleAtLeast compares organization roles by
-// their place in a fixed order. Actor turns whoever is signed in (staff, console user, agent, API key or
-// another service) into the audit actor, and Principal turns that into the text used for rate limits and
-// retry keys.
+// The role and grant names and the types under which the guards save a caller, plus their readers: Staff, Console,
+// Org, App and Key. RoleAtLeast compares organization roles in a fixed order. Actor turns whoever is signed in into the
+// audit actor, and Principal turns that into the text used for rate limits and retry keys.
 
 package authn
 

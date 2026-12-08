@@ -39,7 +39,7 @@ func (s *service) tradingFeeVersions(ctx context.Context, appID, before, limit i
 
 // saveTradingFee saves a new version of the app's trading fee and reports whether one was added.
 func (s *service) saveTradingFee(ctx context.Context, app model.App, by caller, req tradingFeeRequest) (model.AppTradingFee, bool, error) {
-	if err := requireOpen(app); err != nil {
+	if err := RequireOpen(app); err != nil {
 		return model.AppTradingFee{}, false, err
 	}
 	now := store.Now()
@@ -60,7 +60,7 @@ func (s *service) saveTradingFee(ctx context.Context, app model.App, by caller, 
 		if err != nil {
 			return err
 		}
-		if err := requireOpen(cur); err != nil {
+		if err := RequireOpen(cur); err != nil {
 			return err
 		}
 		latest, err := s.repo.latestTradingFee(ctx, tx, app.AppID)

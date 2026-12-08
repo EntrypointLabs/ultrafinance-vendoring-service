@@ -1,8 +1,7 @@
-// The Stytch implementation of Provider, built on Stytch's Go client for its B2B product. Email codes and
-// Google use the discovery calls, which prove an email without creating anything at Stytch. Organizations are
-// found by our own id before being created, and connections by the caller's reference, so retries change
-// nothing. The two start addresses are built here because the browser, not this service, opens them. Every
-// Stytch failure is turned into one of the package's five errors by its HTTP status.
+// The Stytch B2B implementation of Provider. Email codes and Google use the discovery calls, which prove an email
+// without creating anything at Stytch. Organizations are found by our own id and connections by the caller's reference
+// before being created, so retries change nothing. The browser start addresses are built here, and every Stytch failure
+// becomes one of the package's five errors by its HTTP status.
 
 package idp
 

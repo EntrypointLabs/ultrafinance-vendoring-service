@@ -1,9 +1,6 @@
-// Small database helpers shared by every package: time-ordered ids (UUID version 7), the current time cut to
-// the microseconds Postgres keeps, a transaction wrapper, the page request used by lists and a check that two
-// optional numbers match. Wrap and
-// Affected read the Postgres error code and turn "no rows", unique, foreign key and check failures into
-// ErrNotFound, ErrConflict and ErrInvalid, keeping the original error attached.
-
+// Package store holds small database helpers shared by every package: UUIDv7 ids, the current time cut to Postgres
+// microseconds, a transaction wrapper, the list page request and a check that two optional numbers match. Wrap and
+// Affected turn "no rows", unique, foreign key and check failures into ErrNotFound, ErrConflict and ErrInvalid.
 package store
 
 import (

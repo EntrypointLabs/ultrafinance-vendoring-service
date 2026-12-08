@@ -1,7 +1,6 @@
-// Defines what the service needs from an outside identity provider: the Provider interface, the plain values
-// passed in and out, and the five errors every implementation returns. Also holds Disabled, a provider that
+// Package idp defines what the service needs from an outside identity provider: the Provider interface, the plain
+// values passed in and out, and the five errors every implementation returns. Also holds Disabled, a provider that
 // answers ErrNotConfigured to every call so the service can run with no provider keys.
-
 package idp
 
 import (

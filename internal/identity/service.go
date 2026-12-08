@@ -1,9 +1,7 @@
-// The rules for passkey sign-in and for sessions. Sign-in is a passkey ceremony: begin returns browser options
-// plus sealed state, finish verifies the browser's answer with the WebAuthn library and then, in one
-// transaction, records the passkey's use and opens a session. Every passkey answer must verify its user, so
-// such a session starts with its second factor check passed. Answers cannot be replayed.
-// Also: profile, listing and ending sessions (one, or all but the current one), pinning, and the shared audit and logging helpers.
-
+// Package identity signs people in to the console. Passkey begin returns browser options and sealed state; finish
+// verifies the answer with the WebAuthn library and, in one transaction, records the passkey's use and opens a session
+// that starts second-factor checked. Answers cannot be replayed. Also: profile, listing and ending sessions, pinning,
+// and the shared audit and logging helpers.
 package identity
 
 import (

@@ -1,8 +1,7 @@
-// Holds the rules for single sign-on configurations and keeps each one in step with the identity provider.
-// Turning one on goes to the provider first, under the row lock, and our row records the provider's ids
-// after; turning one off changes our row first and removes it at the provider after. Either way a request
-// that stopped half way is finished by sending it again or by sync. Reading one never calls the provider.
-// See doc.go for the rules on verified businesses, domains and enforcing.
+// Holds the rules for single sign-on configurations and keeps each in step with the identity provider. Turning one on
+// goes to the provider first under the row lock; turning one off changes our row first. A request that stopped half way
+// is finished by sending it again or by sync; reading one never calls the provider. The rules on verified businesses,
+// domains and enforcing are in docs/IMPLEMENTATION.md.
 
 package organization
 

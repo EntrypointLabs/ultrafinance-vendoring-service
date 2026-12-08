@@ -1,7 +1,6 @@
-// Reads one JSON-RPC message from the request body and answers it: initialize agrees a protocol version, ping
-// answers empty, tools/list shows every tool and tools/call checks the key's access and runs one tool for the
-// app the key belongs to. Notifications get 202 with no body, as Streamable HTTP asks.
-
+// Package mcp serves the Model Context Protocol endpoint. It reads one JSON-RPC message and answers it: initialize agrees
+// a protocol version, ping answers empty, tools/list shows every tool and tools/call checks the key's access and runs
+// one tool for the key's app. Notifications get 202 with no body, as Streamable HTTP asks.
 package mcp
 
 import (

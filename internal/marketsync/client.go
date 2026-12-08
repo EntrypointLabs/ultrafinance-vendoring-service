@@ -1,7 +1,6 @@
-// Reads one venue's market list from the routing service's GET /v1/{venue}/markets. Every request carries a
-// short-lived service token signed with this service's own key, as routing's wallet client does. A reply other than
-// 200, one over maxReplyBytes or one that is not a JSON list fails the venue; the figures and the listing time are
-// read tolerantly, so a missing or odd value becomes empty instead of failing the venue, and extra.usdEstimated
+// Reads one venue's market list from routing's GET /v1/{venue}/markets with a short-lived service token signed by this
+// service. A non-200 reply, one over maxReplyBytes or one that is not a JSON list fails the venue. Figures and the
+// listing time are read tolerantly, so an odd value becomes empty instead of failing the venue, and extra.usdEstimated
 // counts only when it is true or "true".
 
 package marketsync

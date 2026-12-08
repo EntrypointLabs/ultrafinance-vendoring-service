@@ -1,8 +1,7 @@
-// One Go struct per database table, tagged for bun with the table name, the columns and the key columns.
+// Package model holds one Go struct per database table, tagged for bun with the table name, the columns and the keys.
 // The file was generated once from the SQL schema by a script and is now kept by hand next to the migrations.
 // Columns that may be null are pointers, columns with a database default are left out of inserts when zero,
 // exact numbers are decimals and JSON columns are raw JSON. The structs hold data only and have no methods.
-
 package model
 
 import (
@@ -252,6 +251,18 @@ type AppProduct struct {
 	Enabled   bool       `bun:"enabled"`
 	EnabledAt *time.Time `bun:"enabled_at"`
 	EnabledBy *uuid.UUID `bun:"enabled_by"`
+	CreatedAt time.Time  `bun:"created_at,nullzero,default:now()"`
+	UpdatedAt time.Time  `bun:"updated_at,nullzero,default:now()"`
+}
+
+// AppPredictionVenue is one row of the app_prediction_venue table: whether the business has one prediction venue switched on for its app.
+type AppPredictionVenue struct {
+	bun.BaseModel `bun:"table:app_prediction_venue,alias:app_prediction_venue"`
+
+	AppID     int        `bun:"app_id,pk"`
+	Venue     string     `bun:"venue,pk"`
+	Enabled   bool       `bun:"enabled"`
+	UpdatedBy *uuid.UUID `bun:"updated_by"`
 	CreatedAt time.Time  `bun:"created_at,nullzero,default:now()"`
 	UpdatedAt time.Time  `bun:"updated_at,nullzero,default:now()"`
 }

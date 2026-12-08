@@ -1,8 +1,7 @@
-// Holds every database query of this package: organizations, seats, console users, sessions, invites, single
-// sign-on settings, legal acceptances, audit rows and the invite email queue. Queries on an organization's rows always filter by its
-// id; the only ones that look across organizations are the sign-in lookups, the caller's own invites and the
-// checks on domains and the connection limit, and the invite email worker. Lists come newest first with one extra row, and updates only
-// touch a row that is still in the state the caller expects.
+// Every database query of this package: organizations, seats, users, sessions, invites, sign-on settings, legal
+// acceptances, audit rows and the invite email queue. Queries filter by organization except the sign-in lookups, the
+// caller's own invites, the domain and connection limit checks and the email worker. Lists are newest first with one
+// extra row, and updates only touch a row still in the expected state.
 
 package organization
 

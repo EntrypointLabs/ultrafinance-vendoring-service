@@ -8,6 +8,7 @@ package marketsync
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/predictions"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 )
 
@@ -33,13 +35,18 @@ var maxLeverage = decimal.RequireFromString("9999.9")
 // spotLeverage is the venue leverage limit of every spot market, since spot trades never borrow.
 var spotLeverage = decimal.NewFromInt(1)
 
-// venueProducts maps each venue to the catalog product of every market kind routing lists for it.
-var venueProducts = map[string]map[string]string{
-	"jupiter":     {"spot": productSpot},
-	"phoenix":     {"perp": productPerps},
-	"world":       {"prediction": productPredictions},
-	"hyperliquid": {"perp": productPerps, "spot": productSpot},
-}
+// venueProducts maps each venue to the catalog product of every market kind routing lists for it; every venue in predictions.Venues lists prediction markets.
+var venueProducts = func() map[string]map[string]string {
+	out := map[string]map[string]string{
+		"jupiter":     {"spot": productSpot},
+		"phoenix":     {"perp": productPerps},
+		"hyperliquid": {"perp": productPerps, "spot": productSpot},
+	}
+	for _, v := range predictions.Venues {
+		out[v] = map[string]string{"prediction": productPredictions}
+	}
+	return out
+}()
 
 // These are routing statuses, lower case with separators removed, grouped by the catalog status they become.
 var (
@@ -81,6 +88,18 @@ type plan struct {
 	added    []string
 	changed  []string
 	delisted []string
+}
+
+// CheckVenues refuses any venue in MARKET_SYNC_VENUES the sync does not know how to read.
+func CheckVenues(venues []string) error {
+	known := slices.Sorted(maps.Keys(venueProducts))
+	var errs []error
+	for _, v := range venues {
+		if !slices.Contains(known, v) {
+			errs = append(errs, fmt.Errorf("MARKET_SYNC_VENUES: %q must be one of %s", v, strings.Join(known, ", ")))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // catalogStatus maps a routing status to the catalog's; unknown ones and predictions past closing are reduce_only.

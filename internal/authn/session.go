@@ -1,8 +1,7 @@
-// The rules that depend on how a console session was started: by passkey, emailed code, Google or an
-// organization's single sign-on. NoSSO keeps single sign-on sessions away from a person's own credentials and
-// sessions. MFAOrFirstFactor lets someone with no second factor yet add their first one, but only on a session
-// started minutes ago by an emailed code or Google. ssoAllowed is the check Member runs for an organization
-// that requires single sign-on.
+// Rules that depend on how a console session started: passkey, emailed code, Google or single sign-on. NoSSO keeps SSO
+// sessions away from a person's own credentials and sessions. MFAOrFirstFactor lets someone with no second factor add
+// their first one on a fresh email or Google session. ssoAllowed is the check Member runs for an organization that
+// requires single sign-on.
 
 package authn
 

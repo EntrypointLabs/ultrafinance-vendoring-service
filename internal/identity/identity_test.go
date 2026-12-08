@@ -1,8 +1,7 @@
-// End-to-end tests for the identity routes. Each test sends real HTTP requests through the real router and
-// guards to a fresh Postgres database, with a fake identity provider for emailed codes and Google and a
-// software passkey standing in for the browser. They walk the three ways to sign in, the per-email limits, the
-// first second factor, the reset of a login whose email is proven late, single sign-on sessions, tampered
-// ceremonies, access, sessions, passkeys and second factors, checking rows, audit events and repeat safety.
+// End-to-end tests of the identity routes through the real router and guards on a fresh Postgres, with a fake identity
+// provider and a software passkey. They walk the three ways to sign in, the per-email limits, the first second factor,
+// the late-proven email reset, single sign-on sessions, tampered ceremonies, sessions, passkeys and second factors,
+// checking rows, audit events and repeat safety.
 
 package identity
 

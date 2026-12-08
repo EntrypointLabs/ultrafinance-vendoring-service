@@ -1,8 +1,7 @@
-// Tests the new market policy against a real Postgres: each mode, thresholds that never pass on a missing figure,
-// auto-enable through the rules of PUT on an app market, one decision under racing workers and retries, trending
-// acting once, bulk events and the hourly limit ending in one digest, apps without the product or capability skipped,
-// a poison event parked, the policy routes with replay, the new markets ranking, health, graceful shutdown, and the
-// estimated mark in every market view.
+// Tests the new market policy on a real Postgres: each mode, thresholds never met by a missing figure, auto-enable
+// through the app market rules, one decision under racing workers, trending acting once, bulk events and the hourly
+// limit ending in one digest, skipped apps, a parked poison event, the policy routes with replay, the new markets
+// ranking, health, shutdown and the estimated mark.
 
 package marketpolicy
 

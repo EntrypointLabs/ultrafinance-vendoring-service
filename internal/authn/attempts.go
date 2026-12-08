@@ -1,9 +1,7 @@
-// Counts tries per subject, such as an email address, inside a time window, for limits whose answer the route
-// writes itself instead of a 429. A limit of N is N slots in the attempt store, each held for the window once
-// taken, so at most N tries fit in any window and a try can be given back; the ticket carries the slot and its
-// claim token, so only the try that took a slot can free it. The store key is a hash of the limit's name and the
-// subject, never the subject itself. Shared by every replica when the store is, which must hold claims for the window;
-// in production it is the kit's Postgres key store with no claim lock.
+// Counts tries per subject, such as an email, inside a time window, for limits the route answers itself instead of 429.
+// A limit of N is N slots, each held for the window once taken, and only the try holding a slot's claim token can free
+// it. The store key is a hash of the limit name and subject. Replicas share counts when the store is shared; in
+// production it is the kit's Postgres key store.
 
 package authn
 

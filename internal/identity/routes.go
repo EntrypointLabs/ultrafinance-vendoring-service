@@ -1,8 +1,7 @@
-// Builds the identity service and adds its routes: the three ways to sign in on the open console router, and
-// the profile, sessions, passkeys and second factor routes on the signed-in router. A single sign-on session
-// only reaches the profile and sign-out. Changing how a user signs in needs a recent second factor check;
-// adding a passkey or the authenticator app is also open to a person with no factor yet, minutes after an
-// email or Google sign-in. Sign-in and second factor routes carry the strict limits by address and by caller.
+// Builds the identity service and its routes: the three ways to sign in on the open console router, and profile,
+// sessions, passkeys and second factors on the signed-in one, of which an SSO session reaches only profile and sign-out.
+// Changing how a user signs in needs a recent second factor, except a person's first factor shortly after an email or
+// Google sign-in. Sign-in and second factor routes carry the strict limits.
 
 package identity
 

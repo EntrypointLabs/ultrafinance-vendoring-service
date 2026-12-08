@@ -1,8 +1,7 @@
-// Runs the guards on a real router and test database and checks the status each case gets: console sessions
-// (expired, revoked, pinned, closed organization, removed seat, locked user), the rules by how a session was
-// started (single sign-on confinement, the first factor door, enforced single sign-on), API keys (secret,
-// expiry, address and origin lists, bundle id, scopes, paused agent, app status, retried writes) and staff and
-// service tokens signed by test issuers (roles, break-glass grants, disabled staff, service scopes).
+// Runs the guards on a real router and test database and checks each case's status: console sessions (expired,
+// revoked, pinned, closed organization, removed seat, locked user), session-method rules, API keys (secret, expiry,
+// address and origin lists, bundle id, scopes, paused agent, app status, retries) and staff and service tokens (roles,
+// grants, disabled staff, scopes).
 
 package authn_test
 

@@ -1,7 +1,6 @@
-// The names, states and limits the copy trading rules share, and the small checks every part uses: whether the
-// app has copy trading switched on, which settings are in force, whether a customer is active and clear of risk
-// review, and whether numbers, public names and reason codes fit the ranges their database columns allow.
-
+// Package copytrading lets a business run copy trading in its app. Its rules share names, states and limits, and small
+// checks: whether the app has copy trading switched on, which settings are in force, whether a customer is active and
+// clear of risk review, and whether numbers, public names and reason codes fit their database columns.
 package copytrading
 
 import (

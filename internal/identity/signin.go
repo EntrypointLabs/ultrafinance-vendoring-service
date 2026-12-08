@@ -1,8 +1,7 @@
-// Signing in with a proven email (an emailed code or Google) and the one place every session is created. The
-// provider proves the email; the user is found or created in one transaction with the session, the verified
-// stamp and the audit events, and an older login proven for the first time loses its credentials there too.
-// Email codes are limited per email: sends silently, wrong codes with the usual 401. No second factor is passed.
-// MintSSOSession is the door package organization uses for single sign-on, so tokens and audit stay here.
+// Sign-in with a proven email (emailed code or Google) and the one place every session is created. The user is found
+// or created in one transaction with the session, the verified stamp and the audit events; an older login proven for
+// the first time loses its credentials there too. Email codes are limited per email. MintSSOSession is the door
+// package organization uses for single sign-on, so tokens and audit stay here.
 
 package identity
 

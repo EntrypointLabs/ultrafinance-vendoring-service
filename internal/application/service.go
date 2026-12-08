@@ -1,7 +1,6 @@
-// Holds the rules for the app itself. Creating inserts a draft app by slug, or returns the existing one when
-// the name matches. Updating, pausing and resuming lock the app row, refuse a closed app, and write nothing
-// when nothing would change. Pause and resume also queue a message for other services, and a pause set by platform staff cannot be lifted here.
-
+// Package application holds the rules for an organization's apps. Creating inserts a draft app by slug, or returns the
+// existing one when the name matches. Updating, pausing and resuming lock the app row, refuse a closed app, and write
+// nothing when nothing would change. Pause and resume also queue a message for other services, and a pause set by platform staff cannot be lifted here.
 package application
 
 import (
@@ -100,7 +99,7 @@ func (s *service) updateApp(ctx context.Context, app model.App, by caller, req u
 		if err != nil {
 			return err
 		}
-		if err := requireOpen(cur); err != nil {
+		if err := RequireOpen(cur); err != nil {
 			return err
 		}
 		next := cur
@@ -150,7 +149,7 @@ func (s *service) pauseSigning(ctx context.Context, app model.App, by caller, re
 		if err != nil {
 			return err
 		}
-		if err := requireOpen(cur); err != nil {
+		if err := RequireOpen(cur); err != nil {
 			return err
 		}
 		out = cur
@@ -189,7 +188,7 @@ func (s *service) resumeSigning(ctx context.Context, app model.App, by caller) (
 		if err != nil {
 			return err
 		}
-		if err := requireOpen(cur); err != nil {
+		if err := RequireOpen(cur); err != nil {
 			return err
 		}
 		out = cur
@@ -221,8 +220,8 @@ func (s *service) resumeSigning(ctx context.Context, app model.App, by caller) (
 	return out, err
 }
 
-// requireOpen refuses a change to an app that has been closed.
-func requireOpen(app model.App) error {
+// RequireOpen refuses a change to an app that has been closed.
+func RequireOpen(app model.App) error {
 	if app.Status == statusClosed {
 		return httperror.Conflict("this app is closed and cannot be changed")
 	}

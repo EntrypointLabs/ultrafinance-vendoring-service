@@ -1,8 +1,7 @@
-// Sends the queued invite emails. Every replica runs an InviteMailer on a worker loop; each round claims a batch
-// of due rows with a lease, so no two replicas hold the same row, opens the sealed token and sends the kit's
-// Invitation email with the accept link. The row id is the send's idempotency key, so a retried row never emails
-// the person twice. A row whose invite was since accepted, revoked, expired or resent is closed without sending.
-// A failed send is tried again after a doubling wait and parked after the last attempt; the token is erased either way.
+// Sends the queued invite emails. Every replica's InviteMailer claims due rows with a lease, opens the sealed token
+// and sends the kit's Invitation email with the row id as idempotency key, so a retried row never emails twice. A row
+// whose invite was since accepted, revoked, expired or resent is closed unsent; a failed send retries after a doubling
+// wait and is parked after the last attempt. The token is erased either way.
 
 package organization
 

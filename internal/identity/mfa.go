@@ -1,8 +1,7 @@
-// Second factors for console users: an authenticator app (TOTP) and one-time recovery codes. Each lives in a
-// console_mfa row whose content is encrypted: the app's secret with the last accepted time step and the count
-// of recent wrong codes, or the hashes of the unused recovery codes. Every change locks the user's row first.
-// A code is accepted once, five wrong codes pause checks for five minutes; Verify and a first factor stamp the session.
-// Revoking the app revokes the recovery codes too. Changes are logged and audited for each of the user's organizations.
+// Second factors: an authenticator app (TOTP) and one-time recovery codes, each in an encrypted console_mfa row. Every
+// change locks the user's row first. A code works once, five wrong codes pause checks for five minutes, and Verify and a
+// first factor stamp the session. Revoking the app revokes the recovery codes too; changes are logged and audited for
+// each of the user's organizations.
 
 package identity
 

@@ -1,7 +1,6 @@
-// The rules behind the market policy routes. Saving a policy is one transaction with its audit event, and saving the
-// policy already in place writes nothing. The new markets list joins each market the sync listed recently with the
-// app's decisions and its own setting, ranks them in Go and offers the existing PUT on the app market to list one.
-
+// Package marketpolicy tells businesses about new markets and lists them for their apps when asked. Saving a policy is
+// one transaction with its audit event, and saving the policy already in place writes nothing. The new markets list
+// joins each market the sync listed recently with the app's decisions and its own setting, ranks them in Go and offers the existing PUT on the app market to list one.
 package marketpolicy
 
 import (

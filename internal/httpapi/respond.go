@@ -1,8 +1,7 @@
-// Helpers every handler shares. NewErrorMapper says which HTTP status each known error becomes, including the
-// identity provider's (401, 422, 429 and 503). Bind reads and checks a JSON body, ParamID and QueryID read ids,
-// PageOf and BeforeVersion read paging values, CheckDecimals and CheckReasonCode check numbers and reason codes. NewList
-// and NewVersionList build a reply from one row more than the page size: the extra row is dropped and the last row
-// kept names the next page.
+// Helpers every handler shares. NewErrorMapper maps known errors, the identity provider's included, to HTTP statuses.
+// Bind reads a JSON body; ParamID, QueryID, PageOf and BeforeVersion read ids and paging; CheckDecimals and
+// CheckReasonCode check values. NewList and NewVersionList build a page from one extra row, whose last kept row names
+// the next page.
 
 package httpapi
 

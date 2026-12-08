@@ -1,9 +1,7 @@
-// Runs the market catalog sync. One run takes a Postgres advisory lock so only one replica syncs at a time, fetches
-// every chosen venue from routing at once, each under its own timeout, then applies each venue in its own transaction:
-// a venue that fails is rolled back, recorded and retried after a doubling wait of at most maxBackoff, while the others
-// go on. A venue's first success, or a run adding more than BulkThreshold markets, marks its listed events bulk, and
-// AfterSync work follows each run. Health turns degraded once any venue has failed for longer than StaleAfter.
-
+// Package marketsync keeps the market catalog in step with routing's market lists. Under an advisory lock, one replica
+// fetches every venue at once, each under its own timeout, and applies each in its own transaction; a failing venue is
+// rolled back, recorded and retried after a doubling wait while the others go on. First successes and large runs mark
+// their listed events bulk, AfterSync work follows each run, and health turns degraded once a venue fails past StaleAfter.
 package marketsync
 
 import (

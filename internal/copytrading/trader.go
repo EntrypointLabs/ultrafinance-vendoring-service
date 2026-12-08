@@ -1,8 +1,7 @@
-// Traders: customers that others may copy. Registering checks the customer against the settings in force and
-// inserts once per customer, listed straight away or left in review as the settings say. Approve, reject,
-// pause, resume, rename, reprice and delist lock the trader row, apply one change, save only if the status is
-// unchanged and write an audit event. Delisting is final and stops every follow of the trader in the same step;
-// rejecting moves a trader still in review straight to delisted.
+// Traders: customers others may copy. Registering checks the customer against the settings in force and inserts once
+// per customer, listed at once or left in review. Each later change locks the trader row, saves only if the status is
+// unchanged and writes an audit event. Delisting is final and stops every follow of the trader in the same step;
+// rejecting a trader in review delists them.
 
 package copytrading
 

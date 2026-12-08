@@ -1,6 +1,5 @@
-// The rules behind the Logs and Analytics pages: reading one page of an app's request logs, and turning the
-// daily totals into a series with one entry for every day of the range, empty days included.
-
+// Package apilog logs every request a business's API keys send and serves the Logs and Analytics pages: one page of an
+// app's request logs, and daily totals as a series with one entry for every day of the range, empty days included.
 package apilog
 
 import (

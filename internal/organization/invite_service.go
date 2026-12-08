@@ -1,10 +1,7 @@
-// Holds the invite rules. A new invite gets a random token and only the token's hash is stored; an open
-// invite for the same email is refused and an expired one is closed first. Resending swaps in a new token and
-// expiry at most once a minute and five times a day. Creating and each resend queue one email with the new
-// token, sealed, in the same transaction, numbered per invite so a retry never queues a second one. A person sees, accepts and declines invites only once their own email is
-// verified and equals the invite's. Accepting locks the invite, gives a seat unless they already hold one,
-// and answers the same when repeated; declining closes it as revoked. An unknown, expired, revoked or used
-// invite always gives the same "not found".
+// Holds the invite rules. Only a token's hash is stored; resending swaps in a new token at most once a minute and five
+// times a day, and each create or resend queues one sealed-token email, numbered per invite, in the same transaction.
+// Only a person whose verified email equals the invite's may see, accept or decline it. Accepting locks the invite and
+// is safe to repeat; an unknown, expired, revoked or used invite is always the same "not found".
 
 package organization
 

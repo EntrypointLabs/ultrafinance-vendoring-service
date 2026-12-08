@@ -434,6 +434,46 @@ func TestRacingLinks(t *testing.T) {
 	require.Equal(t, 1, auditCount(t, w, "referral.linked"))
 }
 
+// TestConsoleCodes makes and switches codes from the console with the right role, second factor and retry key, each audited once.
+func TestConsoleCodes(t *testing.T) {
+	w := newWorld(t)
+	switchOn(t, w)
+	ann := addCustomer(t, w, nil)
+	viewer := signIn(t, w, authn.RoleViewer, true)
+	operatorNoMFA := signIn(t, w, authn.RoleOperator, false)
+	operator := signIn(t, w, authn.RoleOperator, true)
+	custom := customCodeRequest{CustomerID: ann.ID, Code: "ANN_VIP", Rates: codeRates{FeeSharePct: dec("30")}}
+
+	expect(t, w, http.MethodPost, w.console("/referral-codes/auto"), viewer, autoCodeRequest{CustomerID: ann.ID}, http.StatusForbidden, "")
+	expect(t, w, http.MethodPost, w.console("/referral-codes/auto"), operatorNoMFA, autoCodeRequest{CustomerID: ann.ID}, http.StatusForbidden, authn.CodeMFARequired)
+	rec := call(t, w.h, http.MethodPost, w.console("/referral-codes/auto"), operator, "", autoCodeRequest{CustomerID: ann.ID})
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	expect(t, w, http.MethodPost, w.console("/referral-codes"), operator, custom, http.StatusForbidden, "")
+
+	key := uuid.NewString()
+	first := call(t, w.h, http.MethodPost, w.console("/referral-codes/auto"), operator, key, autoCodeRequest{CustomerID: ann.ID})
+	require.Equal(t, http.StatusCreated, first.Code, first.Body.String())
+	again := call(t, w.h, http.MethodPost, w.console("/referral-codes/auto"), operator, key, autoCodeRequest{CustomerID: ann.ID})
+	require.JSONEq(t, first.Body.String(), again.Body.String())
+	ask[codeResponse](t, w, http.MethodPost, w.console("/referral-codes/auto"), operator, autoCodeRequest{CustomerID: ann.ID}, http.StatusOK)
+
+	vip := ask[codeResponse](t, w, http.MethodPost, w.console("/referral-codes"), w.admin, custom, http.StatusCreated)
+	require.Equal(t, "ANN_VIP", vip.Code)
+	ask[codeResponse](t, w, http.MethodPost, w.console("/referral-codes"), w.admin, custom, http.StatusOK)
+	require.Equal(t, 2, auditCount(t, w, "referral_code.created"))
+
+	off := ask[codeResponse](t, w, http.MethodPost, w.console("/referral-codes/"+vip.ID.String()+"/disable"), operator, nil, http.StatusOK)
+	require.Equal(t, codeDisabled, off.Status)
+	ask[codeResponse](t, w, http.MethodPost, w.console("/referral-codes/"+vip.ID.String()+"/disable"), operator, nil, http.StatusOK)
+	on := ask[codeResponse](t, w, http.MethodPost, w.console("/referral-codes/"+vip.ID.String()+"/enable"), operator, nil, http.StatusOK)
+	require.Equal(t, codeActive, on.Status)
+	require.Equal(t, 1, auditCount(t, w, "referral_code.disabled"))
+	require.Equal(t, 1, auditCount(t, w, "referral_code.enabled"))
+
+	other := addWorld(t, w.db, w.h)
+	expect(t, w, http.MethodPost, other.console("/referral-codes/"+vip.ID.String()+"/disable"), other.admin, nil, http.StatusNotFound, "")
+}
+
 // TestWhoMayCall checks that publishable keys, keys without the scope, weak console roles and missing second factors are refused.
 func TestWhoMayCall(t *testing.T) {
 	w := newWorld(t)

@@ -1,6 +1,6 @@
 // Handlers for the console and for platform staff. The console reads and saves the app's referral settings,
-// pages through saved versions, lists codes and referrals, and approves or voids referrals. Staff get read-only
-// lists of an app's codes and referrals.
+// lists, adds and switches codes, lists referrals and approves or voids them. Staff get read-only lists of an
+// app's codes and referrals.
 
 package referral
 
@@ -209,6 +209,104 @@ func (h *handler) approveReferral(c *gin.Context) {
 // @Router /console/v1/organizations/{org_id}/apps/{app_id}/referrals/{referral_id}/void [post]
 func (h *handler) consoleVoidReferral(c *gin.Context) {
 	h.voidReferral(c)
+}
+
+// consoleAutoCode returns a customer's auto code from the console, making it on first request.
+// @Summary Get or make a customer's auto code
+// @Description Returns the customer's auto code, an 8 character code, making it when they have none yet; a disabled auto code is returned as it is. Making one needs referrals to be switched on and the customer to be active and not blocked. Needs the operator role, a recent second factor and an Idempotency-Key. Audited as referral_code.created.
+// @Tags referrals
+// @Accept json
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Param request body autoCodeRequest true "The customer"
+// @Success 201 {object} codeResponse "Code made"
+// @Success 200 {object} codeResponse "The customer already has an auto code"
+// @Failure 400 {object} httperror.Response "Invalid input or missing Idempotency-Key"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 403 {object} httperror.Response "Not an operator, or a recent second factor check is required"
+// @Failure 404 {object} httperror.Response "Unknown app or customer"
+// @Failure 409 {object} httperror.Response "The Idempotency-Key is still running"
+// @Failure 422 {object} httperror.Response "Referrals are switched off, or the customer may not refer"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/referral-codes/auto [post]
+func (h *handler) consoleAutoCode(c *gin.Context) {
+	h.autoCode(c)
+}
+
+// consoleCustomCode adds a custom code owned by one customer from the console.
+// @Summary Add a custom code
+// @Description Adds a code such as a vanity code for an influencer, owned by one customer, with its own rates and an optional use limit; a rate left out means the settings in force. The code is 4 to 32 letters, digits, underscores or hyphens and must not match any code of the app ignoring case, including disabled ones. Sending the same code for the same customer again returns it with 200. Needs referrals to be switched on, the admin role, a recent second factor and an Idempotency-Key. Audited as referral_code.created.
+// @Tags referrals
+// @Accept json
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Param request body customCodeRequest true "The code, its owner and its own rates"
+// @Success 201 {object} codeResponse "Code added"
+// @Success 200 {object} codeResponse "The same code was already added for this customer"
+// @Failure 400 {object} httperror.Response "Invalid input or missing Idempotency-Key"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 403 {object} httperror.Response "Not an admin, or a recent second factor check is required"
+// @Failure 404 {object} httperror.Response "Unknown app or customer"
+// @Failure 409 {object} httperror.Response "The code is taken, or the Idempotency-Key is still running"
+// @Failure 422 {object} httperror.Response "A rate or the code breaks a rule, referrals are switched off, or the customer may not refer"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/referral-codes [post]
+func (h *handler) consoleCustomCode(c *gin.Context) {
+	h.customCode(c)
+}
+
+// consoleDisableCode stops a code from being used for new referrals, from the console.
+// @Summary Disable a referral code
+// @Description Stops the code from being used for new referrals. Referrals already made with it keep their terms. Disabling a code that is already disabled changes nothing and returns it. Needs the operator role, a recent second factor and an Idempotency-Key. Audited as referral_code.disabled.
+// @Tags referrals
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Param code_id path string true "Code id"
+// @Success 200 {object} codeResponse
+// @Failure 400 {object} httperror.Response "Missing Idempotency-Key"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 403 {object} httperror.Response "Not an operator, or a recent second factor check is required"
+// @Failure 404 {object} httperror.Response "Unknown app or code"
+// @Failure 409 {object} httperror.Response "Changed by someone else at the same time, or the Idempotency-Key is still running"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/referral-codes/{code_id}/disable [post]
+func (h *handler) consoleDisableCode(c *gin.Context) {
+	h.disableCode(c)
+}
+
+// consoleEnableCode lets a disabled code be used again, from the console.
+// @Summary Enable a referral code
+// @Description Lets a disabled code be used for new referrals again. Enabling a code that is already active changes nothing and returns it. Needs the operator role, a recent second factor and an Idempotency-Key. Audited as referral_code.enabled.
+// @Tags referrals
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Param code_id path string true "Code id"
+// @Success 200 {object} codeResponse
+// @Failure 400 {object} httperror.Response "Missing Idempotency-Key"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 403 {object} httperror.Response "Not an operator, or a recent second factor check is required"
+// @Failure 404 {object} httperror.Response "Unknown app or code"
+// @Failure 409 {object} httperror.Response "Changed by someone else at the same time, or the Idempotency-Key is still running"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/referral-codes/{code_id}/enable [post]
+func (h *handler) consoleEnableCode(c *gin.Context) {
+	h.enableCode(c)
 }
 
 // adminListCodes replies with one page of an app's codes for platform staff.

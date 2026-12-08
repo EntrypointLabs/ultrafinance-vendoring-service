@@ -1,10 +1,7 @@
-// Starts the vendoring service. With the argument "migrate" it loads only the server and database settings,
-// takes the migration lock and applies the SQL files that have not run yet. With no argument it loads every
-// setting, fetches the token signing keys, builds the sealer, identity provider, guards and web server, hands each domain package
-// its routers, starts the outbox dispatcher, the market catalog sync, the new market policy worker, the API log
-// retention worker and the invite email worker, and serves
-// until a stop signal, then gives running requests the shutdown timeout to finish and waits for every worker to stop.
-
+// Package main starts the vendoring service. With "migrate" it loads only the server and database settings and applies
+// pending migrations under the migration lock. Otherwise it loads every setting, builds the keys, sealer, identity
+// provider, guards, web server and routes, starts the background workers and serves until a stop signal, then lets
+// running requests finish within the shutdown timeout and waits for every worker.
 // @title UltraFinance Vendoring Service API
 // @version 1.0
 // @description Businesses, their apps, keys, customers and copy trading, plus the platform staff admin API. Console routes under /console/v1 take a console session token, API routes under /v1 take an API key, admin routes under /admin/v1 take a staff JWT and internal routes under /internal/v1 take a service JWT, all as "Bearer <token>" in the Authorization header.
@@ -67,10 +64,19 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/mcp"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/organization"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/platform"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/predictions"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/referral"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/walletapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/webhook"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/migrations"
+)
+
+// These are the wallet service scopes this service's tokens hold for reads and for writes.
+const (
+	walletScopeRead  = "wallet:read"
+	walletScopeWrite = "wallet:write"
 )
 
 // migrateCommand is the argument that applies database migrations instead of serving requests.
@@ -149,8 +155,8 @@ func applyMigrations(ctx context.Context, db *postgres.DB, log *zap.Logger) erro
 	return nil
 }
 
-// modules returns every part of the service that adds routes, with the market sync and market policy routes working through sync and policy.
-func modules(sync *marketsync.Syncer, policy *marketpolicy.Worker) []httpapi.Module {
+// modules returns every part of the service that adds routes, with the market sync and market policy routes working through sync and policy and the console's wallet and routing routes through up.
+func modules(sync *marketsync.Syncer, policy *marketpolicy.Worker, up upstreams) []httpapi.Module {
 	return []httpapi.Module{
 		identity.Register,
 		organization.Register,
@@ -163,11 +169,13 @@ func modules(sync *marketsync.Syncer, policy *marketpolicy.Worker) []httpapi.Mod
 		platform.Register,
 		marketsync.Register(sync),
 		marketpolicy.Register(policy),
+		walletapi.Register(up.walletRead, up.walletWrite),
+		predictions.Register(up.routing),
 		mcp.Register(customer.Tools, referral.Tools, copytrading.Tools),
 	}
 }
 
-// newMarketSync builds this service's token signer when a key is set and the market syncer, which is off without ROUTING_URL.
+// newMarketSync checks the sync venues, then builds this service's token signer when a key is set and the market syncer, which is off without ROUTING_URL.
 func newMarketSync(cfg config.Config, db *postgres.DB, log *zap.Logger) (*auth.Signer, *marketsync.Syncer, error) {
 	var tokens *auth.Signer
 	if cfg.Auth.SigningKey != "" {
@@ -175,6 +183,9 @@ func newMarketSync(cfg config.Config, db *postgres.DB, log *zap.Logger) (*auth.S
 		if tokens, err = auth.NewSigner(cfg.Server.ServiceName, cfg.Auth.SigningKey, cfg.Auth.SigningKeyID); err != nil {
 			return nil, nil, err
 		}
+	}
+	if err := marketsync.CheckVenues(cfg.Sync.Venues); err != nil {
+		return nil, nil, err
 	}
 	var fetch marketsync.Fetcher
 	if cfg.Sync.Enabled() {
@@ -190,6 +201,28 @@ func newMarketSync(cfg config.Config, db *postgres.DB, log *zap.Logger) (*auth.S
 		BulkThreshold: cfg.Policy.BulkThreshold,
 	}, log)
 	return tokens, syncer, nil
+}
+
+// upstreams holds the clients the console routes call the wallet and routing services with.
+type upstreams struct {
+	walletRead  *upstream.Client
+	walletWrite *upstream.Client
+	routing     *upstream.Client
+}
+
+// newUpstreams builds the wallet and routing clients, each carrying this service's own service token; a service without an address gets a client that answers 503.
+func newUpstreams(cfg config.Config, tokens *auth.Signer) upstreams {
+	client := func(name, baseURL, audience string, scopes ...string) *upstream.Client {
+		if baseURL == "" {
+			return upstream.New(name, "", nil)
+		}
+		return upstream.New(name, baseURL, &http.Client{Transport: auth.Transport(tokens, audience, nil, scopes...)})
+	}
+	return upstreams{
+		walletRead:  client("wallet", cfg.Wallet.URL, cfg.Wallet.Audience, walletScopeRead),
+		walletWrite: client("wallet", cfg.Wallet.URL, cfg.Wallet.Audience, walletScopeRead, walletScopeWrite),
+		routing:     client("routing", cfg.Sync.RoutingURL, cfg.Sync.RoutingAudience),
+	}
 }
 
 // newMarketPolicy builds the worker that applies app policies to new markets and has the syncer check recent markets again after every sync.
@@ -356,7 +389,7 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, log *zap.Log
 	if tokens != nil {
 		deps.JWKS = tokens.JWKSHandler()
 	}
-	httpapi.Register(engine, deps, guards, docs.SwaggerInfo.ReadDoc(), modules(syncer, policy)...)
+	httpapi.Register(engine, deps, guards, docs.SwaggerInfo.ReadDoc(), modules(syncer, policy, newUpstreams(cfg, tokens))...)
 
 	mailer, err := newMailer(cfg.Server.AppEnv, log)
 	if err != nil {

@@ -1,8 +1,7 @@
-// Holds the webhook endpoint rules. A new endpoint gets a random signing secret that is returned once and
-// stored only sealed. Rotating stores a new sealed secret and keeps the old one, sealed under the same key,
-// valid for the grace time. Update, disable, enable and delete lock the row and write nothing when nothing
-// would change; enabling also clears the failure count, and a deleted endpoint is gone for every other route.
-// A test ping or a resend is queued in the outbox once per Idempotency-Key for package webhook to send.
+// Holds the webhook endpoint rules. A new endpoint's signing secret is returned once and stored only sealed; rotating
+// keeps the old sealed secret valid for the grace time. Update, disable, enable and delete lock the row and write
+// nothing when nothing changes; enabling clears the failure count and a deleted endpoint is gone for other routes. A
+// test ping or resend is queued in the outbox once per Idempotency-Key.
 
 package credential
 

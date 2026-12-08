@@ -1,8 +1,7 @@
-// Holds the rules for creating, listing and renaming organizations, accepting legal documents and reading
-// audit trails. Every change runs in one transaction together with its audit event. A rename locks the
+// Package organization holds the rules for creating, listing and renaming organizations, accepting legal documents and
+// reading audit trails. Every change runs in one transaction together with its audit event. A rename locks the
 // organization row and writes nothing when the name is unchanged; a legal acceptance is inserted only once
 // per document version, so a repeat returns the first row.
-
 package organization
 
 import (

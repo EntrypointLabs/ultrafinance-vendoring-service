@@ -1,0 +1,242 @@
+// Tests the wallet-backed routes on the real router and a real Postgres against a fake wallet: reads reach the
+// app's internal wallet routes with checked filters, reward writes need an operator with a second factor and a
+// retry key, send a derived key, are audited once and replay, and no WALLET_URL is 503.
+
+package walletapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/EntrypointLabs/ultrafinance-kit/auth"
+	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
+	"github.com/EntrypointLabs/ultrafinance-kit/postgres"
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/config"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/testdb"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
+)
+
+// fakeWallet records what reached it and answers with canned replies.
+type fakeWallet struct {
+	mu    sync.Mutex
+	calls []*http.Request
+	keys  []string
+	body  string
+}
+
+// ServeHTTP records the call and answers like the wallet's internal routes would.
+func (f *fakeWallet) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	f.mu.Lock()
+	f.calls = append(f.calls, r)
+	f.keys = append(f.keys, r.Header.Get(middleware.IdempotencyKeyHeader))
+	f.body = string(raw)
+	f.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/treasury"):
+		_, _ = w.Write([]byte(`{"balances":[{"unit":"usdc","treasury":"10","fee_revenue":"2","held_for_payouts":"1","secret_field":"x"}]}`))
+	case r.Method == http.MethodPost:
+		_, _ = w.Write([]byte(`{"id":"r1","status":"paid","amount":"5000000","internal_only":"x"}`))
+	default:
+		_, _ = w.Write([]byte(`{"items":[{"id":"p1","amount":"10","status":"completed","secret_field":"x"}],"next":"p1"}`))
+	}
+}
+
+// last returns the newest call the fake wallet saw.
+func (f *fakeWallet) last() *http.Request {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls[len(f.calls)-1]
+}
+
+// server is the real router with the wallet-backed routes on a fresh database, one organization and one app.
+type server struct {
+	db     *postgres.DB
+	ctx    context.Context
+	engine *gin.Engine
+	org    model.Organization
+	app    model.App
+	path   string
+}
+
+// newServer builds the router with the wallet reached through the given client.
+func newServer(t *testing.T, wallet *upstream.Client) server {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	db := testdb.New(t)
+	fetcher, err := auth.NewJWKSFetcher(auth.Issuer{Name: "test-staff", JWKSURL: "https://issuer.invalid/jwks.json", Kind: auth.User})
+	require.NoError(t, err)
+	guards := authn.NewGuards(db.DB, auth.NewVerifier(fetcher), authn.Config{
+		Audience: "test", StaffIssuer: "test-staff", MFAWindow: time.Minute, RateLimitRPS: 10000, RateLimitBurst: 10000,
+		IdempotencyTTL: time.Hour, KeyStore: middleware.NewMemoryIdempotencyStore(100),
+	})
+	cfg := config.Config{Server: config.Server{RequestTimeout: 30 * time.Second, MaxBodyBytes: 1 << 20}}
+	deps := httpapi.Deps{DB: db, Log: zap.NewNop(), Cfg: cfg, Errors: httpapi.NewErrorMapper()}
+	engine := gin.New()
+	httpapi.Register(engine, deps, guards, "{}", Register(wallet, wallet))
+	org := testdb.Organization(t, db)
+	app := testdb.App(t, db, org)
+	path := "/console/v1/organizations/" + org.PublicID.String() + "/apps/" + app.PublicID.String()
+	return server{db: db, ctx: context.Background(), engine: engine, org: org, app: app, path: path}
+}
+
+// session gives a new member the role and returns their session token, second factor checked when mfa is true.
+func (s server) session(t *testing.T, role string, mfa bool) string {
+	t.Helper()
+	user := testdb.ConsoleUser(t, s.db)
+	testdb.Member(t, s.db, s.org, user, role)
+	token := authn.SessionTokenPrefix + secret.Token(32)
+	row := model.ConsoleSession{ID: store.NewID(), ConsoleUserID: user.ID, TokenHash: secret.Hash(token), ExpiresAt: time.Now().Add(time.Hour)}
+	if mfa {
+		now := time.Now()
+		row.MFASatisfiedAt = &now
+	}
+	_, err := s.db.NewInsert().Model(&row).Exec(s.ctx)
+	require.NoError(t, err)
+	return token
+}
+
+// call sends one request and returns the recorder.
+func (s server) call(t *testing.T, token, method, path, body, key string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if key != "" {
+		req.Header.Set(middleware.IdempotencyKeyHeader, key)
+	}
+	rec := httptest.NewRecorder()
+	s.engine.ServeHTTP(rec, req)
+	return rec
+}
+
+// trailCount counts an action on the app's audit trail.
+func (s server) trailCount(t *testing.T, action string) int {
+	t.Helper()
+	n, err := s.db.NewSelect().Model((*model.AuditEvent)(nil)).Where("scope_type = 'app'").Where("scope_id = ?", s.app.AppID).Where("action = ?", action).Count(s.ctx)
+	require.NoError(t, err)
+	return int(n)
+}
+
+// errorCode reads the error code of a failed reply.
+func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), rec.Body.String())
+	return body.Error.Code
+}
+
+// TestReads checks each list and the treasury reach the app's internal wallet route with checked paging and filters, and unknown wallet fields are dropped.
+func TestReads(t *testing.T) {
+	fake := &fakeWallet{}
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	s := newServer(t, upstream.New("wallet", srv.URL, srv.Client()))
+	viewer := s.session(t, authn.RoleViewer, false)
+	prefix := "/internal/v1/apps/" + strconv.Itoa(s.app.AppID)
+
+	for route, upstreamPath := range map[string]string{"/payouts": "/payouts", "/payout-destinations": "/payout-destinations", "/referral-rewards": "/referral-rewards"} {
+		rec := s.call(t, viewer, http.MethodGet, s.path+route+"?limit=20", "", "")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.NotContains(t, rec.Body.String(), "secret_field")
+		require.Contains(t, rec.Body.String(), `"next":"p1"`)
+		require.Equal(t, prefix+upstreamPath, fake.last().URL.Path)
+		require.Equal(t, "20", fake.last().URL.Query().Get("limit"))
+	}
+
+	customer := uuid.New()
+	rec := s.call(t, viewer, http.MethodGet, s.path+"/referral-rewards?status=payable&customer_id="+customer.String(), "", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "payable", fake.last().URL.Query().Get("status"))
+	require.Equal(t, customer.String(), fake.last().URL.Query().Get("customer_id"))
+	require.Equal(t, http.StatusBadRequest, s.call(t, viewer, http.MethodGet, s.path+"/referral-rewards?status=lost", "", "").Code)
+	require.Equal(t, http.StatusBadRequest, s.call(t, viewer, http.MethodGet, s.path+"/referral-rewards?customer_id=nope", "", "").Code)
+	require.Equal(t, http.StatusBadRequest, s.call(t, viewer, http.MethodGet, s.path+"/payouts?limit=500", "", "").Code)
+
+	rec = s.call(t, viewer, http.MethodGet, s.path+"/treasury", "", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, prefix+"/treasury", fake.last().URL.Path)
+	require.JSONEq(t, `{"balances":[{"unit":"usdc","treasury":"10","fee_revenue":"2","held_for_payouts":"1"}]}`, rec.Body.String())
+}
+
+// TestRewardWrites checks the role, second factor and retry key, the derived key sent upstream, one audit event per write and an unchanged replay.
+func TestRewardWrites(t *testing.T) {
+	fake := &fakeWallet{}
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	s := newServer(t, upstream.New("wallet", srv.URL, srv.Client()))
+	viewer := s.session(t, authn.RoleViewer, true)
+	operatorNoMFA := s.session(t, authn.RoleOperator, false)
+	operator := s.session(t, authn.RoleOperator, true)
+	reward := uuid.NewString()
+	paid := s.path + "/referral-rewards/" + reward + "/paid"
+
+	require.Equal(t, http.StatusForbidden, s.call(t, viewer, http.MethodPost, paid, `{}`, uuid.NewString()).Code)
+	rec := s.call(t, operatorNoMFA, http.MethodPost, paid, `{}`, uuid.NewString())
+	require.Equal(t, authn.CodeMFARequired, errorCode(t, rec))
+	require.Equal(t, http.StatusBadRequest, s.call(t, operator, http.MethodPost, paid, `{}`, "").Code)
+	require.Equal(t, http.StatusNotFound, s.call(t, operator, http.MethodPost, s.path+"/referral-rewards/nope/paid", `{}`, uuid.NewString()).Code)
+	require.Empty(t, fake.calls, "nothing reached the wallet yet")
+
+	key := uuid.NewString()
+	first := s.call(t, operator, http.MethodPost, paid, `{"reference":"bank-123"}`, key)
+	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+	require.NotContains(t, first.Body.String(), "internal_only")
+	require.Equal(t, "/internal/v1/apps/"+strconv.Itoa(s.app.AppID)+"/referral-rewards/"+reward+"/paid", fake.last().URL.Path)
+	require.JSONEq(t, `{"reference":"bank-123"}`, fake.body)
+	require.Len(t, fake.keys[0], 64)
+	require.NotEqual(t, key, fake.keys[0], "the console's own key is never sent as is")
+	again := s.call(t, operator, http.MethodPost, paid, `{"reference":"bank-123"}`, key)
+	require.JSONEq(t, first.Body.String(), again.Body.String())
+	require.Len(t, fake.calls, 1, "a replay is answered here")
+	require.Equal(t, 1, s.trailCount(t, actionRewardPaid))
+
+	rec = s.call(t, operator, http.MethodPost, s.path+"/referral-rewards/"+reward+"/cancel", "", uuid.NewString())
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, 1, s.trailCount(t, actionRewardCancelled))
+}
+
+// TestWalletNotConfigured checks every wallet route answers 503 wallet_not_configured without WALLET_URL.
+func TestWalletNotConfigured(t *testing.T) {
+	s := newServer(t, upstream.New("wallet", "", nil))
+	viewer := s.session(t, authn.RoleViewer, false)
+	operator := s.session(t, authn.RoleOperator, true)
+	for _, path := range []string{"/payouts", "/payout-destinations", "/referral-rewards", "/treasury"} {
+		rec := s.call(t, viewer, http.MethodGet, s.path+path, "", "")
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		require.Equal(t, "wallet_not_configured", errorCode(t, rec))
+	}
+	rec := s.call(t, operator, http.MethodPost, s.path+"/referral-rewards/"+uuid.NewString()+"/cancel", "", uuid.NewString())
+	require.Equal(t, "wallet_not_configured", errorCode(t, rec))
+	require.Zero(t, s.trailCount(t, actionRewardCancelled))
+}

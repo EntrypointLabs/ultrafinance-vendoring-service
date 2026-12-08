@@ -1,9 +1,7 @@
-// Staff rules for the market catalog, break-glass access grants, audit trails and usage. A spot market's venue
-// leverage limit is always 1, since spot trades never borrow. Any staff add or change of a market marks it staff
-// owned, so the catalog sync leaves its status and leverage alone, unless the change hands it back. A grant must be
-// approved by someone other than its holder, lasts at most eight hours, and write access needs risk,
-// compliance or admin approval. Rechecking a trail recomputes each event's hash in order inside one read-only
-// snapshot and reports the first missing, altered or re-linked event, or a chain head that does not match.
+// Staff rules for the market catalog, access grants, audit trails and usage. A spot market's leverage limit is always
+// 1, and any staff change marks a market staff owned so the sync leaves it alone unless handed back. A grant needs an
+// approver other than its holder, lasts at most eight hours, and write access needs risk, compliance or admin. Trail
+// checks recompute each hash in one read-only snapshot and report the first broken event or head.
 
 package platform
 

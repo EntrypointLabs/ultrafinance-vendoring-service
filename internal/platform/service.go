@@ -1,8 +1,7 @@
-// Staff rules for staff members and organizations, plus helpers the other service files share. Each change
-// runs in one transaction with its audit event, and a repeat that changes nothing writes nothing. Nobody can
+// Package platform holds the staff rules for staff members and organizations, plus helpers the other files share. Each
+// change runs in one transaction with its audit event, and a repeat that changes nothing writes nothing. Nobody can
 // change their own role or disable themselves, and at least one active admin always remains. Organization
 // status moves follow a fixed list, and changes to an organization are also copied to the platform trail.
-
 package platform
 
 import (

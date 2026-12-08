@@ -1,7 +1,6 @@
-// Defines the service, the names it writes to the audit trail and the helpers its three parts share:
-// starting an audit event for the caller's app, locking an agent so it cannot be retired while a key is made
-// for it, trimming optional text and comparing optional values.
-
+// Package credential manages an app's agents, API keys and webhook endpoints. It names what it writes to the audit trail
+// and shares helpers: starting an audit event for the caller's app, locking an agent so it cannot be retired while a
+// key is made for it, trimming optional text and comparing optional values.
 package credential
 
 import (

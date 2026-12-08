@@ -1,9 +1,7 @@
-// Builds one router per kind of caller and hands them to each domain package. Every request first has its address,
-// user agent and device id saved for the audit trail. Every group starts with a rate limit by address, the lockout of
-// callers that keep failing to sign in, a timeout and a body size limit, then its sign-in guard and a second rate
-// limit by signed-in caller. Narrower groups add the seat, app and staff checks; hooks in Deps run first on /v1.
-// Also serves health, readiness, liveness, the API reference pages and, when this service signs its own tokens, the
-// public keys other services check them with.
+// Builds one router per kind of caller and hands them to each module. Every group runs a rate limit by address, the
+// lockout, a timeout and a body limit, then its sign-in guard and a rate limit by caller; narrower groups add the seat,
+// app and staff checks, and Deps hooks run first on /v1. Also serves health, readiness, liveness, the API reference and,
+// when this service signs tokens, its public keys.
 
 package httpapi
 

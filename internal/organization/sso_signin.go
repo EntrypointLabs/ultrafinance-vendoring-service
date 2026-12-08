@@ -1,8 +1,7 @@
-// Holds the single sign-on handshake. Begin finds the one live configuration for an organization slug or an
-// email's domain and asks the identity provider for the address to send the browser to. Finish has the
-// provider check the returned token, then accepts it only for an existing active user with an active seat in
-// the organization whose own configuration vouched, with an email on one of its domains. Every refusal is
-// the same 401.
+// Holds the single sign-on handshake. Begin finds the one live configuration for an organization slug or email domain
+// and returns the provider's start address. Finish has the provider check the token, then accepts only an existing
+// active user with an active seat in the organization whose configuration vouched, with an email on one of its
+// domains. Every refusal is the same 401.
 
 package organization
 

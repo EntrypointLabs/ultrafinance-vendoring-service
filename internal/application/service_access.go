@@ -30,7 +30,7 @@ func (s *service) setAccess(ctx context.Context, app model.App, by caller, req a
 		if err != nil {
 			return err
 		}
-		if err := requireOpen(cur); err != nil {
+		if err := RequireOpen(cur); err != nil {
 			return err
 		}
 		out = cur

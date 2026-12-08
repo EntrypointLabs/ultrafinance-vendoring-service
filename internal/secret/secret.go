@@ -1,9 +1,6 @@
-// Tools for secret values. LocalSealer encrypts with one AES-256-GCM key from the settings, puts a fresh random
-// nonce in front of the result and names the key it used, so Open can refuse a value sealed with another key.
-// Token draws random letters and digits, throwing away bytes that would make some characters more likely.
-// Hash is a plain SHA-256 fingerprint for long random tokens, MAC is a keyed one (HMAC-SHA-256) for guessable
-// values, and Equal compares fingerprints in constant time.
-
+// Package secret holds tools for secret values. LocalSealer encrypts with one AES-256-GCM key, a fresh nonce in front,
+// and names the key so Open refuses another key's value. Token draws unbiased random letters and digits. Hash is
+// SHA-256 for long random tokens, MAC is HMAC-SHA-256 for guessable values, and Equal compares in constant time.
 package secret
 
 import (

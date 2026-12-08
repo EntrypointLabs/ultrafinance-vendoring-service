@@ -1,7 +1,7 @@
-// Wires the referral routes onto the shared routers. Console routes sit under an organization's app, with saving
-// settings limited to admins with a second factor and referral decisions to operators. API key routes need a
-// secret key and the referral read or write scope, and a retry key on writes. Staff get two read-only lists that
-// need a live access grant.
+// Wires the referral routes. Console routes sit under an organization's app: settings and custom codes need an
+// admin with a second factor, other code changes an operator with a second factor, and referral decisions an
+// operator. API key routes need a secret key with the referral scopes, and a retry key on writes. Staff get two
+// read-only lists behind a live access grant.
 
 package referral
 
@@ -29,6 +29,11 @@ func registerConsole(h *handler, r gin.IRouter, g *authn.Guards) {
 	r.GET("/referral-settings/versions", h.listSettingsVersions)
 	r.POST("/referral-settings", g.Role(authn.RoleAdmin), g.MFA(), g.Idempotency(), h.saveSettings)
 	r.GET("/referral-codes", h.consoleListCodes)
+	r.POST("/referral-codes", g.Role(authn.RoleAdmin), g.MFA(), g.Idempotency(), h.consoleCustomCode)
+	codes := r.Group("/referral-codes", g.Role(authn.RoleOperator), g.MFA(), g.Idempotency())
+	codes.POST("/auto", h.consoleAutoCode)
+	codes.POST("/:"+codeParam+"/disable", h.consoleDisableCode)
+	codes.POST("/:"+codeParam+"/enable", h.consoleEnableCode)
 	r.GET("/referrals", h.consoleListReferrals)
 	r.GET("/referrals/:"+referralParam, h.consoleGetReferral)
 	operator := r.Group("/referrals/:"+referralParam, g.Role(authn.RoleOperator))

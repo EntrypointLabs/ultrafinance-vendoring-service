@@ -1,8 +1,7 @@
-// Holds the rules for what an app offers. A capability request is stored once and reopened only if it was
-// rejected. A product can be switched on only while its capability is active. A market can be listed only
-// if it is in the catalog, its product is set up, and the app's leverage cap is within the venue's limit and
-// the approved ceiling. Each change is one transaction with its audit event, and a repeat writes nothing. MarketEnabler
-// gives background workers the same market rules inside their own transaction.
+// Holds the rules for what an app offers. A capability request is stored once and reopened only after a rejection; a
+// product is on only while its capability is active; a market needs the catalog, its product set up and a cap within
+// the venue limit and approved ceiling. Each change is one transaction with its audit event and a repeat writes nothing.
+// MarketEnabler gives workers the same market rules in their own transaction.
 
 package application
 
@@ -28,7 +27,7 @@ func (s *service) listCapabilities(ctx context.Context, app model.App) ([]model.
 
 // requestCapability asks platform staff for a capability; an existing row is returned as it is unless it was rejected, which reopens it.
 func (s *service) requestCapability(ctx context.Context, app model.App, by caller, name string, evidence *string) (model.AppCapability, error) {
-	if err := requireOpen(app); err != nil {
+	if err := RequireOpen(app); err != nil {
 		return model.AppCapability{}, err
 	}
 	evidence = trimmed(evidence)
@@ -89,7 +88,7 @@ func (s *service) listProducts(ctx context.Context, app model.App) ([]model.AppP
 
 // setProduct switches a product on or off; switching on needs the matching capability to be active.
 func (s *service) setProduct(ctx context.Context, app model.App, by caller, name string, enabled bool) (model.AppProduct, error) {
-	if err := requireOpen(app); err != nil {
+	if err := RequireOpen(app); err != nil {
 		return model.AppProduct{}, err
 	}
 	var out model.AppProduct
@@ -182,7 +181,7 @@ func (s *service) setMarket(ctx context.Context, app model.App, by caller, marke
 
 // setMarketTx applies every rule of setting an app's market inside the caller's transaction and audits the change as actor.
 func (s *service) setMarketTx(ctx context.Context, tx bun.IDB, app model.App, actor audit.Actor, marketID uuid.UUID, req marketRequest) (model.AppMarket, model.Market, error) {
-	if err := requireOpen(app); err != nil {
+	if err := RequireOpen(app); err != nil {
 		return model.AppMarket{}, model.Market{}, err
 	}
 	if err := checkLeverage(req.MaxLeverage); err != nil {

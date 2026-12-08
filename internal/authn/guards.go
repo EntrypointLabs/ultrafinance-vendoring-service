@@ -1,9 +1,7 @@
-// The guards: the checks that run before a handler and decide who is calling. Each one reads the token or the
-// URL, looks the caller up in the database (session by token hash, API key by key id, staff by the sign-in
-// subject matching the token's sub, organization and app by public id) and either stops the request or saves what it found on the request.
-// Also here: the rate limit and the two retry guards, which name the caller by identity or, failing that, by
-// address. API keys are checked by the kit's apikey package, which the wallet service shares.
-
+// Package authn holds the guards that run before a handler and decide who is calling: each looks the caller or the app
+// up (session by token hash, API key by key id, staff by sign-in subject, organization and app by public id, or by
+// number for services) and stops the request or saves what it found. Also the rate limit and the two retry guards,
+// which name the caller by identity or address. API keys are checked by the kit's apikey package.
 package authn
 
 import (
@@ -12,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -178,8 +177,18 @@ func (g *Guards) StaffRole(roles ...string) gin.HandlerFunc {
 
 // StaffApp loads the app named in the URL for staff routes that manage the app itself, not its data.
 func (g *Guards) StaffApp() gin.HandlerFunc {
+	return g.setApp(g.appByPublicID)
+}
+
+// ServiceApp loads the app another backend service named in the URL, by its number or by its public id.
+func (g *Guards) ServiceApp() gin.HandlerFunc {
+	return g.setApp(g.appByAnyID)
+}
+
+// setApp loads the app with the given lookup and saves it on the request for the handler.
+func (g *Guards) setApp(load func(*gin.Context) (model.App, bool)) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		app, ok := g.appByPublicID(c)
+		app, ok := load(c)
 		if !ok {
 			return
 		}
@@ -430,15 +439,28 @@ func RequireSecret(ctx context.Context) *httperror.Error {
 
 // appByPublicID loads the app named in the URL and answers not found when it does not exist.
 func (g *Guards) appByPublicID(c *gin.Context) (model.App, bool) {
-	notFound := httperror.NotFound("app not found")
 	publicID, err := uuid.Parse(c.Param(AppParam))
 	if err != nil {
-		deny(c, notFound)
+		deny(c, httperror.NotFound("app not found"))
 		return model.App{}, false
 	}
+	return g.loadApp(c, "public_id = ?", publicID)
+}
+
+// appByAnyID loads the app named in the URL by its number, or by its public id when the value is not a number.
+func (g *Guards) appByAnyID(c *gin.Context) (model.App, bool) {
+	appID, err := strconv.Atoi(c.Param(AppParam))
+	if err != nil {
+		return g.appByPublicID(c)
+	}
+	return g.loadApp(c, "app_id = ?", appID)
+}
+
+// loadApp loads the one app matching the condition and answers not found when there is none.
+func (g *Guards) loadApp(c *gin.Context, where string, arg any) (model.App, bool) {
 	var app model.App
-	err = g.db.NewSelect().Model(&app).Where("public_id = ?", publicID).Scan(c.Request.Context())
-	if failed(c, err, notFound) {
+	err := g.db.NewSelect().Model(&app).Where(where, arg).Scan(c.Request.Context())
+	if failed(c, err, httperror.NotFound("app not found")) {
 		return model.App{}, false
 	}
 	return app, true

@@ -1,8 +1,7 @@
-// Holds the agent rules. Creating and updating check the name, tools and daily spend limit; an update locks
-// the row and writes nothing when the details are unchanged. Pause, resume and retire share moveAgent, which
-// locks the row, does nothing if it is already in that status and refuses to bring back a retired agent.
-// Retiring revokes all of the agent's keys in the same transaction and lists them in the audit event. Pause all
-// and resume all move every agent still in the old status in one guarded update and audit each one.
+// Holds the agent rules. Create and update check the name, tools and daily spend limit; an unchanged update writes
+// nothing. Pause, resume and retire share moveAgent, which locks the row, skips a status already held and never brings
+// back a retired agent; retiring revokes the agent's keys in the same transaction. Pause all and resume all move every
+// agent still in the old status in one guarded update and audit each one.
 
 package credential
 

@@ -1,9 +1,7 @@
-// Tests the market catalog sync against a real Postgres and a fake routing server, with no network: markets are added
-// once and a rerun changes nothing, two replicas give one run, a failing, empty or malformed venue is left untouched
-// while the others sync, misses delist only after N runs, the mass delist guard holds unless forced, World outcomes
-// follow resolution, staff rows are left alone, a fallen leverage limit lowers app caps, failures back off and
-// recover, a stopped run leaves no partial venue, the admin routes and health report the state, bulk listings are marked, and
-// routing's estimated mark is stored on every refresh.
+// Tests the market sync on a real Postgres against a fake routing server: one add per market and idle reruns, one run
+// across replicas, bad venues left untouched, delisting after N misses, the mass delist guard and force, every prediction
+// venue, World resolution, staff rows left alone, app caps lowered with a fallen limit, backoff and recovery, no partial
+// venue on a stop, the admin routes, health, bulk marks, the estimated mark and the venue check.
 
 package marketsync
 
@@ -26,6 +24,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
 	"github.com/EntrypointLabs/ultrafinance-kit/postgres"
+	"github.com/caarlos0/env/v11"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -37,11 +36,12 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/config"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/predictions"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/testdb"
 )
 
 // allVenues are the venues every test syncs.
-var allVenues = []string{"jupiter", "phoenix", "world", "hyperliquid"}
+var allVenues = []string{"jupiter", "phoenix", "world", "hyperliquid", "jupiter_pm"}
 
 // routing is a fake routing service: each venue answers a list, a status with a raw body, or waits.
 type routing struct {
@@ -128,10 +128,10 @@ func perps(venue, prefix string, n int, lev string) []map[string]any {
 	return out
 }
 
-// outcomes returns the YES and NO markets of one World market with the given status and fields.
-func outcomes(key, status string, extra ...any) []map[string]any {
-	yes := market("world", "prediction", key+":YES", append([]any{"status", status}, extra...)...)
-	no := market("world", "prediction", key+":NO", append([]any{"status", status}, extra...)...)
+// outcomes returns the YES and NO markets of one prediction market on a venue with the given status and fields.
+func outcomes(venue, key, status string, extra ...any) []map[string]any {
+	yes := market(venue, "prediction", key+":YES", append([]any{"status", status}, extra...)...)
+	no := market(venue, "prediction", key+":NO", append([]any{"status", status}, extra...)...)
 	return []map[string]any{yes, no}
 }
 
@@ -217,8 +217,9 @@ func (f *fixture) standard() {
 		market("jupiter", "spot", "SOL/USDC", "volume24hUsd", "1250000.5", "liquidityUsd", 900000, "listedAt", "2026-01-02T03:04:05Z"),
 		market("jupiter", "spot", "NVDAx/USDC", "volume24hUsd", "garbage", "listedAt", 1767323045000))
 	f.routing.set("phoenix", market("phoenix", "perp", "SOL", "maxLeverage", "20", "openInterestUsd", "5000"))
-	f.routing.set("world", outcomes("mkt-1", "active")...)
+	f.routing.set("world", outcomes("world", "mkt-1", "active")...)
 	f.routing.set("hyperliquid", market("hyperliquid", "perp", "BTC", "maxLeverage", "40"), market("hyperliquid", "spot", "PURR/USDC"))
+	f.routing.set("jupiter_pm", outcomes("jupiter_pm", "POLY-1", "active")...)
 }
 
 // decimalOf reads a decimal for comparisons.
@@ -270,7 +271,7 @@ func TestNewMarketsAddedOnce(t *testing.T) {
 		}
 	}
 	events := f.count(t, (*model.MarketListedEvent)(nil))
-	require.Equal(t, 7, events)
+	require.Equal(t, 9, events)
 	audits := f.count(t, (*model.AuditEvent)(nil))
 
 	f.clock = f.clock.Add(time.Minute)
@@ -430,12 +431,12 @@ func TestWorldResolution(t *testing.T) {
 	past := f.clock.Add(-time.Hour).Format(time.RFC3339)
 	var list []map[string]any
 	for i := range 6 {
-		list = append(list, outcomes(fmt.Sprintf("open-%d", i), "active")...)
+		list = append(list, outcomes("world", fmt.Sprintf("open-%d", i), "active")...)
 	}
-	list = append(list, outcomes("done", "resolved")...)
-	list = append(list, outcomes("late", "active", "closesAt", past)...)
-	list = append(list, outcomes("halt", "paused")...)
-	list = append(list, outcomes("odd", "something_new")...)
+	list = append(list, outcomes("world", "done", "resolved")...)
+	list = append(list, outcomes("world", "late", "active", "closesAt", past)...)
+	list = append(list, outcomes("world", "halt", "paused")...)
+	list = append(list, outcomes("world", "odd", "something_new")...)
 	f.routing.set("world", list...)
 	f.run(t, RunOptions{})
 	w := f.markets(t, "world")
@@ -461,6 +462,51 @@ func TestWorldResolution(t *testing.T) {
 	f.run(t, RunOptions{})
 	require.Equal(t, model.MarketDelisted, f.markets(t, "world")["open-2:YES"].Status)
 	require.Equal(t, model.MarketListed, f.markets(t, "world")["open-2:NO"].Status)
+}
+
+// TestPredictionVenuesSynced checks every prediction venue the console offers syncs its markets once as predictions and refuses other kinds.
+func TestPredictionVenuesSynced(t *testing.T) {
+	f := newFixture(t, func(c *Config) { c.Venues = predictions.Venues })
+	for _, v := range predictions.Venues {
+		f.routing.set(v, outcomes(v, "evt-1", "active", "volume24hUsd", "1500")...)
+	}
+	res := f.run(t, RunOptions{})
+	for _, v := range predictions.Venues {
+		require.Equal(t, VenueResult{Venue: v, Outcome: OutcomeSynced, Added: 2}, res[v], v)
+		yes := f.markets(t, v)["evt-1:YES"]
+		require.Equal(t, "predictions", yes.Product, v)
+		require.Equal(t, model.MarketListed, yes.Status, v)
+		require.Nil(t, yes.VenueMaxLeverage, v)
+		require.True(t, decimalOf("1500").Equal(*yes.Volume24hUSD), v)
+	}
+	events := f.count(t, (*model.MarketListedEvent)(nil))
+	require.Equal(t, 2*len(predictions.Venues), events)
+
+	f.clock = f.clock.Add(time.Minute)
+	res = f.run(t, RunOptions{})
+	for _, v := range predictions.Venues {
+		require.Equal(t, VenueResult{Venue: v, Outcome: OutcomeSynced}, res[v], "a rerun adds nothing on %s", v)
+	}
+	require.Equal(t, events, f.count(t, (*model.MarketListedEvent)(nil)))
+
+	before := f.markets(t, "jupiter_pm")
+	f.routing.set("jupiter_pm", market("jupiter_pm", "perp", "SOL", "maxLeverage", "10"))
+	res = f.run(t, RunOptions{Venues: []string{"jupiter_pm"}})
+	require.Equal(t, OutcomeFailed, res["jupiter_pm"].Outcome)
+	require.Equal(t, before, f.markets(t, "jupiter_pm"))
+}
+
+// TestCheckVenues checks the default sync venues and every prediction venue pass and an unknown venue is refused by name.
+func TestCheckVenues(t *testing.T) {
+	var m config.MarketSync
+	require.NoError(t, env.Parse(&m))
+	require.Subset(t, m.Venues, predictions.Venues)
+	require.NoError(t, CheckVenues(m.Venues))
+	require.NoError(t, CheckVenues(predictions.Venues))
+	err := CheckVenues([]string{"jupiter", "dydx"})
+	require.ErrorContains(t, err, "MARKET_SYNC_VENUES")
+	require.ErrorContains(t, err, "dydx")
+	require.NotContains(t, err.Error(), `"jupiter"`)
 }
 
 // TestStaffLockRespected checks the sync never changes or relists a staff owned market and only marks it seen.
@@ -704,7 +750,7 @@ func TestAdminRoutes(t *testing.T) {
 	var view StatusView
 	require.NoError(t, json.Unmarshal(body, &view))
 	require.True(t, view.Enabled)
-	require.Len(t, view.Venues, 4)
+	require.Len(t, view.Venues, len(allVenues))
 	require.Nil(t, view.Venues[0].LastAttemptAt)
 
 	status, _ = a.call(t, support, http.MethodPost, "/admin/v1/markets/sync", "{}", uuid.NewString())
@@ -721,7 +767,7 @@ func TestAdminRoutes(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, string(first))
 	var run RunView
 	require.NoError(t, json.Unmarshal(first, &run))
-	require.Len(t, run.Results, 4)
+	require.Len(t, run.Results, len(allVenues))
 	require.NotNil(t, run.Venues[0].LastSuccessAt)
 	status, again := a.call(t, engineer, http.MethodPost, "/admin/v1/markets/sync", "{}", key)
 	require.Equal(t, http.StatusOK, status)
@@ -781,7 +827,7 @@ func TestHealthDegradedWhenStale(t *testing.T) {
 	require.Equal(t, "ok", health())
 	a.clock = a.clock.Add(16 * time.Minute)
 	require.Equal(t, "degraded", health())
-	a.routing.set("world", outcomes("mkt-1", "active")...)
+	a.routing.set("world", outcomes("world", "mkt-1", "active")...)
 	a.run(t, RunOptions{})
 	require.Equal(t, "ok", health())
 }
@@ -829,11 +875,11 @@ func TestBulkListingsAndAfterSync(t *testing.T) {
 // TestMetricsEstimatedFollowsRouting checks the sync stores extra.usdEstimated, sent as "true" or true, and resets it on every refresh.
 func TestMetricsEstimatedFollowsRouting(t *testing.T) {
 	f := newFixture(t, func(c *Config) { c.Venues = []string{"world"} })
-	list := outcomes("text", "active", "volume24hUsd", "612000", "extra", map[string]any{"usdEstimated": "true", "venueStatus": "open"})
-	list = append(list, outcomes("flag", "active", "extra", map[string]any{"usdEstimated": true})...)
-	list = append(list, outcomes("plain", "active", "volume24hUsd", "1000")...)
-	list = append(list, outcomes("other", "active", "extra", map[string]any{"usdEstimated": "false"})...)
-	list = append(list, outcomes("odd", "active", "extra", "not an object")...)
+	list := outcomes("world", "text", "active", "volume24hUsd", "612000", "extra", map[string]any{"usdEstimated": "true", "venueStatus": "open"})
+	list = append(list, outcomes("world", "flag", "active", "extra", map[string]any{"usdEstimated": true})...)
+	list = append(list, outcomes("world", "plain", "active", "volume24hUsd", "1000")...)
+	list = append(list, outcomes("world", "other", "active", "extra", map[string]any{"usdEstimated": "false"})...)
+	list = append(list, outcomes("world", "odd", "active", "extra", "not an object")...)
 	f.routing.set("world", list...)
 	res := f.run(t, RunOptions{})
 	require.Equal(t, OutcomeSynced, res["world"].Outcome)

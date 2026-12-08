@@ -1,6 +1,5 @@
-// The shared parts of the referral rules: who is calling, the settings in force and whether referrals are on,
-// whether a customer may refer or be referred, and the number checks for rates and dollar amounts.
-
+// Package referral runs an app's referral program. Its shared parts: who is calling, the settings in force and whether
+// referrals are on, whether a customer may refer or be referred, and the number checks for rates and dollar amounts.
 package referral
 
 import (

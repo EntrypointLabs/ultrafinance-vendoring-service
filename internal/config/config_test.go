@@ -83,13 +83,13 @@ func TestBusinessRedisNames(t *testing.T) {
 	})
 }
 
-// TestMarketSyncValidate checks the sync defaults pass, the routing address must be https or local http, unknown venues and bad counts are refused, and a signing key needs its id.
+// TestMarketSyncValidate checks the sync defaults pass, the routing address must be https or local http, bad counts are refused, and a signing key needs its id.
 func TestMarketSyncValidate(t *testing.T) {
 	var m MarketSync
 	require.NoError(t, env.Parse(&m))
 	require.NoError(t, m.Validate())
 	require.False(t, m.Enabled())
-	require.Equal(t, []string{"jupiter", "phoenix", "world", "hyperliquid"}, m.Venues)
+	require.Equal(t, []string{"jupiter", "phoenix", "world", "hyperliquid", "jupiter_pm"}, m.Venues)
 	require.Equal(t, 3, m.DelistAfter)
 	require.Equal(t, 20, m.MaxDelistPct)
 
@@ -103,15 +103,33 @@ func TestMarketSyncValidate(t *testing.T) {
 		}
 	}
 	bad := m
-	bad.Venues = []string{"jupiter", "dydx"}
-	require.ErrorContains(t, bad.Validate(), "dydx")
-	bad = m
 	bad.DelistAfter, bad.MaxDelistPct = 0, 101
 	require.ErrorContains(t, bad.Validate(), "MARKET_SYNC_DELIST_AFTER")
 	require.ErrorContains(t, bad.Validate(), "MARKET_SYNC_MAX_DELIST_PCT")
 
 	a := Auth{Audience: "x", SigningKey: "key"}
 	require.ErrorContains(t, a.Validate(), "AUTH_SIGNING_KEY_ID")
+}
+
+// TestWalletValidate checks the wallet defaults pass with the wallet off, the address must be https or local http, and the audience must be set.
+func TestWalletValidate(t *testing.T) {
+	var w Wallet
+	require.NoError(t, env.Parse(&w))
+	require.NoError(t, w.Validate())
+	require.False(t, w.Enabled())
+	require.Equal(t, "ultrafinance-wallet-service", w.Audience)
+	for raw, ok := range map[string]bool{"https://wallet.internal": true, "http://127.0.0.1:8082": true, "http://wallet.internal": false, "https://wallet.internal?x=1": false} {
+		c := w
+		c.URL = raw
+		if ok {
+			require.NoError(t, c.Validate(), raw)
+			require.True(t, c.Enabled())
+		} else {
+			require.ErrorContains(t, c.Validate(), "WALLET_URL", raw)
+		}
+	}
+	w.Audience = ""
+	require.ErrorContains(t, w.Validate(), "WALLET_AUDIENCE")
 }
 
 // TestReleaseNeedsRouting checks release mode refuses to start without ROUTING_URL while debug mode only runs without the sync.

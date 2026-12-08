@@ -1,8 +1,7 @@
-// Tests the console routes of this package end to end: each test sends HTTP requests through the real router
-// and sign-in checks against a fresh Postgres database, then reads the replies, the rows and the audit trail.
-// They walk the life of organizations, seats, invites and sign-on settings, sign in through a fake identity
-// provider, and check who may call what, that one organization cannot reach another's rows, that
-// repeated writes change nothing, and that every invite and resend emails its link exactly once.
+// End-to-end tests of this package's console routes through the real router and sign-in checks on a fresh Postgres,
+// with a fake identity provider. They walk organizations, seats, invites and sign-on settings and check who may call
+// what, that one organization cannot reach another's rows, that repeated writes change nothing, and that every invite
+// and resend emails its link exactly once.
 
 package organization
 

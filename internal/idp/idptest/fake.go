@@ -1,7 +1,6 @@
-// An identity provider kept in memory for tests. It hands out email codes and one-time tokens that the test
-// can read or mint, checks the code verifier against the challenge a token was minted for, and keeps
+// Package idptest is an identity provider kept in memory for tests. It hands out email codes and one-time tokens that
+// the test can read or mint, checks the code verifier against the challenge a token was minted for, and keeps
 // organizations and connections in maps guarded by one lock. FailWith makes every call return a chosen error.
-
 package idptest
 
 import (

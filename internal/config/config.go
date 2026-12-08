@@ -1,9 +1,7 @@
-// Reads the service's settings from environment variables into one struct per section, using the env tags on
-// each field for the variable name and default. After parsing, every section that has a Validate method checks
-// itself (positive limits, timeouts that fit together, issuers that do not clash, 32 byte keys, Stytch keys given together), and the first
-// section with problems stops startup. LoadDatabase reads only the server and database sections for migrations.
-// The business Redis is read from REDIS_BUSINESS_*, with the old REDIS_* names still accepted and warned about.
-
+// Package config reads the settings from environment variables into one struct per section, by each field's env tag and
+// default. Every section with a Validate method then checks itself and the first with problems stops startup.
+// LoadDatabase reads only the server and database sections, for migrations. The business Redis is read from
+// REDIS_BUSINESS_*, with the old REDIS_* names still accepted and warned about.
 package config
 
 import (
@@ -177,14 +175,11 @@ type Webhooks struct {
 	KeepTopics   []string      `env:"OUTBOX_KEEP_TOPICS" envSeparator:","`
 }
 
-// knownSyncVenues are the routing venues the market catalog sync knows how to read.
-var knownSyncVenues = []string{"jupiter", "phoenix", "world", "hyperliquid"}
-
 // MarketSync holds where routing is and how the market catalog sync runs; without ROUTING_URL the sync is off.
 type MarketSync struct {
 	RoutingURL      string        `env:"ROUTING_URL"`
 	RoutingAudience string        `env:"ROUTING_AUDIENCE" envDefault:"ultrafinance-routing-service"`
-	Venues          []string      `env:"MARKET_SYNC_VENUES" envSeparator:"," envDefault:"jupiter,phoenix,world,hyperliquid"`
+	Venues          []string      `env:"MARKET_SYNC_VENUES" envSeparator:"," envDefault:"jupiter,phoenix,world,hyperliquid,jupiter_pm"`
 	Interval        time.Duration `env:"MARKET_SYNC_INTERVAL" envDefault:"1m"`
 	Timeout         time.Duration `env:"MARKET_SYNC_TIMEOUT" envDefault:"15s"`
 	DelistAfter     int           `env:"MARKET_SYNC_DELIST_AFTER" envDefault:"3"`
@@ -200,22 +195,11 @@ func (m *MarketSync) Enabled() bool {
 // Validate checks the routing address and that the sync's counts and times are positive and in range.
 func (m *MarketSync) Validate() error {
 	var errs []error
-	if m.RoutingURL != "" {
-		u, err := url.Parse(m.RoutingURL)
-		switch {
-		case err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "":
-			errs = append(errs, errors.New("ROUTING_URL must be a plain https URL"))
-		case u.Scheme != "https" && (u.Scheme != "http" || !slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, u.Hostname())):
-			errs = append(errs, errors.New("ROUTING_URL must be https, or http on localhost"))
-		}
+	if err := checkServiceURL("ROUTING_URL", m.RoutingURL); err != nil {
+		errs = append(errs, err)
 	}
 	if m.RoutingAudience == "" {
 		errs = append(errs, errors.New("ROUTING_AUDIENCE must not be empty"))
-	}
-	for _, v := range m.Venues {
-		if !slices.Contains(knownSyncVenues, v) {
-			errs = append(errs, fmt.Errorf("MARKET_SYNC_VENUES: %q must be one of %s", v, strings.Join(knownSyncVenues, ", ")))
-		}
 	}
 	if m.Interval <= 0 || m.Timeout <= 0 || m.StaleAfter <= 0 {
 		errs = append(errs, errors.New("MARKET_SYNC_INTERVAL, MARKET_SYNC_TIMEOUT and MARKET_SYNC_STALE_AFTER must be positive"))
@@ -225,6 +209,44 @@ func (m *MarketSync) Validate() error {
 	}
 	if m.MaxDelistPct < 0 || m.MaxDelistPct > 100 {
 		errs = append(errs, errors.New("MARKET_SYNC_MAX_DELIST_PCT must be between 0 and 100"))
+	}
+	return errors.Join(errs...)
+}
+
+// checkServiceURL accepts an empty address or a plain https one, with http allowed only on localhost.
+func checkServiceURL(name, raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "":
+		return errors.New(name + " must be a plain https URL")
+	case u.Scheme != "https" && (u.Scheme != "http" || !slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, u.Hostname())):
+		return errors.New(name + " must be https, or http on localhost")
+	}
+	return nil
+}
+
+// Wallet holds where the wallet service is for the console's payout, payout destination and referral reward routes; without WALLET_URL they answer 503.
+type Wallet struct {
+	URL      string `env:"WALLET_URL"`
+	Audience string `env:"WALLET_AUDIENCE" envDefault:"ultrafinance-wallet-service"`
+}
+
+// Enabled reports whether WALLET_URL is set.
+func (w *Wallet) Enabled() bool {
+	return w.URL != ""
+}
+
+// Validate checks the wallet address and that the audience is set.
+func (w *Wallet) Validate() error {
+	var errs []error
+	if err := checkServiceURL("WALLET_URL", w.URL); err != nil {
+		errs = append(errs, err)
+	}
+	if w.Audience == "" {
+		errs = append(errs, errors.New("WALLET_AUDIENCE must not be empty"))
 	}
 	return errors.Join(errs...)
 }
@@ -274,6 +296,7 @@ type Config struct {
 	Bootstrap Bootstrap
 	Webhooks  Webhooks
 	Sync      MarketSync
+	Wallet    Wallet
 	Policy    MarketPolicy
 	APILog    APILog
 	Abuse     abuse.Settings
@@ -287,7 +310,7 @@ type validator interface {
 // Load reads all settings from the environment and checks that each section is valid.
 func Load() (Config, error) {
 	var cfg Config
-	if err := load(&cfg.Server, &cfg.Postgres, &cfg.Auth, &cfg.Console, &cfg.Stytch, &cfg.Secrets, &cfg.Bootstrap, &cfg.Webhooks, &cfg.Sync, &cfg.Policy, &cfg.APILog, &cfg.Abuse); err != nil {
+	if err := load(&cfg.Server, &cfg.Postgres, &cfg.Auth, &cfg.Console, &cfg.Stytch, &cfg.Secrets, &cfg.Bootstrap, &cfg.Webhooks, &cfg.Sync, &cfg.Wallet, &cfg.Policy, &cfg.APILog, &cfg.Abuse); err != nil {
 		return cfg, err
 	}
 	if err := cfg.requireRouting(); err != nil {
@@ -295,6 +318,9 @@ func Load() (Config, error) {
 	}
 	if cfg.Sync.Enabled() && cfg.Auth.SigningKey == "" {
 		return cfg, errors.New("config: AUTH_SIGNING_KEY must be set when ROUTING_URL is: the market sync calls routing with this service's own tokens")
+	}
+	if cfg.Wallet.Enabled() && cfg.Auth.SigningKey == "" {
+		return cfg, errors.New("config: AUTH_SIGNING_KEY must be set when WALLET_URL is: the console calls the wallet with this service's own tokens")
 	}
 	redis, err := loadRedis()
 	cfg.Redis = redis
