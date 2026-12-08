@@ -31,6 +31,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -63,6 +64,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/marketpolicy"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/marketsync"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/mcp"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/oauth"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/organization"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/platform"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/predictions"
@@ -157,8 +159,9 @@ func applyMigrations(ctx context.Context, db *postgres.DB, log *zap.Logger) erro
 	return nil
 }
 
-// modules returns every part of the service that adds routes, with the market sync and market policy routes working through sync and policy and the console's wallet and routing routes through up.
-func modules(sync *marketsync.Syncer, policy *marketpolicy.Worker, up upstreams) []httpapi.Module {
+// modules returns every part of the service that adds routes, with the market sync and market policy routes working through sync and policy, the console's wallet and routing routes through up and the MCP sign-in through signIn.
+func modules(sync *marketsync.Syncer, policy *marketpolicy.Worker, up upstreams, signIn *oauth.Service) []httpapi.Module {
+	tools := []func(httpapi.Deps) []mcp.Tool{application.Tools, credential.Tools, customer.Tools(up.walletRead), referral.Tools, copytrading.Tools, trading.Tools(up.trading)}
 	return []httpapi.Module{
 		identity.Register,
 		organization.Register,
@@ -175,7 +178,18 @@ func modules(sync *marketsync.Syncer, policy *marketpolicy.Worker, up upstreams)
 		walletapi.Register(up.walletRead, up.walletWrite),
 		dashboard.Register(up.walletRead),
 		predictions.Register(up.routing),
-		mcp.Register(application.Tools, credential.Tools, customer.Tools(up.walletRead), referral.Tools, copytrading.Tools, trading.Tools(up.trading)),
+		mcp.Register(tools...),
+		oauth.Register(signIn, tools...),
+	}
+}
+
+// mcpProtocolHeader is the header browser-based MCP clients send when they read the sign-in metadata.
+const mcpProtocolHeader = "MCP-Protocol-Version"
+
+// corsResolver lets any website call the public OAuth endpoints from a browser, and otherwise asks the given check.
+func corsResolver(next func(*gin.Context, string) bool) func(*gin.Context, string) bool {
+	return func(c *gin.Context, origin string) bool {
+		return oauth.BrowserOpen(c.Request.URL.Path) || next(c, origin)
 	}
 }
 
@@ -361,7 +375,8 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, log *zap.Log
 		GzipThreshold:  cfg.Server.GzipThreshold,
 		CORS: middleware.CORSConfig{
 			AllowedOrigins: cfg.Server.CORSAllowedOrigins,
-			Resolve:        apikey.NewOrigins(db.DB, cfg.Server.CORSBusinessRefresh).Allowed,
+			AllowedHeaders: append(slices.Clone(middleware.DefaultCORSHeaders), mcpProtocolHeader),
+			Resolve:        corsResolver(apikey.NewOrigins(db.DB, cfg.Server.CORSBusinessRefresh).Allowed),
 		},
 	})
 	if err != nil {
@@ -394,11 +409,12 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, log *zap.Log
 		return err
 	}
 	policy := newMarketPolicy(cfg, db, syncer, log)
-	deps := httpapi.Deps{DB: db, Log: log, Sealer: sealer, Cfg: cfg, Errors: httpapi.NewErrorMapper(), IDP: provider, APIHooks: []gin.HandlerFunc{recorder.Middleware()}, Degraded: []func(context.Context) bool{syncer.Degraded, policy.Degraded}}
+	signIn := oauth.NewService(db.DB, sealer, credential.NewService(db.DB, sealer, cfg.Secrets.WebhookSecretGrace), cfg.MCP, log)
+	deps := httpapi.Deps{DB: db, Log: log, Sealer: sealer, Cfg: cfg, Errors: httpapi.NewErrorMapper(), IDP: provider, APIHooks: []gin.HandlerFunc{recorder.Middleware()}, Degraded: []func(context.Context) bool{syncer.Degraded, policy.Degraded}, MCPTokens: signIn}
 	if tokens != nil {
 		deps.JWKS = tokens.JWKSHandler()
 	}
-	httpapi.Register(engine, deps, guards, docs.SwaggerInfo.ReadDoc(), modules(syncer, policy, newUpstreams(cfg, tokens))...)
+	httpapi.Register(engine, deps, guards, docs.SwaggerInfo.ReadDoc(), modules(syncer, policy, newUpstreams(cfg, tokens), signIn)...)
 
 	mailer, err := newMailer(cfg.Server.AppEnv, log)
 	if err != nil {

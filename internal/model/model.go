@@ -784,3 +784,52 @@ type APIRequestLog struct {
 	ClientIP  *string   `bun:"client_ip"`
 	CreatedAt time.Time `bun:"created_at"`
 }
+
+// OAuthClient is one row of the oauth_client table: an MCP client that registered itself.
+type OAuthClient struct {
+	bun.BaseModel `bun:"table:oauth_client,alias:oauth_client"`
+
+	ClientID     string    `bun:"client_id,pk"`
+	ClientName   string    `bun:"client_name"`
+	RedirectURIs []string  `bun:"redirect_uris,array"`
+	CreatedAt    time.Time `bun:"created_at,nullzero,default:now()"`
+}
+
+// OAuthAuthorization is one row of the oauth_authorization table: a sign-in request from an MCP client and, once approved, the grant behind its tokens.
+type OAuthAuthorization struct {
+	bun.BaseModel `bun:"table:oauth_authorization,alias:oauth_authorization"`
+
+	ID            uuid.UUID  `bun:"id,pk,nullzero,default:uuidv7()"`
+	RequestHash   []byte     `bun:"request_hash"`
+	ClientID      string     `bun:"client_id"`
+	RedirectURI   string     `bun:"redirect_uri"`
+	State         *string    `bun:"state"`
+	CodeChallenge string     `bun:"code_challenge"`
+	Scope         string     `bun:"scope"`
+	Resource      string     `bun:"resource"`
+	Status        string     `bun:"status,nullzero,default:'pending'"`
+	ExpiresAt     time.Time  `bun:"expires_at"`
+	DecidedBy     *uuid.UUID `bun:"decided_by"`
+	DecidedAt     *time.Time `bun:"decided_at"`
+	AppID         *int       `bun:"app_id"`
+	APIKeyID      *uuid.UUID `bun:"api_key_id"`
+	KeyTokenEnc   []byte     `bun:"key_token_enc"`
+	KeyTokenRef   *string    `bun:"key_token_ref"`
+	CodeHash      []byte     `bun:"code_hash"`
+	CodeExpiresAt *time.Time `bun:"code_expires_at"`
+	CodeUsedAt    *time.Time `bun:"code_used_at"`
+	RevokedAt     *time.Time `bun:"revoked_at"`
+	CreatedAt     time.Time  `bun:"created_at,nullzero,default:now()"`
+}
+
+// OAuthToken is one row of the oauth_token table: the hash of an access or refresh token given to an MCP client.
+type OAuthToken struct {
+	bun.BaseModel `bun:"table:oauth_token,alias:oauth_token"`
+
+	TokenHash       []byte     `bun:"token_hash,pk"`
+	AuthorizationID uuid.UUID  `bun:"authorization_id"`
+	Kind            string     `bun:"kind"`
+	ExpiresAt       time.Time  `bun:"expires_at"`
+	UsedAt          *time.Time `bun:"used_at"`
+	CreatedAt       time.Time  `bun:"created_at,nullzero,default:now()"`
+}

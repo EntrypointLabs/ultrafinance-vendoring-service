@@ -388,20 +388,66 @@ func (g *Guards) APIKey() gin.HandlerFunc {
 			deny(c, errDenied)
 			return
 		}
-		app, key, err := g.VerifyKey(c.Request.Context(), req)
-		if he := apikey.Refusal(err); he != nil {
-			deny(c, he)
-			return
-		}
-		if err != nil {
-			httperror.Handle(c, err, nil)
-			return
-		}
-		caller := KeyCaller{App: app, Key: key, Method: c.Request.Method, Path: c.FullPath()}
-		c.Request = c.Request.WithContext(WithKey(c.Request.Context(), caller))
-		c.Set(appKey{}, app)
-		c.Next()
+		g.admitKey(c, req, deny)
 	}
+}
+
+// TokenResolver turns a token issued by another sign-in for the MCP endpoint into the API key token it stands for.
+type TokenResolver interface {
+	Owns(token string) bool
+	KeyToken(ctx context.Context, token string) (keyToken string, ok bool, err error)
+}
+
+// MCP lets a request through with a live API key, or with a token the resolver owns and turns into one, and adds a WWW-Authenticate challenge naming the resource metadata to every 401.
+func (g *Guards) MCP(tokens TokenResolver, metadataURL string) gin.HandlerFunc {
+	challenge := `Bearer resource_metadata="` + metadataURL + `"`
+	return func(c *gin.Context) {
+		req, ok := apikey.FromHTTP(c.Request, c.ClientIP())
+		refuse := func(c *gin.Context, he *httperror.Error) {
+			if he.Status == http.StatusUnauthorized {
+				value := challenge
+				if ok {
+					value += `, error="invalid_token"`
+				}
+				c.Header("WWW-Authenticate", value)
+			}
+			deny(c, he)
+		}
+		if !ok {
+			refuse(c, errDenied)
+			return
+		}
+		if tokens != nil && tokens.Owns(req.Token) {
+			keyToken, found, err := tokens.KeyToken(c.Request.Context(), req.Token)
+			if err != nil {
+				httperror.Handle(c, err, nil)
+				return
+			}
+			if !found {
+				refuse(c, errDenied)
+				return
+			}
+			req.Token = keyToken
+		}
+		g.admitKey(c, req, refuse)
+	}
+}
+
+// admitKey checks the API key of a request, answers a refusal with refuse, and otherwise saves the key's caller and app on the request.
+func (g *Guards) admitKey(c *gin.Context, req apikey.Request, refuse func(*gin.Context, *httperror.Error)) {
+	app, key, err := g.VerifyKey(c.Request.Context(), req)
+	if he := apikey.Refusal(err); he != nil {
+		refuse(c, he)
+		return
+	}
+	if err != nil {
+		httperror.Handle(c, err, nil)
+		return
+	}
+	caller := KeyCaller{App: app, Key: key, Token: req.Token, Method: c.Request.Method, Path: c.FullPath()}
+	c.Request = c.Request.WithContext(WithKey(c.Request.Context(), caller))
+	c.Set(appKey{}, app)
+	c.Next()
 }
 
 // VerifyKey checks an API key the way the APIKey guard does, records a refusal for where the request came from, and returns the key's app and the key.

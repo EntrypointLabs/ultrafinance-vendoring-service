@@ -30,11 +30,13 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/config"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/credential"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/idp/idptest"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/marketpolicy"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/marketsync"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/oauth"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/testdb"
 )
@@ -90,6 +92,7 @@ var audited = map[string]string{
 	"POST /console/v1/organizations/:org_id/apps/:app_id/agents/resume-all":                                   "agent.resumed",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/agents/:agent_id/retire":                             "agent.retired",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/api-keys":                                            "api_key.created",
+	"POST /console/v1/organizations/:org_id/apps/:app_id/oauth/requests/:request_id/approve":                  "api_key.created",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/api-keys/:api_key_id/revoke":                         "api_key.revoked",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/api-keys/:api_key_id/rotate":                         "api_key.rotated",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/copy/settings":                                       "copy_settings.saved",
@@ -226,16 +229,19 @@ var settingsWrites = []string{
 
 // unaudited names each changing route that writes no audit event, with the reason that was reviewed.
 var unaudited = map[string]string{
-	"POST /console/v1/auth/email/begin":     "only asks the provider to send a code and changes nothing here; a failed finish is a security.auth_failed event",
-	"POST /console/v1/auth/google/begin":    "only returns the Google address to open; nothing changes until finish",
-	"POST /console/v1/auth/login/begin":     "only returns a passkey challenge; nothing changes until finish",
-	"POST /console/v1/auth/sso/begin":       "only returns the identity provider address to open; nothing changes until finish",
-	"POST /console/v1/mfa/verify":           "marks the caller's own session as second-factor checked; a wrong code is a security.mfa_failed event and a recovery code is console_mfa.recovery_code_used",
-	"POST /console/v1/passkeys/begin":       "only returns a passkey challenge; the passkey is added and audited at finish",
-	"POST /console/v1/session/organization": "chooses which organization the caller's own session shows; no data or permission changes",
-	"POST /v1/mcp":                          "MCP JSON-RPC endpoint; each settings tool records its own audit event through the same service as its REST route, and place_order and cancel_order only call routing with the caller's own key, where the order is recorded",
-	"POST /internal/v1/api-keys/verify":     "read-only key check for routing; only the key's last use is touched and an address or website refusal is a security.access_denied event",
-	"DELETE /v1/mcp":                        "always answers 405 Method Not Allowed; nothing is changed",
+	"POST /console/v1/auth/email/begin":                "only asks the provider to send a code and changes nothing here; a failed finish is a security.auth_failed event",
+	"POST /console/v1/auth/google/begin":               "only returns the Google address to open; nothing changes until finish",
+	"POST /console/v1/auth/login/begin":                "only returns a passkey challenge; nothing changes until finish",
+	"POST /console/v1/auth/sso/begin":                  "only returns the identity provider address to open; nothing changes until finish",
+	"POST /console/v1/mfa/verify":                      "marks the caller's own session as second-factor checked; a wrong code is a security.mfa_failed event and a recovery code is console_mfa.recovery_code_used",
+	"POST /console/v1/passkeys/begin":                  "only returns a passkey challenge; the passkey is added and audited at finish",
+	"POST /console/v1/session/organization":            "chooses which organization the caller's own session shows; no data or permission changes",
+	"POST /v1/mcp":                                     "MCP JSON-RPC endpoint; each settings tool records its own audit event through the same service as its REST route, and place_order and cancel_order only call routing with the caller's own key, where the order is recorded",
+	"POST /internal/v1/api-keys/verify":                "read-only key check for routing; only the key's last use is touched and an address or website refusal is a security.access_denied event",
+	"DELETE /v1/mcp":                                   "always answers 405 Method Not Allowed; nothing is changed",
+	"POST /oauth/register":                             "saves an MCP client's own name and redirect addresses, which grant nothing until a console user approves a sign-in",
+	"POST /oauth/token":                                "swaps a code or refresh token for new tokens of an approval already audited as api_key.created; a replay revokes the key as api_key.revoked",
+	"POST /console/v1/oauth/requests/:request_id/deny": "refuses an MCP client's pending sign-in; nothing is granted and no app data changes",
 }
 
 // engine builds the real routes of every module on a fresh test database.
@@ -262,8 +268,9 @@ func engineOn(t *testing.T, db *postgres.DB) *gin.Engine {
 		IdempotencyTTL: time.Hour, KeyStore: middleware.NewMemoryIdempotencyStore(100), AppStore: middleware.NewMemoryIdempotencyStore(100),
 	})
 	e := gin.New()
-	deps := httpapi.Deps{DB: db, Log: zap.NewNop(), Sealer: sealer, Cfg: cfg, Errors: httpapi.NewErrorMapper(), IDP: idptest.New()}
-	httpapi.Register(e, deps, guards, "{}", modules(marketsync.New(db.DB, nil, marketsync.Config{Venues: []string{"jupiter"}}, nil), marketpolicy.New(db.DB, marketpolicy.Config{}, nil), newUpstreams(cfg, nil))...)
+	signIn := oauth.NewService(db.DB, sealer, credential.NewService(db.DB, sealer, time.Hour), cfg.MCP, zap.NewNop())
+	deps := httpapi.Deps{DB: db, Log: zap.NewNop(), Sealer: sealer, Cfg: cfg, Errors: httpapi.NewErrorMapper(), IDP: idptest.New(), MCPTokens: signIn}
+	httpapi.Register(e, deps, guards, "{}", modules(marketsync.New(db.DB, nil, marketsync.Config{Venues: []string{"jupiter"}}, nil), marketpolicy.New(db.DB, marketpolicy.Config{}, nil), newUpstreams(cfg, nil), signIn)...)
 	return e
 }
 

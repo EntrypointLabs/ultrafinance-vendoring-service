@@ -251,17 +251,40 @@ func (w *Wallet) Validate() error {
 	return errors.Join(errs...)
 }
 
-// MCP holds where the MCP server's trading tools reach routing, which they call with the caller's own API key.
+// MCP holds where the MCP server's trading tools reach routing, which they call with the caller's own API key, and the OAuth sign-in MCP clients use: the issuer, the MCP endpoint's public address, the console consent page and how long each step lives.
 type MCP struct {
-	RoutingURL string `env:"MCP_ROUTING_URL" envDefault:"http://localhost:8080"`
+	RoutingURL      string        `env:"MCP_ROUTING_URL" envDefault:"http://localhost:8080"`
+	OAuthIssuer     string        `env:"MCP_OAUTH_ISSUER" envDefault:"http://localhost:8081"`
+	ResourceURL     string        `env:"MCP_RESOURCE_URL" envDefault:"http://localhost:8081/v1/mcp"`
+	ConsentURL      string        `env:"MCP_CONSENT_URL" envDefault:"http://localhost:3000/oauth/consent"`
+	RequestTTL      time.Duration `env:"MCP_OAUTH_REQUEST_TTL" envDefault:"30m"`
+	CodeTTL         time.Duration `env:"MCP_OAUTH_CODE_TTL" envDefault:"5m"`
+	AccessTokenTTL  time.Duration `env:"MCP_OAUTH_ACCESS_TOKEN_TTL" envDefault:"1h"`
+	RefreshTokenTTL time.Duration `env:"MCP_OAUTH_REFRESH_TOKEN_TTL" envDefault:"720h"`
 }
 
-// Validate checks that the routing address for the trading tools is set and is https, or http on localhost.
+// Validate checks that every MCP address is set and is https, or http on localhost, that the issuer has no path and that every lifetime is positive.
 func (m *MCP) Validate() error {
-	if m.RoutingURL == "" {
-		return errors.New("MCP_ROUTING_URL must not be empty")
+	var errs []error
+	for _, f := range []struct{ name, value string }{
+		{"MCP_ROUTING_URL", m.RoutingURL},
+		{"MCP_OAUTH_ISSUER", m.OAuthIssuer},
+		{"MCP_RESOURCE_URL", m.ResourceURL},
+		{"MCP_CONSENT_URL", m.ConsentURL},
+	} {
+		if f.value == "" {
+			errs = append(errs, errors.New(f.name+" must not be empty"))
+			continue
+		}
+		errs = append(errs, checkServiceURL(f.name, f.value))
 	}
-	return checkServiceURL("MCP_ROUTING_URL", m.RoutingURL)
+	if u, err := url.Parse(m.OAuthIssuer); err == nil && strings.TrimSuffix(u.Path, "/") != "" {
+		errs = append(errs, errors.New("MCP_OAUTH_ISSUER must have no path"))
+	}
+	if m.RequestTTL <= 0 || m.CodeTTL <= 0 || m.AccessTokenTTL <= 0 || m.RefreshTokenTTL <= 0 {
+		errs = append(errs, errors.New("MCP_OAUTH_REQUEST_TTL, _CODE_TTL, _ACCESS_TOKEN_TTL and _REFRESH_TOKEN_TTL must be positive"))
+	}
+	return errors.Join(errs...)
 }
 
 // MarketPolicy holds how new markets are checked against app policies and how many notices an app gets.

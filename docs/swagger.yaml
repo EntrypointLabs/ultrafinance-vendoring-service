@@ -2199,6 +2199,168 @@ definitions:
     required:
     - tools
     type: object
+  oauth.ApproveRequest:
+    properties:
+      access:
+        enum:
+        - read
+        - full
+        type: string
+      mode:
+        enum:
+        - live
+        - test
+        type: string
+    required:
+    - access
+    - mode
+    type: object
+  oauth.ErrorResponse:
+    properties:
+      error:
+        type: string
+      error_description:
+        type: string
+    type: object
+  oauth.RedirectResponse:
+    properties:
+      redirect_to:
+        type: string
+    type: object
+  oauth.RegisterRequest:
+    properties:
+      client_name:
+        type: string
+      grant_types:
+        items:
+          type: string
+        type: array
+      redirect_uris:
+        items:
+          type: string
+        type: array
+      response_types:
+        items:
+          type: string
+        type: array
+      scope:
+        type: string
+      token_endpoint_auth_method:
+        type: string
+    type: object
+  oauth.RegisterResponse:
+    properties:
+      client_id:
+        type: string
+      client_id_issued_at:
+        type: integer
+      client_name:
+        type: string
+      grant_types:
+        items:
+          type: string
+        type: array
+      redirect_uris:
+        items:
+          type: string
+        type: array
+      response_types:
+        items:
+          type: string
+        type: array
+      scope:
+        type: string
+      token_endpoint_auth_method:
+        type: string
+    type: object
+  oauth.RequestView:
+    properties:
+      client_name:
+        type: string
+      expires_at:
+        type: string
+      redirect_host:
+        type: string
+      redirect_uri:
+        type: string
+      scope:
+        type: string
+      status:
+        enum:
+        - pending
+        - approved
+        - denied
+        type: string
+    type: object
+  oauth.ResourceMetadata:
+    properties:
+      authorization_servers:
+        items:
+          type: string
+        type: array
+      bearer_methods_supported:
+        items:
+          type: string
+        type: array
+      resource:
+        type: string
+      resource_name:
+        type: string
+      scopes_supported:
+        items:
+          type: string
+        type: array
+    type: object
+  oauth.ServerMetadata:
+    properties:
+      authorization_endpoint:
+        type: string
+      authorization_response_iss_parameter_supported:
+        type: boolean
+      code_challenge_methods_supported:
+        items:
+          type: string
+        type: array
+      grant_types_supported:
+        items:
+          type: string
+        type: array
+      issuer:
+        type: string
+      registration_endpoint:
+        type: string
+      response_modes_supported:
+        items:
+          type: string
+        type: array
+      response_types_supported:
+        items:
+          type: string
+        type: array
+      scopes_supported:
+        items:
+          type: string
+        type: array
+      token_endpoint:
+        type: string
+      token_endpoint_auth_methods_supported:
+        items:
+          type: string
+        type: array
+    type: object
+  oauth.TokenResponse:
+    properties:
+      access_token:
+        type: string
+      expires_in:
+        type: integer
+      refresh_token:
+        type: string
+      scope:
+        type: string
+      token_type:
+        type: string
+    type: object
   organization.AcceptInviteRequest:
     properties:
       token:
@@ -3609,6 +3771,68 @@ info:
   title: UltraFinance Vendoring Service API
   version: "1.0"
 paths:
+  /.well-known/oauth-authorization-server:
+    get:
+      description: RFC 8414 metadata listing the authorize, token and registration
+        endpoints, PKCE S256, public clients and the one scope, mcp. Also served as
+        openid-configuration for clients that look there. Public; any website may
+        read it.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/oauth.ServerMetadata'
+      summary: OAuth authorization server metadata
+      tags:
+      - oauth
+  /.well-known/oauth-protected-resource:
+    get:
+      description: RFC 9728 metadata naming the MCP endpoint and its authorization
+        server. Served at the root path and with the MCP path appended. Public; any
+        website may read it.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/oauth.ResourceMetadata'
+      summary: MCP protected resource metadata
+      tags:
+      - oauth
+  /.well-known/oauth-protected-resource/mcp:
+    get:
+      description: RFC 9728 metadata naming the MCP endpoint and its authorization
+        server. Served at the root path and with the MCP path appended. Public; any
+        website may read it.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/oauth.ResourceMetadata'
+      summary: MCP protected resource metadata
+      tags:
+      - oauth
+  /.well-known/openid-configuration:
+    get:
+      description: RFC 8414 metadata listing the authorize, token and registration
+        endpoints, PKCE S256, public clients and the one scope, mcp. Also served as
+        openid-configuration for clients that look there. Public; any website may
+        read it.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/oauth.ServerMetadata'
+      summary: OAuth authorization server metadata
+      tags:
+      - oauth
   /admin/v1/access-grants:
     get:
       description: Lists break-glass access grants newest first. Any staff member
@@ -6475,6 +6699,73 @@ paths:
       summary: Pass the second factor check
       tags:
       - identity
+  /console/v1/oauth/requests/{request_id}:
+    get:
+      description: Shows the client asking for access, where the browser goes afterwards
+        and whether the request is still pending. request_id is the handle the authorize
+        endpoint put in the consent page address. Any signed-in console user may call
+        it.
+      parameters:
+      - description: Sign-in request handle
+        in: path
+        name: request_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/oauth.RequestView'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: Show an MCP sign-in request
+      tags:
+      - oauth
+  /console/v1/oauth/requests/{request_id}/deny:
+    post:
+      description: Refuses the request and returns the client address carrying access_denied.
+        Denying again gives the same answer; a request already approved answers 409.
+        Any signed-in console user may call it.
+      parameters:
+      - description: Sign-in request handle
+        in: path
+        name: request_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/oauth.RedirectResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: Deny an MCP sign-in
+      tags:
+      - oauth
   /console/v1/organizations:
     get:
       description: Returns the organizations in which the caller holds a live seat,
@@ -9520,6 +9811,73 @@ paths:
       summary: Switch MCP tools on or off
       tags:
       - mcp
+  /console/v1/organizations/{org_id}/apps/{app_id}/oauth/requests/{request_id}/approve:
+    post:
+      consumes:
+      - application/json
+      description: 'Lets the MCP client act for this app and returns the client address
+        carrying a one-time code. The first approval makes a secret API key labelled
+        "MCP: <client name>" holding the scopes of the read-only MCP tools, or of
+        every MCP tool for access=full, in the chosen mode; the connector has exactly
+        that key''s access, and revoking the key cuts it off. Approving again as the
+        same user for the same app, until the code is used, returns a fresh code and
+        makes no second key, so the call is safe to retry; no Idempotency-Key is taken,
+        since the reply must never be stored. Needs the admin role and a recent second
+        factor check.'
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      - description: Sign-in request handle
+        in: path
+        name: request_id
+        required: true
+        type: string
+      - description: Mode and access
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/oauth.ApproveRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/oauth.RedirectResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: Approve an MCP sign-in
+      tags:
+      - oauth
   /console/v1/organizations/{org_id}/apps/{app_id}/overview:
     get:
       description: 'The Overview page in one read. last_24h and previous_24h are the
@@ -14080,6 +14438,151 @@ paths:
       summary: Liveness probe
       tags:
       - health
+  /oauth/authorize:
+    get:
+      description: OAuth 2.1 authorization endpoint. Needs response_type=code, a registered
+        client_id and redirect_uri, and a PKCE S256 code_challenge; resource, when
+        sent, must name the MCP endpoint. Redirects to the console consent page, or
+        back to the client with an error. An unknown client or redirect address is
+        answered here instead, since the browser cannot safely be sent there.
+      parameters:
+      - description: Must be code
+        in: query
+        name: response_type
+        required: true
+        type: string
+      - description: Registered client id
+        in: query
+        name: client_id
+        required: true
+        type: string
+      - description: A registered redirect address
+        in: query
+        name: redirect_uri
+        type: string
+      - description: PKCE S256 challenge
+        in: query
+        name: code_challenge
+        required: true
+        type: string
+      - description: Must be S256
+        in: query
+        name: code_challenge_method
+        required: true
+        type: string
+      - description: Sent back to the client unchanged
+        in: query
+        name: state
+        type: string
+      - description: Granted as mcp
+        in: query
+        name: scope
+        type: string
+      - description: The MCP endpoint address
+        in: query
+        name: resource
+        type: string
+      produces:
+      - application/json
+      responses:
+        "302":
+          description: Found
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/oauth.ErrorResponse'
+      summary: Start an MCP sign-in
+      tags:
+      - oauth
+  /oauth/register:
+    post:
+      consumes:
+      - application/json
+      description: 'RFC 7591 dynamic registration. Redirect addresses must be https,
+        http on localhost or an app''s own scheme. Every client is public: it gets
+        no secret and proves itself with PKCE. The same name and redirect addresses
+        always give the same client_id, so registering again is safe. Public; any
+        website may call it.'
+      parameters:
+      - description: Client metadata
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/oauth.RegisterRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/oauth.RegisterResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/oauth.ErrorResponse'
+      summary: Register an MCP client
+      tags:
+      - oauth
+  /oauth/token:
+    post:
+      consumes:
+      - application/x-www-form-urlencoded
+      description: OAuth 2.1 token endpoint for public clients. grant_type=authorization_code
+        needs code, code_verifier and client_id, and redirect_uri when the authorize
+        request sent one; grant_type=refresh_token needs refresh_token and client_id.
+        A refresh token works once and comes back replaced; a code or refresh token
+        sent twice revokes the whole grant. resource, when sent, must name the MCP
+        endpoint. Public; any website may call it.
+      parameters:
+      - description: authorization_code or refresh_token
+        in: formData
+        name: grant_type
+        required: true
+        type: string
+      - description: Registered client id
+        in: formData
+        name: client_id
+        required: true
+        type: string
+      - description: The one-time code
+        in: formData
+        name: code
+        type: string
+      - description: The PKCE verifier
+        in: formData
+        name: code_verifier
+        type: string
+      - description: The redirect address of the authorize request
+        in: formData
+        name: redirect_uri
+        type: string
+      - description: The refresh token
+        in: formData
+        name: refresh_token
+        type: string
+      - description: The MCP endpoint address
+        in: formData
+        name: resource
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/oauth.TokenResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/oauth.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/oauth.ErrorResponse'
+      summary: Get MCP tokens
+      tags:
+      - oauth
   /readyz:
     get:
       description: Liveness probe that also pings the database. Answers {"status":"degraded"}

@@ -67,10 +67,11 @@ type OrgCaller struct {
 	Member       model.OrgMember
 }
 
-// KeyCaller is the API key a business server or app used, the app it belongs to and the route it called.
+// KeyCaller is the API key a business server or app used, its full token, the app it belongs to and the route it called.
 type KeyCaller struct {
 	App    model.App
 	Key    model.APIKey
+	Token  string
 	Method string
 	Path   string
 }

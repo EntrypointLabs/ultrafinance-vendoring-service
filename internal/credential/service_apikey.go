@@ -35,6 +35,21 @@ const (
 
 // CreateAPIKey makes a new key for the caller's app and returns it with its full token, which is never stored.
 func (s *Service) CreateAPIKey(ctx context.Context, by Caller, req CreateAPIKeyRequest) (model.APIKey, string, error) {
+	var row model.APIKey
+	var token string
+	err := store.InTx(ctx, s.db, func(ctx context.Context, tx bun.Tx) error {
+		var err error
+		row, token, err = CreateAPIKeyIn(ctx, tx, by, req)
+		return err
+	})
+	if err != nil {
+		return model.APIKey{}, "", err
+	}
+	return row, token, nil
+}
+
+// CreateAPIKeyIn makes a new key for the caller's app inside the given transaction and returns it with its full token, which is never stored.
+func CreateAPIKeyIn(ctx context.Context, tx bun.IDB, by Caller, req CreateAPIKeyRequest) (model.APIKey, string, error) {
 	spec, err := newKeySpec(req, store.Now())
 	if err != nil {
 		return model.APIKey{}, "", err
@@ -44,21 +59,18 @@ func (s *Service) CreateAPIKey(ctx context.Context, by Caller, req CreateAPIKeyR
 		return model.APIKey{}, "", err
 	}
 	row, token := mintKey(by.AppID, creator, spec)
-	err = store.InTx(ctx, s.db, func(ctx context.Context, tx bun.Tx) error {
-		if err := checkWithinApp(ctx, tx, by.AppID, spec); err != nil {
-			return err
+	if err := checkWithinApp(ctx, tx, by.AppID, spec); err != nil {
+		return model.APIKey{}, "", err
+	}
+	if spec.agentID != nil {
+		if err := lockAgentForKeys(ctx, tx, by.AppID, *spec.agentID); err != nil {
+			return model.APIKey{}, "", err
 		}
-		if spec.agentID != nil {
-			if err := lockAgentForKeys(ctx, tx, by.AppID, *spec.agentID); err != nil {
-				return err
-			}
-		}
-		if err := insertRow(ctx, tx, &row); err != nil {
-			return fmt.Errorf("credential: inserting api key: %w", err)
-		}
-		return audit.Record(ctx, tx, by.event(actionKeyCreated, targetAPIKey, row.ID).With(nil, snapshotKey(row)))
-	})
-	if err != nil {
+	}
+	if err := insertRow(ctx, tx, &row); err != nil {
+		return model.APIKey{}, "", fmt.Errorf("credential: inserting api key: %w", err)
+	}
+	if err := audit.Record(ctx, tx, by.event(actionKeyCreated, targetAPIKey, row.ID).With(nil, snapshotKey(row))); err != nil {
 		return model.APIKey{}, "", err
 	}
 	return row, token, nil

@@ -296,7 +296,41 @@ outside; these are the rules the code relies on.
 - The dialer refuses private, loopback, link-local, NAT64 and 6to4-wrapped internal addresses at connect time.
 - Auto-disable updates only an active endpoint, so exactly one replica queues the one notice email.
 
+### MCP sign-in with OAuth (`internal/oauth`)
+
+- The service is its own OAuth 2.1 authorization server for MCP clients (Claude, ChatGPT, Cursor, MCP Inspector),
+  issuer `MCP_OAUTH_ISSUER` (`https://mcp.ultrafinance.xyz`), resource `MCP_RESOURCE_URL` (`.../mcp`). Root routes:
+  `/.well-known/oauth-protected-resource` (also with `/mcp` appended), `/.well-known/oauth-authorization-server`
+  (also as `openid-configuration`), `POST /oauth/register` (RFC 7591), `GET /oauth/authorize`, `POST /oauth/token`.
+  Any website may call the metadata, registration and token endpoints (`oauth.BrowserOpen` in the CORS check).
+- Registration makes public clients only (`token_endpoint_auth_method: none`); the client id is a hash of the name
+  and redirect addresses, so a repeat adds nothing. Redirects: https, http on loopback (any port at authorize time)
+  or an app's own scheme; authorize matches them exactly. PKCE S256 is required; `resource`, when sent, must be the
+  MCP endpoint or its origin, and every token is bound to `MCP_RESOURCE_URL`.
+- Authorize saves a request (hash of a random handle, `oauth_authorization`) and redirects to `MCP_CONSENT_URL`
+  `?request=<handle>`. The console shows it (`GET /console/v1/oauth/requests/{handle}`) and an admin with a fresh
+  second factor approves it for one app (`POST .../apps/{app_id}/oauth/requests/{handle}/approve`, `mode`
+  live|test, `access` read|full) or anyone denies it. The first approval makes a secret API key labelled
+  `MCP: <client>` with the scopes of the read-only MCP tools, or of all of them (`mcp.Scopes`), through
+  `credential.CreateAPIKeyIn` in the same transaction, and seals its token with the service sealer. Approving again
+  as the same user for the same app, until a code is used, hands out a fresh code and no second key; the reply is
+  never cached, so no Idempotency-Key is taken.
+- The code (`MCP_OAUTH_CODE_TTL`, 5m) works once. Token replies hold an access token (`ufoa_`,
+  `MCP_OAUTH_ACCESS_TOKEN_TTL`, 1h) and a refresh token (`ufor_`, `MCP_OAUTH_REFRESH_TOKEN_TTL`, 720h); only SHA-256
+  hashes are stored (`oauth_token`). A refresh token works once and is replaced. A code or refresh token shown a
+  second time revokes the authorization and its API key (`api_key.revoked`). Refresh also fails once the key is
+  revoked or expired, so revoking the key in the console disconnects the client.
+- On `/v1/mcp` an access token is looked up by hash, checked for expiry, revocation and resource, and its sealed key
+  token is opened and checked exactly as an API key, so the connector has the key's scopes, mode and address limits
+  and shows up under that key in logs and MCP sessions. Upstream calls carry the key token, never the access token.
+  Access tokens work nowhere else: other `/v1` routes take only API keys.
+
 ### MCP (`internal/mcp`, `internal/trading`)
+
+- `/v1/mcp` sits on its own router (`Routes.MCP`) whose guard (`Guards.MCP`) takes an API key or an MCP OAuth
+  access token and adds `WWW-Authenticate: Bearer resource_metadata="<MCP_OAUTH_ISSUER>/.well-known/oauth-protected-resource"`
+  to every 401 (RFC 9728). It runs no lockout: every OAuth client's first, unauthenticated probe is a 401, and
+  clients such as Claude share a few egress addresses, so counting those would lock them all out.
 
 - JSON-RPC 2.0 over Streamable HTTP at `POST /v1/mcp`, behind the `/v1` key checks. Customer, referral and
   copy trading read tools call each package's service in process with the scope the matching REST route needs.
@@ -316,7 +350,7 @@ outside; these are the rules the code relies on.
   (`trading:read`), `place_order` and `cancel_order` (`trading:write`, secret or agent keys). Each calls
   routing's `/v1/{venue}/...` at `MCP_ROUTING_URL` (default `http://localhost:8080`, the compose address).
 - The scope is checked here first, then routing checks it again with the caller's own credentials: the MCP
-  handler saves the request's `Authorization`, `Origin`, `X-UF-Bundle-Id` and client address on the context
+  handler saves the key's own token (never an MCP access token), `Origin`, `X-UF-Bundle-Id` and client address on the context
   (`mcp.WithCredentials`), and the trading client forwards them (the address as `X-Forwarded-For`). So routing
   enforces test-key limits (`test_key_read_only`) and that `account` belongs to one of the app's customers.
   Routing honours the forwarded address only when vendoring is in its `TRUSTED_PROXIES`; otherwise a key

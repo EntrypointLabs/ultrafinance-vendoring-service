@@ -98,7 +98,7 @@ func (h *handler) call(c *gin.Context, req request) response {
 	return success(req.ID, callResult{Content: []content{{Type: "text", Text: string(body)}}})
 }
 
-// run checks that the key may use the tool, runs it for the key's app with the caller's credentials on the context and returns its result as JSON.
+// run checks that the key may use the tool, runs it for the key's app with the key's own token on the context, never an MCP access token, and returns its result as JSON.
 func (h *handler) run(c *gin.Context, t Tool, args Args) ([]byte, error) {
 	ctx := c.Request.Context()
 	if err := allowed(ctx, t); err != nil {
@@ -115,8 +115,9 @@ func (h *handler) run(c *gin.Context, t Tool, args Args) ([]byte, error) {
 	if off[t.Name] {
 		return nil, toolDisabled()
 	}
+	key, _ := authn.Key(c)
 	ctx = WithCredentials(ctx, Credentials{
-		Authorization: c.GetHeader("Authorization"),
+		Authorization: "Bearer " + key.Token,
 		Origin:        c.GetHeader("Origin"),
 		BundleID:      c.GetHeader(apikey.BundleIDHeader),
 		IP:            c.ClientIP(),

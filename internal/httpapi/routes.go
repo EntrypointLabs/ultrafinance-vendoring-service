@@ -1,7 +1,7 @@
 // One router per kind of caller, handed to each module. Every group runs a rate limit by address, the lockout (not
-// KeyCheck, whose 401s are about a key another service passed on), a timeout and a body limit, then its sign-in guard
-// and a rate limit by caller; narrower groups add seat, app and staff checks, and Deps hooks run first on /v1. Also
-// serves health, readiness, liveness, the API reference and, when this service signs tokens, its public keys.
+// KeyCheck or MCP, whose 401s are a key another service passed on or an MCP client's sign-in probe), a timeout and a
+// body limit, then its sign-in guard and a rate limit by caller; narrower groups add seat, app and staff checks, and
+// Deps hooks run first on /v1. Also serves health, probes, the API reference and, when signing tokens, its public keys.
 
 package httpapi
 
@@ -27,17 +27,21 @@ import (
 // ScopeInternalRead is the scope another backend service must hold to call the internal routes.
 const ScopeInternalRead = "vendoring:read"
 
-// Deps holds what every part of the service needs, including its own token public keys and the checks that degrade health.
+// ResourceMetadataPath is where the MCP endpoint's OAuth protected resource metadata is served.
+const ResourceMetadataPath = "/.well-known/oauth-protected-resource"
+
+// Deps holds what every part of the service needs, including its own token public keys, the checks that degrade health and what turns MCP access tokens into API keys.
 type Deps struct {
-	DB       *postgres.DB
-	Log      *zap.Logger
-	Sealer   secret.Sealer
-	Cfg      config.Config
-	Errors   *httperror.Mapper
-	IDP      idp.Provider
-	APIHooks []gin.HandlerFunc
-	JWKS     http.Handler
-	Degraded []func(context.Context) bool
+	DB        *postgres.DB
+	Log       *zap.Logger
+	Sealer    secret.Sealer
+	Cfg       config.Config
+	Errors    *httperror.Mapper
+	IDP       idp.Provider
+	APIHooks  []gin.HandlerFunc
+	JWKS      http.Handler
+	Degraded  []func(context.Context) bool
+	MCPTokens authn.TokenResolver
 }
 
 // Fail logs the error and sends the matching error reply.
@@ -45,13 +49,15 @@ func (d Deps) Fail(c *gin.Context, err error) {
 	d.Errors.Handle(c, err, d.Log)
 }
 
-// Routes holds one router per kind of caller, each already behind the right sign-in checks.
+// Routes holds one router per kind of caller, each already behind the right sign-in checks; Public sits at the root with no sign-in and MCP takes an API key or an MCP access token.
 type Routes struct {
+	Public    gin.IRouter
 	Open      gin.IRouter
 	Console   gin.IRouter
 	Org       gin.IRouter
 	OrgApp    gin.IRouter
 	API       gin.IRouter
+	MCP       gin.IRouter
 	Admin     gin.IRouter
 	AdminApp  gin.IRouter
 	AdminData gin.IRouter
@@ -87,12 +93,15 @@ func Register(r gin.IRouter, d Deps, g *authn.Guards, spec string, modules ...Mo
 	admin.Use(g.Staff()...)
 	admin.Use(limit)
 
+	mcp := []gin.HandlerFunc{g.RateLimit(), Timeout(d.Cfg.Server.RequestTimeout), BodyLimit(d.Cfg.Server.MaxBodyBytes), g.MCP(d.MCPTokens, d.Cfg.MCP.OAuthIssuer+ResourceMetadataPath), limit}
 	routes := Routes{
+		Public:    r.Group("", common...),
 		Open:      console,
 		Console:   signedIn,
 		Org:       org,
 		OrgApp:    org.Group("/apps/:"+authn.AppParam, g.OrgApp()),
 		API:       r.Group("/v1", slices.Concat(d.APIHooks, common, []gin.HandlerFunc{g.APIKey(), limit})...),
+		MCP:       r.Group("/v1", slices.Concat(d.APIHooks, mcp)...),
 		Admin:     admin,
 		AdminApp:  admin.Group("/apps/:"+authn.AppParam, g.StaffApp()),
 		AdminData: admin.Group("/apps/:"+authn.AppParam+"/data", g.Grant(authn.GrantRead)),

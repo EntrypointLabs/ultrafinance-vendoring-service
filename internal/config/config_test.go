@@ -132,14 +132,22 @@ func TestWalletValidate(t *testing.T) {
 	require.ErrorContains(t, w.Validate(), "WALLET_AUDIENCE")
 }
 
-// TestMCPValidate checks the trading tools default to the local routing address and refuse an empty, plain http or query-carrying one.
+// TestMCPValidate checks the MCP settings default to local addresses, refuse an empty, plain http or query-carrying routing address, an issuer with a path and a lifetime that is not positive.
 func TestMCPValidate(t *testing.T) {
 	var m MCP
 	require.NoError(t, env.Parse(&m))
 	require.Equal(t, "http://localhost:8080", m.RoutingURL)
+	require.Equal(t, "http://localhost:8081/v1/mcp", m.ResourceURL)
 	require.NoError(t, m.Validate())
+	withPath := m
+	withPath.OAuthIssuer = "https://mcp.example.com/oauth"
+	require.ErrorContains(t, withPath.Validate(), "MCP_OAUTH_ISSUER")
+	noTTL := m
+	noTTL.CodeTTL = 0
+	require.ErrorContains(t, noTTL.Validate(), "_CODE_TTL")
 	for raw, ok := range map[string]bool{"https://routing.internal": true, "": false, "http://routing.internal": false, "https://routing.internal?x=1": false} {
-		c := MCP{RoutingURL: raw}
+		c := m
+		c.RoutingURL = raw
 		if ok {
 			require.NoError(t, c.Validate(), raw)
 		} else {
