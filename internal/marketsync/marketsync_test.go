@@ -426,6 +426,33 @@ func TestMassDelistGuardAndForce(t *testing.T) {
 	require.Equal(t, 1, res["phoenix"].Delisted, "one delisting is always allowed")
 }
 
+// TestMassDelistGuardSkipsClosedPredictions checks prediction markets already reduce_only can all drop off at once while open ones stay guarded.
+func TestMassDelistGuardSkipsClosedPredictions(t *testing.T) {
+	f := newFixture(t, func(c *Config) { c.Venues, c.DelistAfter = []string{"jupiter_pm"}, 1 })
+	var open, closed []map[string]any
+	for i := range 6 {
+		open = append(open, outcomes("jupiter_pm", fmt.Sprintf("open-%d", i), "active")...)
+	}
+	for i := range 4 {
+		closed = append(closed, outcomes("jupiter_pm", fmt.Sprintf("closed-%d", i), "paused")...)
+	}
+	f.routing.set("jupiter_pm", append(append([]map[string]any{}, open...), closed...)...)
+	f.run(t, RunOptions{})
+	require.Equal(t, model.MarketReduceOnly, f.markets(t, "jupiter_pm")["closed-0:YES"].Status)
+
+	f.routing.set("jupiter_pm", open...)
+	res := f.run(t, RunOptions{})
+	require.Equal(t, OutcomeSynced, res["jupiter_pm"].Outcome, "a whole event closing is not a mass delisting")
+	require.Equal(t, 8, res["jupiter_pm"].Delisted)
+	require.Equal(t, model.MarketDelisted, f.markets(t, "jupiter_pm")["closed-3:NO"].Status)
+
+	f.routing.set("jupiter_pm", open[6:]...)
+	res = f.run(t, RunOptions{})
+	require.Equal(t, OutcomeFailed, res["jupiter_pm"].Outcome)
+	require.Contains(t, res["jupiter_pm"].Error, "6 of 12 open sync markets, the limit is 2")
+	require.Equal(t, model.MarketListed, f.markets(t, "jupiter_pm")["open-0:YES"].Status)
+}
+
 // TestWorldResolution checks World outcomes become delisted when resolved or closed and reduce_only when paused or late.
 func TestWorldResolution(t *testing.T) {
 	f := newFixture(t, func(c *Config) { c.Venues = []string{"world"} })

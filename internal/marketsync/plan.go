@@ -1,7 +1,8 @@
 // Works out, in Go and without touching the database, what one venue's successful fetch changes in the catalog. It
 // checks the list (every market on this venue, of a kind the venue trades, with a symbol and a readable leverage),
 // maps routing's status to the catalog's, reads whether the dollar figures are estimates, adds new markets, refreshes seen ones, counts misses, delists after
-// DelistAfter misses in a row and refuses a run that would delist more than MaxDelistPct of the venue's markets.
+// DelistAfter misses in a row and refuses a run that would delist more than MaxDelistPct of the venue's markets, not
+// counting prediction markets that were already reduce_only, since those close in whole events as a matter of course.
 
 package marketsync
 
@@ -193,10 +194,10 @@ func check(venue string, fetched []RoutedMarket, now time.Time) ([]wanted, []str
 	return out, warnings, nil
 }
 
-// build works out what a checked list changes in the venue's rows, refusing empty lists and mass delistings.
+// build works out what a checked list changes in the venue's rows, refusing empty lists and mass delistings of markets still guarded.
 func build(venue string, list []wanted, existing []model.Market, now time.Time, r rules) (plan, error) {
 	var p plan
-	open := 0
+	open, risky := 0, 0
 	for _, row := range existing {
 		if row.StatusSource == model.MarketSourceSync && row.Status != model.MarketDelisted {
 			open++
@@ -238,6 +239,9 @@ func build(venue string, list []wanted, existing []model.Market, now time.Time, 
 			row.UpdatedAt = now
 			if row.Status == model.MarketDelisted {
 				p.delisted = append(p.delisted, row.Symbol)
+				if guarded(before) {
+					risky++
+				}
 			} else {
 				p.changed = append(p.changed, row.Symbol)
 			}
@@ -253,15 +257,23 @@ func build(venue string, list []wanted, existing []model.Market, now time.Time, 
 		}
 		row.MissingCount++
 		if row.MissingCount >= r.DelistAfter {
+			if guarded(row) {
+				risky++
+			}
 			row.Status, row.UpdatedAt = model.MarketDelisted, now
 			p.delisted = append(p.delisted, row.Symbol)
 		}
 		p.updates = append(p.updates, row)
 	}
-	if limit := delistLimit(open, r.MaxDelistPct); len(p.delisted) > limit && !r.Force {
-		return plan{}, fmt.Errorf("%w: %d of %d open sync markets, the limit is %d; staff can force one run", errMassDelist, len(p.delisted), open, limit)
+	if limit := delistLimit(open, r.MaxDelistPct); risky > limit && !r.Force {
+		return plan{}, fmt.Errorf("%w: %d of %d open sync markets, the limit is %d; staff can force one run", errMassDelist, risky, open, limit)
 	}
 	return p, nil
+}
+
+// guarded reports whether delisting a row counts toward the mass delist limit: every row but a prediction market already reduce_only.
+func guarded(row model.Market) bool {
+	return row.Product != productPredictions || row.Status != model.MarketReduceOnly
 }
 
 // refresh marks a row seen now and copies routing's latest figures and their estimated mark onto it, empty where routing sent none, and its asset class when routing named one.
