@@ -421,13 +421,15 @@ func TestRevoke(t *testing.T) {
 	rec := r.revoke(url.Values{"client_id": {id}})
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.JSONEq(t, `{"error":"invalid_request","error_description":"token is required"}`, rec.Body.String())
-	for _, client := range []string{"", "ufc_unknownunknownunknown"} {
-		rec = r.revoke(url.Values{"client_id": {client}, "token": {refresh}})
-		require.Equal(t, http.StatusUnauthorized, rec.Code, client)
-		require.Contains(t, rec.Body.String(), `"error":"invalid_client"`)
-	}
-	rec = r.do(http.MethodPost, RevokePath, "", "application/json", `{"token":"`+refresh+`","client_id":"`+id+`"}`)
+	rec = r.revoke(url.Values{"token": {refresh}})
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
+	require.Contains(t, rec.Body.String(), `"error":"invalid_client"`)
+	rec = r.revoke(url.Values{"client_id": {"ufc_unknownunknownunknown"}, "token": {refresh}})
+	require.Equal(t, http.StatusOK, rec.Code, "a client nobody registered owns no token, so nothing is revoked")
+	rec = r.revoke(url.Values{"token": {"made-up"}})
+	require.Equal(t, http.StatusOK, rec.Code, "an unknown token is done whoever sends it")
+	rec = r.do(http.MethodPost, RevokePath, "", "application/json", `{"token":"`+refresh+`","client_id":"`+id+`"}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
 
 	for _, token := range []string{"garbage", accessPrefix + "nope", refreshPrefix + strings.Repeat("a", tokenLength), "uf_sk_live_abc.def"} {
 		rec = r.revoke(url.Values{"client_id": {id}, "token": {token}, "token_type_hint": {"refresh_token"}})

@@ -171,8 +171,8 @@ func (h handler) token(c *gin.Context) {
 // @Param client_id formData string true "Registered client id"
 // @Param token_type_hint formData string false "access_token or refresh_token; ignored"
 // @Success 200
-// @Failure 400 {object} ErrorResponse
-// @Failure 401 {object} ErrorResponse
+// @Failure 400 {object} ErrorResponse "No token, or the body is not a form (invalid_request)"
+// @Failure 401 {object} ErrorResponse "A token that still works was sent with no client_id (invalid_client)"
 // @Router /oauth/revoke [post]
 func (h handler) revoke(c *gin.Context) {
 	var req revokeRequest

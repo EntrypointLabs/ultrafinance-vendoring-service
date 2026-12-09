@@ -374,7 +374,8 @@ outside; these are the rules the code relies on.
   revoked (`api_key.revoked`, reason "the MCP client revoked its access"). `token_type_hint` is ignored, since one
   lookup by hash finds either kind. An unknown, expired, already swapped or already revoked token, or another
   client's token, changes nothing and still answers 200 with an empty body, so a repeat is safe. A missing `token`
-  is 400 `invalid_request`; a missing or unregistered `client_id` is 401 `invalid_client`.
+  is 400 `invalid_request`; a live token sent with no `client_id` is 401 `invalid_client`. As at the token
+  endpoint, a `client_id` is not checked against the registrations: one nobody registered owns no token.
 - On `/v1/mcp` an access token is looked up by hash, checked for expiry, revocation and resource, and its sealed key
   token is opened and checked exactly as an API key, so the connector has the key's scopes, mode and address limits
   and shows up under that key in logs and MCP sessions. Upstream calls carry the key token, never the access token.

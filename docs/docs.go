@@ -16233,13 +16233,13 @@ const docTemplate = `{
                         "description": "OK"
                     },
                     "400": {
-                        "description": "Bad Request",
+                        "description": "No token, or the body is not a form (invalid_request)",
                         "schema": {
                             "$ref": "#/definitions/oauth.ErrorResponse"
                         }
                     },
                     "401": {
-                        "description": "Unauthorized",
+                        "description": "A token that still works was sent with no client_id (invalid_client)",
                         "schema": {
                             "$ref": "#/definitions/oauth.ErrorResponse"
                         }

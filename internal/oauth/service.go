@@ -437,17 +437,8 @@ func (s *Service) revokeGrant(ctx context.Context, row model.OAuthAuthorization,
 	return err
 }
 
-// Revoke ends the grant behind an access or refresh token and revokes its API key, as RFC 7009 asks: a token that is unknown, spent or another client's is left alone and still reported as done.
+// Revoke ends the grant behind an access or refresh token and revokes its API key, as RFC 7009 asks: a token that is unknown, spent or another client's is left alone and still reported as done, and only a live token sent with no client_id is refused.
 func (s *Service) Revoke(ctx context.Context, req revokeRequest) error {
-	if req.ClientID == "" {
-		return invalidClient("client_id is required")
-	}
-	if _, err := findClient(ctx, s.db, req.ClientID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return invalidClient("client_id is not registered")
-		}
-		return err
-	}
 	if req.Token == "" {
 		return invalidRequest("token is required")
 	}
@@ -457,6 +448,9 @@ func (s *Service) Revoke(ctx context.Context, req revokeRequest) error {
 	}
 	if err != nil {
 		return err
+	}
+	if req.ClientID == "" {
+		return invalidClient("client_id is required")
 	}
 	row, err := findAuthorization(ctx, s.db, token.AuthorizationID)
 	if err != nil {
