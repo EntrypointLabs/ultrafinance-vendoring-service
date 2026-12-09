@@ -20,7 +20,7 @@ import (
 
 // registerTrader makes one of the app's customers a trader that others can copy.
 // @Summary Register a trader
-// @Description Makes a customer of the app a trader. The customer must be active with a clear risk state and meet the minimum tier and account age of the settings in force. performance_fee_pct is only accepted when the settings let traders set their fee, and may not exceed the settings' cap. The trader is listed at once when the settings approve automatically, otherwise it waits in review. A customer who already is a trader gets that trader back with 200. Needs a secret key with the copy:write scope and an Idempotency-Key.
+// @Description Makes a customer of the app a trader. The customer must be active with a clear risk state and meet the minimum tier and account age of the settings in force. performance_fee_pct is only accepted when the settings let traders set their fee, and may not exceed the settings' cap. The trader is listed at once when the settings approve automatically, otherwise it waits in review. A customer who already is a trader gets that trader back with 200. Needs a secret key with the copy:write scope and an Idempotency-Key. A trader listed at once sends the copy.trader.listed webhook event.
 // @Tags copy trading
 // @Accept json
 // @Produce json

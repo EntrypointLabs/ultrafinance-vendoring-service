@@ -304,6 +304,7 @@ func TestAccessChangeEmail(t *testing.T) {
 	rendered, err := email.Render(email.Config{}, email.AppAccessChanged, sent.data)
 	require.NoError(t, err)
 	require.Contains(t, rendered.Subject, f.app.Name)
+	require.Contains(t, rendered.HTML, "/settings/access")
 }
 
 // TestTradingFeeEmail checks that a saved trading fee emails each owner once, with the fee written as a percentage.
@@ -378,34 +379,49 @@ func TestReplicasDeliverOnce(t *testing.T) {
 // TestClosesUnconsumed checks a stale row of a topic nobody reads is closed, while kept topics and fresh rows stay open.
 func TestClosesUnconsumed(t *testing.T) {
 	f := newFixture(t)
-	f.enqueue(t, "app.status_changed", "s1", map[string]string{})
+	f.enqueue(t, "app.capability_decided", "s1", map[string]string{})
 	f.enqueue(t, "wallet.future_job", "k1", map[string]string{})
-	f.enqueue(t, "app.status_changed", "fresh", map[string]string{})
+	f.enqueue(t, "app.capability_decided", "fresh", map[string]string{})
 	_, err := f.db.ExecContext(context.Background(), "update outbox set created_at = now() - interval '2 hours' where dedupe_key in ('s1', 'k1')")
 	require.NoError(t, err)
 
 	_, err = f.dispatcher(Config{KeepTopics: []string{"wallet.future_job"}}).RunOnce(context.Background())
 	require.NoError(t, err)
 
-	closed := f.row(t, "app.status_changed", "s1")
+	closed := f.row(t, "app.capability_decided", "s1")
 	require.NotNil(t, closed.DoneAt)
 	require.Equal(t, errNoConsumer, *closed.LastError)
 	require.Nil(t, f.row(t, "wallet.future_job", "k1").DoneAt)
-	require.Nil(t, f.row(t, "app.status_changed", "fresh").DoneAt)
+	require.Nil(t, f.row(t, "app.capability_decided", "fresh").DoneAt)
 }
 
-// TestDeallocationFailedIsDelivered checks the new deallocation.failed event reaches a subscribed endpoint.
-func TestDeallocationFailedIsDelivered(t *testing.T) {
+// TestNewerEventsAreDelivered checks deallocation.failed and the customer, payout approval, app status, trader listed, product and business check events each reach an endpoint subscribed to them, once.
+func TestNewerEventsAreDelivered(t *testing.T) {
 	f := newFixture(t)
-	var hits atomic.Int32
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits.Add(1) }))
+	events := []string{
+		"deallocation.failed", credential.EventCustomerUpdated, credential.EventPayoutApprovalAsked, credential.EventPayoutApproved,
+		credential.EventPayoutRejected, credential.EventAppStatusChanged, "copy.trader.listed", credential.EventAppProductRestricted, credential.EventAppProductRestored, credential.EventBusinessCheckChanged,
+	}
+	var mu sync.Mutex
+	var got []string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, r.Header.Get(HeaderEventType))
+	}))
 	defer srv.Close()
-	f.endpoint(t, srv.URL, "deallocation.failed")
-	f.enqueue(t, "deallocation.failed", "d1", map[string]string{"id": "d1"})
-	_, err := f.dispatcher(Config{}).RunOnce(context.Background())
+	f.endpoint(t, srv.URL, events...)
+	for _, event := range events {
+		require.Contains(t, credential.EventTypes(), event)
+		f.enqueue(t, event, "d1", map[string]string{"id": "d1"})
+		f.enqueue(t, event, "d1", map[string]string{"id": "d1"})
+	}
+	_, err := f.dispatcher(Config{Batch: 50}).RunOnce(context.Background())
 	require.NoError(t, err)
-	require.EqualValues(t, 1, hits.Load())
-	require.NotNil(t, f.row(t, "deallocation.failed", "d1").DoneAt)
+	require.ElementsMatch(t, events, got)
+	for _, event := range events {
+		require.NotNil(t, f.row(t, event, "d1").DoneAt)
+	}
 }
 
 // TestDisablesFailingEndpointOnce checks replicas failing one endpoint past the limit turn it off once and email owners and admins once.
@@ -673,6 +689,43 @@ func TestEventEmails(t *testing.T) {
 			text: []string{"support staff", "Read and write", "stuck payout", "T-42", "9 Dec 2026, 12:30 UTC"},
 		},
 	}
+	waiting := payoutApprovalEvent{Amount: "5000", Unit: "USDC", Destination: "Main bank", RequestedBy: admin.ID, AdminsMayApprove: true, At: at}
+	waiting.Payout.Source, waiting.Payout.ApprovalsRequired = "treasury", 2
+	ownersOnly := waiting
+	ownersOnly.RequestedBy, ownersOnly.AdminsMayApprove = viewer.ID, false
+	approved, rejected := waiting, waiting
+	approved.Decision, approved.DecidedBy = "approved", &f.owner.ID
+	rejected.Decision, rejected.DecidedBy, rejected.Reason = decisionRejected, &f.owner.ID, "wrong destination"
+	tests = append(tests, []struct {
+		topic   string
+		payload any
+		subject string
+		to      []string
+		from    string
+		link    string
+		text    []string
+	}{
+		{
+			topic: TopicPayoutApprovalRequested, payload: waiting,
+			subject: "A payout from " + app + " is waiting for approval", to: owners, from: "security@", link: "/treasury",
+			text: []string{"5000 USDC", "Main bank", "Treasury", admin.Email, "Approvals needed", "9 Dec 2026, 10:30 UTC"},
+		},
+		{
+			topic: TopicPayoutApprovalRequested, payload: ownersOnly,
+			subject: "A payout from " + app + " is waiting for approval", to: owners, from: "security@", link: "/treasury",
+			text: []string{viewer.Email},
+		},
+		{
+			topic: TopicPayoutApprovalDecided, payload: approved,
+			subject: "Your payout from " + app + " was approved", to: []string{admin.Email}, from: "security@", link: "/treasury",
+			text: []string{"5000 USDC", "Main bank", f.owner.Email},
+		},
+		{
+			topic: TopicPayoutApprovalDecided, payload: rejected,
+			subject: "Your payout from " + app + " was rejected", to: []string{admin.Email}, from: "security@", link: "/treasury",
+			text: []string{"wrong destination", f.owner.Email},
+		},
+	}...)
 	sender := email.NewMemorySender()
 	mailer, err := email.NewMailer(sender, email.Config{AppURL: "https://platform.ultrafinance.xyz"})
 	require.NoError(t, err)

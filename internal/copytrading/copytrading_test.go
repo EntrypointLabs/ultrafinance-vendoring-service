@@ -409,6 +409,7 @@ func TestTraderLifecycle(t *testing.T) {
 		trader = ask[traderResponse](t, w, http.MethodPost, console+"/resume", w.admin, nil, http.StatusOK)
 		require.Equal(t, traderListed, trader.Status)
 		require.Nil(t, trader.PauseReasonCode)
+		require.Equal(t, 1, countOutbox(t, w, topicTraderListed))
 		trader = ask[traderResponse](t, w, http.MethodPatch, api, w.key, traderUpdateRequest{PublicName: new("Wolf Prime")}, http.StatusOK)
 		require.Equal(t, "Wolf Prime", *trader.PublicName)
 	}

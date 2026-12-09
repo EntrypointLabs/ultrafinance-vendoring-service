@@ -464,7 +464,7 @@ const docTemplate = `{
                         "StaffAuth": []
                     }
                 ],
-                "description": "Risk, compliance or admin. A business switches its products on without approval; this is the block staff keep. restricted switches the matching product off in the same step and stops it being switched on, and needs a reason; active lifts the restriction. Either may set the leverage ceiling and jurisdictions. The caller is recorded as the decider and the row is created if the app has none. A later decision replaces an earlier one and an identical repeat changes nothing. A change of status is emailed to the app's owners and admins.",
+                "description": "Risk, compliance or admin. A business switches its products on without approval; this is the block staff keep. restricted switches the matching product off in the same step and stops it being switched on, and needs a reason; active lifts the restriction. Either may set the leverage ceiling and jurisdictions. The caller is recorded as the decider and the row is created if the app has none. A later decision replaces an earlier one and an identical repeat changes nothing. A change of status sends the app.product_restricted or app.product_restored webhook and is emailed to the app's owners and admins.",
                 "consumes": [
                     "application/json"
                 ],
@@ -553,7 +553,7 @@ const docTemplate = `{
                         "StaffAuth": []
                     }
                 ],
-                "description": "Compliance, risk or admin. Closes an app from any status; closing is final. An app that is already closed is returned unchanged.",
+                "description": "Compliance, risk or admin. Closes an app from any status; closing is final. An app that is already closed is returned unchanged. A real change sends the app.status_changed webhook event.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1571,7 +1571,7 @@ const docTemplate = `{
                         "StaffAuth": []
                     }
                 ],
-                "description": "Compliance, risk or admin. Moves a draft app to live and stamps live_at, only when its organization is active with an approved business check. An app that is already live is returned unchanged.",
+                "description": "Compliance, risk or admin. Moves a draft app to live and stamps live_at, only when its organization is active with an approved business check. An app that is already live is returned unchanged. A real change sends the app.status_changed webhook event.",
                 "produces": [
                     "application/json"
                 ],
@@ -1751,7 +1751,7 @@ const docTemplate = `{
                         "StaffAuth": []
                     }
                 ],
-                "description": "Compliance, risk or admin. Moves a live app to suspended. An app that is already suspended is returned unchanged.",
+                "description": "Compliance, risk or admin. Moves a live app to suspended. An app that is already suspended is returned unchanged. A real change sends the app.status_changed webhook event.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1827,7 +1827,7 @@ const docTemplate = `{
                         "StaffAuth": []
                     }
                 ],
-                "description": "Compliance, risk or admin. Moves a suspended app back to live. An app that is already live is returned unchanged.",
+                "description": "Compliance, risk or admin. Moves a suspended app back to live. An app that is already live is returned unchanged. A real change sends the app.status_changed webhook event.",
                 "produces": [
                     "application/json"
                 ],
@@ -2738,7 +2738,7 @@ const docTemplate = `{
                         "StaffAuth": []
                     }
                 ],
-                "description": "Compliance or admin. Sets the business check status and, when given, the vendor case reference. A rejection needs a reason. A new approval or rejection is emailed to the organization's owners, the rejection with its reason. Repeating the same values changes nothing.",
+                "description": "Compliance or admin. Sets the business check status and, when given, the vendor case reference. A rejection needs a reason. A change of status sends the organization.business_check_changed webhook to each of the organization's open apps, and a new approval or rejection is emailed to the organization's owners, the rejection with its reason. Repeating the same values changes nothing.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7071,7 +7071,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Moves a trader from in_review to listed and stamps listed_at. Approving a trader who is already listed changes nothing and returns it. Needs the operator role.",
+                "description": "Moves a trader from in_review to listed, stamps listed_at and sends the copy.trader.listed webhook event once. Approving a trader who is already listed changes nothing and returns it. Needs the operator role.",
                 "produces": [
                     "application/json"
                 ],
@@ -7797,7 +7797,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Changes the customer's KYC tier (0 to 9), country or both (send at least one) and records the reason in the audit trail as customer.updated. The new tier applies from the customer's next order: the wallet service reads it each time it checks the tier's limits. country is a two-letter ISO code (stored in upper case) and null clears it; a country the app's trading policy blocks from everything answers 403 region_blocked. Sending the current values changes nothing; a closed customer answers 409. Needs the admin role or higher and a recent second factor check.",
+                "description": "Changes the customer's KYC tier (0 to 9), country or both (send at least one) and records the reason in the audit trail as customer.updated, and sends the customer.updated webhook. The new tier applies from the customer's next order: the wallet service reads it each time it checks the tier's limits. country is a two-letter ISO code (stored in upper case) and null clears it; a country the app's trading policy blocks from everything answers 403 region_blocked. Sending the current values changes nothing; a closed customer answers 409. Needs the admin role or higher and a recent second factor check.",
                 "consumes": [
                     "application/json"
                 ],
@@ -9813,7 +9813,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Records the caller's approval of a payout that waits for the team's approval. Once approvals_required different members approved it, the wallet sends it like any other payout. Owners may approve; admins too when the app's approval rule says admins_may_approve (403 approver_role otherwise). Nobody approves a payout made with an API key they created (409 own_request). Approving twice counts once. A payout that is not waiting answers 409 too. Needs the admin role or higher, a recent second factor and an Idempotency-Key.",
+                "description": "Records the caller's approval of a payout that waits for the team's approval. Once approvals_required different members approved it, the wallet sends it like any other payout, sends the payout.approved webhook and the person whose API key made it is emailed. Owners may approve; admins too when the app's approval rule says admins_may_approve (403 approver_role otherwise). Nobody approves a payout made with an API key they created (409 own_request). Approving twice counts once. A payout that is not waiting answers 409 too. Needs the admin role or higher, a recent second factor and an Idempotency-Key.",
                 "produces": [
                     "application/json"
                 ],
@@ -9916,7 +9916,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Rejects a payout that waits for the team's approval: the wallet cancels it, releases the money it held and sends the payout.failed webhook with failure_code rejected. One rejection is enough, and the person whose API key made the payout may reject it too. Owners may reject; admins too when the app's approval rule says admins_may_approve (403 approver_role otherwise). Rejecting twice changes nothing. A payout that is not waiting answers 409. Needs the admin role or higher, a recent second factor and an Idempotency-Key.",
+                "description": "Rejects a payout that waits for the team's approval: the wallet cancels it, releases the money it held, sends the payout.failed webhook with failure_code rejected and the payout.rejected webhook, and the person whose API key made it is emailed. One rejection is enough, and the person whose API key made the payout may reject it too. Owners may reject; admins too when the app's approval rule says admins_may_approve (403 approver_role otherwise). Rejecting twice changes nothing. A payout that is not waiting answers 409. Needs the admin role or higher, a recent second factor and an Idempotency-Key.",
                 "consumes": [
                     "application/json"
                 ],
@@ -18283,7 +18283,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Makes a customer of the app a trader. The customer must be active with a clear risk state and meet the minimum tier and account age of the settings in force. performance_fee_pct is only accepted when the settings let traders set their fee, and may not exceed the settings' cap. The trader is listed at once when the settings approve automatically, otherwise it waits in review. A customer who already is a trader gets that trader back with 200. Needs a secret key with the copy:write scope and an Idempotency-Key.",
+                "description": "Makes a customer of the app a trader. The customer must be active with a clear risk state and meet the minimum tier and account age of the settings in force. performance_fee_pct is only accepted when the settings let traders set their fee, and may not exceed the settings' cap. The trader is listed at once when the settings approve automatically, otherwise it waits in review. A customer who already is a trader gets that trader back with 200. Needs a secret key with the copy:write scope and an Idempotency-Key. A trader listed at once sends the copy.trader.listed webhook event.",
                 "consumes": [
                     "application/json"
                 ],
@@ -18546,7 +18546,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Moves a trader from in_review to listed and stamps listed_at. Approving a trader who is already listed changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay returns the first response.",
+                "description": "Moves a trader from in_review to listed, stamps listed_at and sends the copy.trader.listed webhook event once. Approving a trader who is already listed changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "produces": [
                     "application/json"
                 ],
@@ -19382,7 +19382,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Changes the tier, the country or both; send at least one. An optional reason is kept in the audit trail. country is a two-letter ISO code (stored in upper case) and null clears it; a country the app's trading policy blocks from everything answers 403 region_blocked. Sending the current values changes nothing. A closed customer cannot be changed. Needs a secret key with the customers:write scope.",
+                "description": "Changes the tier, the country or both; send at least one. An optional reason is kept in the audit trail. country is a two-letter ISO code (stored in upper case) and null clears it; a country the app's trading policy blocks from everything answers 403 region_blocked. A real change sends the customer.updated webhook; sending the current values changes nothing. A closed customer cannot be changed. Needs a secret key with the customers:write scope.",
                 "consumes": [
                     "application/json"
                 ],

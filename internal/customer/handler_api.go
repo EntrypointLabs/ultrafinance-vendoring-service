@@ -80,7 +80,7 @@ func (h handler) apiGet(c *gin.Context) {
 
 // apiUpdate changes the tier, the country or both of one of the calling app's customers.
 // @Summary Update a customer
-// @Description Changes the tier, the country or both; send at least one. An optional reason is kept in the audit trail. country is a two-letter ISO code (stored in upper case) and null clears it; a country the app's trading policy blocks from everything answers 403 region_blocked. Sending the current values changes nothing. A closed customer cannot be changed. Needs a secret key with the customers:write scope.
+// @Description Changes the tier, the country or both; send at least one. An optional reason is kept in the audit trail. country is a two-letter ISO code (stored in upper case) and null clears it; a country the app's trading policy blocks from everything answers 403 region_blocked. A real change sends the customer.updated webhook; sending the current values changes nothing. A closed customer cannot be changed. Needs a secret key with the customers:write scope.
 // @Tags customers
 // @Accept json
 // @Produce json

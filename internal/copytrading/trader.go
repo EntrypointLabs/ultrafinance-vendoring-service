@@ -12,6 +12,7 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
+	"github.com/EntrypointLabs/ultrafinance-kit/outbox"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/uptrace/bun"
@@ -41,7 +42,7 @@ func (s *service) traders(ctx context.Context, appID int, f traderFilter, page s
 	return listTraders(ctx, s.db, appID, f, page)
 }
 
-// registerTrader makes a customer a trader and reports whether a row was added; a customer who already is one gets that trader back.
+// registerTrader makes a customer a trader, announces a trader listed at once and reports whether a row was added; a customer who already is one gets that trader back.
 func (s *service) registerTrader(ctx context.Context, who caller, req traderRegisterRequest) (model.CopyTrader, bool, error) {
 	if err := s.requireEnabled(ctx, who.appID); err != nil {
 		return model.CopyTrader{}, false, err
@@ -76,7 +77,10 @@ func (s *service) registerTrader(ctx context.Context, who caller, req traderRegi
 			return registeredAlready(row)
 		}
 		event := audit.App(who.appID, who.actor, "copy_trader.registered", targetTrader, row.ID.String())
-		return audit.Record(ctx, tx, event.With(nil, toTraderSnapshot(row)))
+		if err := audit.Record(ctx, tx, event.With(nil, toTraderSnapshot(row))); err != nil {
+			return err
+		}
+		return announceListed(ctx, tx, model.CopyTrader{Status: traderInReview}, row)
 	})
 	if errors.Is(err, store.ErrConflict) {
 		err = errNameTaken.Wrap(err)
@@ -119,7 +123,7 @@ func (s *service) newTrader(ctx context.Context, appID int, req traderRegisterRe
 	return row, nil
 }
 
-// approveTrader lists a trader that was waiting for review.
+// approveTrader lists a trader that was waiting for review and announces the listing.
 func (s *service) approveTrader(ctx context.Context, who caller, id uuid.UUID) (model.CopyTrader, error) {
 	if err := s.requireEnabled(ctx, who.appID); err != nil {
 		return model.CopyTrader{}, err
@@ -263,9 +267,20 @@ func (s *service) changeTrader(ctx context.Context, who caller, id uuid.UUID, ac
 		after.NameChanged = slices.Contains(edit.columns, "public_name")
 		after.FollowsStopped = edit.followsStopped
 		event := audit.App(who.appID, who.actor, action, targetTrader, row.ID.String())
-		return audit.Record(ctx, tx, event.With(toTraderSnapshot(before), after))
+		if err := audit.Record(ctx, tx, event.With(toTraderSnapshot(before), after)); err != nil {
+			return err
+		}
+		return announceListed(ctx, tx, before, row)
 	})
 	return row, err
+}
+
+// announceListed queues copy.trader.listed when a trader moved from review to listed, once per trader; any other change queues nothing.
+func announceListed(ctx context.Context, tx bun.Tx, before, row model.CopyTrader) error {
+	if before.Status != traderInReview || row.Status != traderListed {
+		return nil
+	}
+	return outbox.Enqueue(ctx, tx, row.AppID, topicTraderListed, dedupeKey(row.ID, topicTraderListed), toTraderResponse(row))
 }
 
 // rename sets a new public name on the trader when one is given and it differs, and reports whether it changed.

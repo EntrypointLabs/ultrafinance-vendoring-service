@@ -296,7 +296,8 @@ outside; these are the rules the code relies on.
   trader name. The internal route names the app by its public id.
 - The console changes a tier with `PATCH .../customers/{customer_id}` (admin, second factor, a reason, which
   the audit event keeps); API keys may send a reason too. The wallet reads `customer.tier` on every order, so
-  the tier's limits apply at once. There is no customer updated webhook event, so none is sent.
+  the tier's limits apply at once. A change of tier or country queues `customer.updated` with the customer, keyed by the
+  customer and its change time like the other customer events.
 - `country` is optional jurisdiction data, upper-cased on input and checked against the newest trading
   policy's `blocked_countries` before the write (403 `region_blocked`); countries blocked from perps alone may
   still be customers. `PATCH /v1/customers/{id}` and the console's `PATCH` take `tier`, `country` or both (the console
@@ -362,6 +363,18 @@ outside; these are the rules the code relies on.
   already has (the key id, the pause time, the decision time, the grant id), so a repeat queues nothing. Each
   payload lives in `credential/email_event.go`; `notify_events.go` fills the kit template from it. The retry key
   of a send is the topic, the row and the person.
+- `app.status_changed` carries `appStatusEvent` (app, new and previous status, reason, time), built in
+  `platform.changeApp`; `copy.trader.listed` carries the trader as the API returns it and is queued by
+  `copytrading.announceListed`, keyed by the trader, so a trader is announced once however often they are resumed.
+- Events with a payload of their own shape keep it next to the catalogue in `internal/credential`:
+  `product_event.go` (`app.product_restricted`, `app.product_restored`, queued by the staff decision under the
+  decision's key, only when the status changed) and `business_check_event.go`. A business check belongs to the
+  organization and webhooks to apps, so `credential.QueueBusinessCheckEvent(ctx, tx, org, previousStatus)` queues
+  `organization.business_check_changed` once per open app, keyed by the organization, the new status and the
+  change time; call it in the transaction that saved the status, as the staff route does.
+- `notify_payout.go` turns the wallet's `payout_approval.requested` and `payout_approval.decided` rows into the
+  `payout_approval_requested` email (owners, plus admins when the app's rule lets them approve, never the person
+  who asked) and the `payout_approved` or `payout_rejected` email to the person who asked.
 
 ### Console emails (`internal/notice`)
 

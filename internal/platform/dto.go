@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/credential"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 )
 
@@ -46,7 +47,7 @@ const (
 
 // These are the messages queued for an app when staff change it.
 const (
-	topicStatusChanged     = "app.status_changed"
+	topicStatusChanged     = credential.EventAppStatusChanged
 	topicCapabilityDecided = "app.capability_decided"
 )
 

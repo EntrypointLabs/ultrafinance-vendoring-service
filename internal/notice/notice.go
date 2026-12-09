@@ -107,6 +107,19 @@ func Members(ctx context.Context, db bun.IDB, organizationID int, roles ...strin
 	return out, nil
 }
 
+// User returns one console user as the only person to email, or ErrNoRecipients when there is no such user.
+func User(ctx context.Context, db bun.IDB, id uuid.UUID) ([]Recipient, error) {
+	var out []Recipient
+	err := db.NewSelect().Table("console_user").Column("id", "email").Where("id = ?", id).Scan(ctx, &out)
+	if err != nil {
+		return nil, fmt.Errorf("notice: loading the person to email: %w", err)
+	}
+	if len(out) == 0 {
+		return nil, ErrNoRecipients
+	}
+	return out, nil
+}
+
 // Run sends due emails on a loop until ctx ends, letting a started send finish.
 func (m *Mailer) Run(ctx context.Context) {
 	loop := worker.Loop{Name: "console-email", Every: mailEvery, MaxBackoff: time.Minute, Grace: mailGrace, Log: m.log}
@@ -186,15 +199,7 @@ func (m *Mailer) recipients(ctx context.Context, row model.ConsoleEmail) ([]Reci
 	if row.OrganizationID != nil {
 		return Members(ctx, m.db, *row.OrganizationID, RoleOwner)
 	}
-	var out []Recipient
-	err := m.db.NewSelect().Table("console_user").Column("id", "email").Where("id = ?", row.ConsoleUserID).Scan(ctx, &out)
-	if err != nil {
-		return nil, fmt.Errorf("notice: loading the person to email: %w", err)
-	}
-	if len(out) == 0 {
-		return nil, ErrNoRecipients
-	}
-	return out, nil
+	return User(ctx, m.db, *row.ConsoleUserID)
 }
 
 // held starts an update of one row that only matches while the caller still holds the given lease.

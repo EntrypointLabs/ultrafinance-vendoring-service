@@ -20,6 +20,7 @@ import (
 	"github.com/uptrace/bun"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/credential"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/notice"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
@@ -306,7 +307,7 @@ func checkOrgMove(org model.Organization, to string) error {
 	return httperror.Conflict("an organization cannot move from " + org.Status + " to " + to)
 }
 
-// setOrgKYB records the outcome of an organization's business check and has a new approval or rejection emailed to its owners; a repeat of the same values changes nothing.
+// setOrgKYB records the outcome of an organization's business check, tells its apps by webhook when the status changed and has a new approval or rejection emailed to its owners; a repeat of the same values changes nothing.
 func (s *service) setOrgKYB(ctx context.Context, by caller, publicID uuid.UUID, req OrgKYBRequest) (model.Organization, error) {
 	reason := strings.TrimSpace(req.Reason)
 	if req.KYBStatus == kybRejected && reason == "" {
@@ -339,6 +340,9 @@ func (s *service) setOrgKYB(ctx context.Context, by caller, publicID uuid.UUID, 
 			With(kybState(org), kybState(out)).
 			Because(reason)
 		if err := record(ctx, tx, withPlatform(event)...); err != nil {
+			return err
+		}
+		if err := credential.QueueBusinessCheckEvent(ctx, tx, out, org.KYBStatus); err != nil {
 			return err
 		}
 		return queueKYBEmail(ctx, tx, org, out, reason)

@@ -194,6 +194,15 @@ func (a api) queued(t *testing.T, appID int) []string {
 	return out
 }
 
+// payload reads the payload of the app's one queued message with the given topic into out.
+func (a api) payload(t *testing.T, appID int, topic string, out any) {
+	t.Helper()
+	var raw []byte
+	err := a.db.NewSelect().Model((*model.Outbox)(nil)).Column("payload").Where("app_id = ?", appID).Where("topic = ?", topic).Scan(a.ctx, &raw)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, out))
+}
+
 // grantRequest returns a valid one hour read grant request for a staff member on an app.
 func grantRequest(grantee uuid.UUID, app model.App) CreateGrantRequest {
 	return CreateGrantRequest{PlatformUserID: grantee, AppID: app.PublicID, Scope: authn.GrantRead, Reason: "customer escalation", TicketRef: "SUP-42", ExpiresIn: 3600}
@@ -343,10 +352,21 @@ func TestOrganizationAndAppLifecycle(t *testing.T) {
 	require.Equal(t, slices.Concat(orgEvents, orgTail), a.actions(t, audit.ScopeOrg, org.ID))
 	require.Equal(t, slices.Concat(orgEvents, appEvents, orgTail), a.actions(t, audit.ScopePlatform, 0))
 	queued := []string{
+		credential.EventBusinessCheckChanged,
 		topicStatusChanged, topicStatusChanged, credential.SuspendedEmailTopic, topicStatusChanged,
 		credential.EventAppSigningPaused, credential.SigningPausedEmailTopic, credential.EventAppSigningResumed, credential.SigningResumedEmailTopic, topicStatusChanged,
 	}
 	require.Equal(t, queued, a.queued(t, app.AppID))
+	var moves []model.Outbox
+	require.NoError(t, a.db.NewSelect().Model(&moves).Where("app_id = ?", app.AppID).Where("topic = ?", topicStatusChanged).Order("id").Scan(a.ctx))
+	statuses := make([]string, 0, len(moves))
+	for _, row := range moves {
+		var sent appStatusEvent
+		require.NoError(t, json.Unmarshal(row.Payload, &sent))
+		require.Equal(t, app.PublicID, sent.AppID)
+		statuses = append(statuses, sent.PreviousStatus+">"+sent.Status)
+	}
+	require.Equal(t, []string{"draft>live", "live>suspended", "suspended>live", "live>closed"}, statuses)
 	var signing []model.Outbox
 	require.NoError(t, a.db.NewSelect().Model(&signing).Where("app_id = ?", app.AppID).
 		Where("topic in (?)", bun.In([]string{credential.EventAppSigningPaused, credential.EventAppSigningResumed})).Order("id").Scan(a.ctx))
@@ -434,8 +454,20 @@ func TestCapabilityRestriction(t *testing.T) {
 	require.Empty(t, restricted())
 
 	require.Equal(t, []string{"app.capability_decided", "app.capability_decided", "app.product_disabled", "app.capability_decided"}, a.actions(t, audit.ScopeApp, app.AppID))
-	decided := []string{topicCapabilityDecided, topicCapabilityDecided, credential.CapabilityEmailTopic, topicCapabilityDecided, credential.CapabilityEmailTopic}
+	decided := []string{
+		topicCapabilityDecided,
+		topicCapabilityDecided, credential.EventAppProductRestricted, credential.CapabilityEmailTopic,
+		topicCapabilityDecided, credential.EventAppProductRestored, credential.CapabilityEmailTopic,
+	}
 	require.Equal(t, decided, a.queued(t, app.AppID))
+	var blocked credential.ProductEvent
+	a.payload(t, app.AppID, credential.EventAppProductRestricted, &blocked)
+	require.Equal(t, credential.ProductEvent{AppID: app.PublicID, Product: "perps", Status: capabilityRestricted, Reason: "licence under review", ChangedAt: blocked.ChangedAt}, blocked)
+	var restored credential.ProductEvent
+	a.payload(t, app.AppID, credential.EventAppProductRestored, &restored)
+	require.Equal(t, statusActive, restored.Status)
+	require.True(t, ceiling.Equal(*restored.MaxLeverage))
+	require.Equal(t, []string{"NG", "US-NY"}, restored.Jurisdictions)
 	require.Equal(t, []string{"app.capability_decided"}, a.actions(t, audit.ScopeApp, other.AppID))
 }
 
@@ -619,6 +651,10 @@ func TestStaffActionsEmail(t *testing.T) {
 	for range 2 {
 		a.post(t, compliance, orgPath+"/kyb", OrgKYBRequest{KYBStatus: kybApproved}, http.StatusOK)
 	}
+	var checks []string
+	require.NoError(t, a.db.NewSelect().Model((*model.Outbox)(nil)).ColumnExpr("payload->>'previous_status' || '>' || (payload->>'status')").
+		Where("app_id = ?", app.AppID).Where("topic = ?", credential.EventBusinessCheckChanged).Order("id").Scan(a.ctx, &checks))
+	require.Equal(t, []string{"in_review>rejected", "rejected>in_review", "in_review>approved"}, checks)
 	a.post(t, compliance, orgPath+"/status", OrgStatusRequest{Status: statusActive, Reason: "verified"}, http.StatusOK)
 	a.post(t, riskToken, appPath+"/go-live", nil, http.StatusOK)
 	for range 2 {

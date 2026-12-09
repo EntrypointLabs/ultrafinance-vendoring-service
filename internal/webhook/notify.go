@@ -157,12 +157,17 @@ func (d *Dispatcher) appAndOrg(ctx context.Context, appID int) (model.App, model
 	return app, org, nil
 }
 
-// emailMembers sends one named email to each active member holding one of roles, keyed by the row and the person so a retry never repeats one.
+// emailMembers sends one named email to each active member holding one of roles.
 func (d *Dispatcher) emailMembers(ctx context.Context, row model.Outbox, organizationID int, name string, data map[string]any, roles ...string) error {
 	people, err := notice.Members(ctx, d.db, organizationID, roles...)
 	if err != nil {
 		return err
 	}
+	return d.emailPeople(ctx, row, people, name, data)
+}
+
+// emailPeople sends one named email to each given person, keyed by the row and the person so a retry never repeats one.
+func (d *Dispatcher) emailPeople(ctx context.Context, row model.Outbox, people []notice.Recipient, name string, data map[string]any) error {
 	var errs []error
 	for _, p := range people {
 		key := fmt.Sprintf("%s:%s:%s", row.Topic, row.ID, p.ID)

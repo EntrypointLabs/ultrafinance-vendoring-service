@@ -206,7 +206,7 @@ func (s *Service) List(ctx context.Context, app model.App, f Filter, page store.
 	return listCustomers(ctx, s.db, app.AppID, f, macs, page)
 }
 
-// Update changes the tier, the country or both of a customer that is not closed and records the reason when one is given; sending what it already has changes nothing.
+// Update changes the tier, the country or both of a customer that is not closed, records the reason when one is given and queues customer.updated; sending what it already has changes nothing.
 func (s *Service) Update(ctx context.Context, app model.App, actor audit.Actor, id uuid.UUID, req UpdateRequest) (model.Customer, error) {
 	if req.Tier == nil && !req.Country.Set {
 		return model.Customer{}, httperror.BadRequest("tier or country is required")
@@ -234,7 +234,7 @@ func (s *Service) Update(ctx context.Context, app model.App, actor audit.Actor, 
 		if len(columns) == 0 {
 			return nil, nil
 		}
-		return &change{action: actionUpdated, reason: req.Reason, columns: columns}, nil
+		return &change{action: actionUpdated, reason: req.Reason, topic: actionUpdated, columns: columns}, nil
 	})
 }
 

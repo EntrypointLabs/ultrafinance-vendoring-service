@@ -53,6 +53,15 @@ type appMessage struct {
 	OccurredAt time.Time `json:"occurred_at"`
 }
 
+// appStatusEvent is the payload of the app.status_changed webhook event, sent when an app goes live, is suspended, is restored or is closed.
+type appStatusEvent struct {
+	AppID          uuid.UUID `json:"app_id"`
+	Status         string    `json:"status"`
+	PreviousStatus string    `json:"previous_status"`
+	Reason         string    `json:"reason,omitempty"`
+	ChangedAt      time.Time `json:"changed_at"`
+}
+
 // applyAppChange makes one change to a locked app and describes it, or returns nothing when the app is already as wanted.
 type applyAppChange func(ctx context.Context, tx bun.Tx, app model.App, now time.Time) (*appChange, error)
 
@@ -153,6 +162,9 @@ func (s *service) changeApp(ctx context.Context, by caller, appID int, apply app
 			message = appMessage{AppID: app.PublicID, Action: change.Action, Reason: change.Reason, Before: change.Before, After: change.After, OccurredAt: now}
 			key = fmt.Sprintf("%s:%s:%d", app.PublicID, change.Action, now.UnixMicro())
 		}
+		if change.Topic == topicStatusChanged {
+			message = appStatusEvent{AppID: app.PublicID, Status: out.Status, PreviousStatus: app.Status, Reason: change.Reason, ChangedAt: now}
+		}
 		if err := outbox.Enqueue(ctx, tx, app.AppID, change.Topic, key, message); err != nil || change.EmailTopic == "" {
 			return err
 		}
@@ -179,7 +191,7 @@ func (s *service) moveApp(ctx context.Context, by caller, appID int, to, action,
 	})
 }
 
-// statusChange describes a move of an app from one status to another; a suspension is also emailed.
+// statusChange describes a move of an app from one status to another, which is sent to the business as app.status_changed; a suspension is also emailed.
 func statusChange(action, reason, from, to string) *appChange {
 	change := &appChange{
 		Action: action,
@@ -379,7 +391,7 @@ func checkDecision(capability string, req DecisionRequest) error {
 	return nil
 }
 
-// decide records the platform's decision on one capability of an app, switches the matching product off when it is restricted, and has a new restriction or its lifting emailed.
+// decide records the platform's decision on one capability of an app, switches the matching product off when it is restricted, and has a new restriction or its lifting sent as a webhook and emailed.
 func (s *service) decide(ctx context.Context, by caller, app model.App, capability string, req DecisionRequest) (model.AppCapability, error) {
 	if err := checkDecision(capability, req); err != nil {
 		return model.AppCapability{}, err
@@ -431,6 +443,9 @@ func (s *service) decide(ctx context.Context, by caller, app model.App, capabili
 		}
 		if after.PlatformStatus == before.PlatformStatus {
 			return nil
+		}
+		if err := credential.QueueProductEvent(ctx, tx, app, after, key); err != nil {
+			return err
 		}
 		return outbox.Enqueue(ctx, tx, app.AppID, credential.CapabilityEmailTopic, key, credential.CapabilityEmail{
 			Capability: capability, Status: after.PlatformStatus, Reason: value(after.Reason),

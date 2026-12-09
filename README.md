@@ -129,6 +129,7 @@ Every change a business may hear about is written to the shared `outbox` in the 
 - Each POST carries `UltraFinance-Signature: t=<unix>,v1=<hmac-sha256 of "t.body">` with the endpoint's secret; during `WEBHOOK_SECRET_ROTATION_GRACE` both the old and new secrets sign. Redirects are not followed and private, loopback, link-local, NAT64 and 6to4-wrapped internal addresses are refused when the connection is made.
 - Failures retry with backoff up to `WEBHOOK_MAX_ATTEMPTS`. After `WEBHOOK_DISABLE_AFTER_FAILURES` failures in a row an endpoint is switched off once, and its owners and admins get one email.
 - `payout_destination.added` (written by the wallet) emails the organization's owners, so a new payout address never goes unnoticed during its 24-hour wait. The internal rows `app_access.changed` and `app_trading_fee.changed`, written next to the `app.access_changed` and `app.trading_fee_changed` webhooks, email every owner when an app's trusted networks or websites change or a new trading fee is saved; businesses never receive these internal topics.
+- `customer.updated` follows a tier change. `copy.trader.listed` is sent once when a trader becomes listed, on approval or at registration when traders are listed without review. Staff taking an app live, suspending it, restoring it or closing it sends `app.status_changed` with the new and previous status. Staff restricting a product or lifting the restriction sends `app.product_restricted` or `app.product_restored`, and a change of the organization's business check status sends `organization.business_check_changed` to each of its open apps. The wallet service queues `payout.approval_requested`, `payout.approved` and `payout.rejected` for a payout that waits for the team, next to the internal rows `payout_approval.requested` and `payout_approval.decided`, which become the approval emails.
 - Rows older than an hour whose topic no service handles are closed as "no consumer"; list a topic in `OUTBOX_KEEP_TOPICS` to keep it for a future consumer.
 
 ## Emails
@@ -148,6 +149,8 @@ Every email is one of the kit's templates (`ultrafinance-kit/email`), sent throu
 | `staff_access` | Staff approve a time-limited access grant to the app's data | Owners |
 | `payout_destination_added` | The wallet service adds a payout destination | Owners |
 | `app_access_changed`, `app_trading_fee_changed` | An app's trusted networks or websites change, or a new trading fee is saved | Owners |
+| `payout_approval_requested` | The wallet service holds a payout for the team's approval | Owners, and admins when the app's rule lets them approve; never the person who asked |
+| `payout_approved`, `payout_rejected` | The last needed approval comes in, or someone rejects the payout | The person whose API key made the payout |
 | `webhook_endpoint_disabled` | A failing endpoint is switched off | Owners and admins |
 
 - Emails about an app ride the `outbox` under internal topics (`api_key.created`, `api_key.revoked`, `app_signing.paused`, `app_signing.resumed`, `app_status.suspended`, `app_capability.decided`, `staff_access.opened`, next to the ones above); the dispatcher sends them and businesses never receive these topics as webhooks.

@@ -453,7 +453,7 @@ func TestCustomerLifecycleByAPIKey(t *testing.T) {
 	want := []string{actionCreated, actionUpdated, actionFrozen, actionUnfrozen, actionClosed, actionCreated, actionErased, actionCreated}
 	require.Equal(t, want, e.auditActions(t, tn))
 	require.Equal(t, len(want), e.count(t, (*model.AuditEvent)(nil), "scope_id = ? and actor_type = ?", tn.app.AppID, audit.ActorAPIKey))
-	require.Equal(t, []string{actionCreated, actionFrozen, actionUnfrozen, actionClosed, actionCreated, actionCreated}, e.topics(t, tn))
+	require.Equal(t, []string{actionCreated, actionUpdated, actionFrozen, actionUnfrozen, actionClosed, actionCreated, actionCreated}, e.topics(t, tn))
 	require.NotContains(t, e.recorded(t, tn), ref)
 }
 
@@ -653,6 +653,8 @@ func TestConsoleChangesTier(t *testing.T) {
 	}
 	require.Equal(t, []string{actionCreated, actionUpdated, actionUpdated}, e.auditActions(t, tn))
 	require.Equal(t, 1, e.count(t, (*model.AuditEvent)(nil), "scope_id = ? and action = ? and reason = ?", tn.app.AppID, actionUpdated, "moved home"))
+	require.Equal(t, 2, e.count(t, (*model.Outbox)(nil), "app_id = ? and topic = ? and payload->>'tier' = '2'", tn.app.AppID, actionUpdated))
+	require.Equal(t, 1, e.count(t, (*model.Outbox)(nil), "app_id = ? and topic = ? and payload->>'country' = 'NG'", tn.app.AppID, actionUpdated))
 }
 
 // convert turns every row into another shape, keeping the order.

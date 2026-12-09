@@ -102,7 +102,7 @@ func (h handler) consoleUnfreeze(c *gin.Context) {
 
 // consoleUpdate changes a customer's tier, country or both on behalf of console users.
 // @Summary Change a customer's tier or country
-// @Description Changes the customer's KYC tier (0 to 9), country or both (send at least one) and records the reason in the audit trail as customer.updated. The new tier applies from the customer's next order: the wallet service reads it each time it checks the tier's limits. country is a two-letter ISO code (stored in upper case) and null clears it; a country the app's trading policy blocks from everything answers 403 region_blocked. Sending the current values changes nothing; a closed customer answers 409. Needs the admin role or higher and a recent second factor check.
+// @Description Changes the customer's KYC tier (0 to 9), country or both (send at least one) and records the reason in the audit trail as customer.updated, and sends the customer.updated webhook. The new tier applies from the customer's next order: the wallet service reads it each time it checks the tier's limits. country is a two-letter ISO code (stored in upper case) and null clears it; a country the app's trading policy blocks from everything answers 403 region_blocked. Sending the current values changes nothing; a closed customer answers 409. Needs the admin role or higher and a recent second factor check.
 // @Tags console customers
 // @Accept json
 // @Produce json

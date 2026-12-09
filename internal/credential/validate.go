@@ -28,6 +28,7 @@ import (
 const (
 	EventAll                    = "*"
 	EventCustomerCreated        = "customer.created"
+	EventCustomerUpdated        = "customer.updated"
 	EventCustomerFrozen         = "customer.frozen"
 	EventCustomerClosed         = "customer.closed"
 	EventDepositCredited        = "deposit.credited"
@@ -38,6 +39,9 @@ const (
 	EventDeallocationFailed     = "deallocation.failed"
 	EventPayoutCompleted        = "payout.completed"
 	EventPayoutFailed           = "payout.failed"
+	EventPayoutApprovalAsked    = "payout.approval_requested"
+	EventPayoutApproved         = "payout.approved"
+	EventPayoutRejected         = "payout.rejected"
 	EventCopyTraderListed       = "copy.trader.listed"
 	EventCopyFollowStarted      = "copy.follow.started"
 	EventCopyFollowStopped      = "copy.follow.stopped"
@@ -45,6 +49,10 @@ const (
 	EventAppSigningResumed      = "app.signing_resumed"
 	EventAppAccessChanged       = "app.access_changed"
 	EventAppTradingFeeChanged   = "app.trading_fee_changed"
+	EventAppStatusChanged       = "app.status_changed"
+	EventAppProductRestricted   = "app.product_restricted"
+	EventAppProductRestored     = "app.product_restored"
+	EventBusinessCheckChanged   = "organization.business_check_changed"
 	EventReferralLinked         = "referral.linked"
 	EventReferralFlagged        = "referral.flagged"
 	EventReferralVoided         = "referral.voided"
@@ -89,6 +97,7 @@ func EventTypes() []string {
 	return []string{
 		EventAll,
 		EventCustomerCreated,
+		EventCustomerUpdated,
 		EventCustomerFrozen,
 		EventCustomerClosed,
 		EventDepositCredited,
@@ -99,6 +108,9 @@ func EventTypes() []string {
 		EventDeallocationFailed,
 		EventPayoutCompleted,
 		EventPayoutFailed,
+		EventPayoutApprovalAsked,
+		EventPayoutApproved,
+		EventPayoutRejected,
 		EventCopyTraderListed,
 		EventCopyFollowStarted,
 		EventCopyFollowStopped,
@@ -106,6 +118,10 @@ func EventTypes() []string {
 		EventAppSigningResumed,
 		EventAppAccessChanged,
 		EventAppTradingFeeChanged,
+		EventAppStatusChanged,
+		EventAppProductRestricted,
+		EventAppProductRestored,
+		EventBusinessCheckChanged,
 		EventReferralLinked,
 		EventReferralFlagged,
 		EventReferralVoided,

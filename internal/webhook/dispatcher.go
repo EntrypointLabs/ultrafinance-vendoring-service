@@ -119,6 +119,7 @@ func Topics() []string {
 	topics = append(topics, TopicPayoutDestinationAdded, TopicEndpointDisabled, credential.AccessEmailTopic, credential.TradingFeeEmailTopic)
 	topics = append(topics, credential.KeyCreatedEmailTopic, credential.KeyRevokedEmailTopic, credential.SigningPausedEmailTopic, credential.SigningResumedEmailTopic)
 	topics = append(topics, credential.SuspendedEmailTopic, credential.CapabilityEmailTopic, credential.StaffAccessEmailTopic)
+	topics = append(topics, TopicPayoutApprovalRequested, TopicPayoutApprovalDecided)
 	return append(topics, credential.TopicTestPing, credential.TopicDeliveryResend)
 }
 
@@ -262,6 +263,10 @@ func (d *Dispatcher) handle(ctx context.Context, row model.Outbox, lease *time.T
 			err = d.emailCapability(ctx, row)
 		case credential.StaffAccessEmailTopic:
 			err = d.emailStaffAccess(ctx, row)
+		case TopicPayoutApprovalRequested:
+			err = d.emailApprovalRequested(ctx, row)
+		case TopicPayoutApprovalDecided:
+			err = d.emailApprovalDecided(ctx, row)
 		case credential.TopicTestPing:
 			err = d.sendTestPing(ctx, row, lease)
 		case credential.TopicDeliveryResend:

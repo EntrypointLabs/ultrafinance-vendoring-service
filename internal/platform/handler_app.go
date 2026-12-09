@@ -117,7 +117,7 @@ func (h handler) showApp(c *gin.Context) {
 
 // goLive moves a draft app to live.
 // @Summary Take an app live
-// @Description Compliance, risk or admin. Moves a draft app to live and stamps live_at, only when its organization is active with an approved business check. An app that is already live is returned unchanged.
+// @Description Compliance, risk or admin. Moves a draft app to live and stamps live_at, only when its organization is active with an approved business check. An app that is already live is returned unchanged. A real change sends the app.status_changed webhook event.
 // @Tags admin-apps
 // @Produce json
 // @Security StaffAuth
@@ -136,7 +136,7 @@ func (h handler) goLive(c *gin.Context) {
 
 // suspendApp moves a live app to suspended.
 // @Summary Suspend an app
-// @Description Compliance, risk or admin. Moves a live app to suspended. An app that is already suspended is returned unchanged.
+// @Description Compliance, risk or admin. Moves a live app to suspended. An app that is already suspended is returned unchanged. A real change sends the app.status_changed webhook event.
 // @Tags admin-apps
 // @Accept json
 // @Produce json
@@ -156,7 +156,7 @@ func (h handler) suspendApp(c *gin.Context) {
 
 // unsuspendApp moves a suspended app back to live.
 // @Summary Lift an app's suspension
-// @Description Compliance, risk or admin. Moves a suspended app back to live. An app that is already live is returned unchanged.
+// @Description Compliance, risk or admin. Moves a suspended app back to live. An app that is already live is returned unchanged. A real change sends the app.status_changed webhook event.
 // @Tags admin-apps
 // @Produce json
 // @Security StaffAuth
@@ -175,7 +175,7 @@ func (h handler) unsuspendApp(c *gin.Context) {
 
 // closeApp closes an app for good.
 // @Summary Close an app
-// @Description Compliance, risk or admin. Closes an app from any status; closing is final. An app that is already closed is returned unchanged.
+// @Description Compliance, risk or admin. Closes an app from any status; closing is final. An app that is already closed is returned unchanged. A real change sends the app.status_changed webhook event.
 // @Tags admin-apps
 // @Accept json
 // @Produce json
@@ -290,7 +290,7 @@ func (h handler) listCapabilities(c *gin.Context) {
 
 // decide restricts one capability of an app or lifts the restriction, and sets its limits.
 // @Summary Restrict or restore a capability
-// @Description Risk, compliance or admin. A business switches its products on without approval; this is the block staff keep. restricted switches the matching product off in the same step and stops it being switched on, and needs a reason; active lifts the restriction. Either may set the leverage ceiling and jurisdictions. The caller is recorded as the decider and the row is created if the app has none. A later decision replaces an earlier one and an identical repeat changes nothing. A change of status is emailed to the app's owners and admins.
+// @Description Risk, compliance or admin. A business switches its products on without approval; this is the block staff keep. restricted switches the matching product off in the same step and stops it being switched on, and needs a reason; active lifts the restriction. Either may set the leverage ceiling and jurisdictions. The caller is recorded as the decider and the row is created if the app has none. A later decision replaces an earlier one and an identical repeat changes nothing. A change of status sends the app.product_restricted or app.product_restored webhook and is emailed to the app's owners and admins.
 // @Tags admin-capabilities
 // @Accept json
 // @Produce json

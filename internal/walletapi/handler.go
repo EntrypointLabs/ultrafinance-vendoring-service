@@ -356,7 +356,7 @@ func (h *handler) decider(c *gin.Context) (model.App, uuid.UUID, authn.OrgCaller
 
 // approvePayout records the caller's approval of a payout waiting for the team.
 // @Summary Approve a payout
-// @Description Records the caller's approval of a payout that waits for the team's approval. Once approvals_required different members approved it, the wallet sends it like any other payout. Owners may approve; admins too when the app's approval rule says admins_may_approve (403 approver_role otherwise). Nobody approves a payout made with an API key they created (409 own_request). Approving twice counts once. A payout that is not waiting answers 409 too. Needs the admin role or higher, a recent second factor and an Idempotency-Key.
+// @Description Records the caller's approval of a payout that waits for the team's approval. Once approvals_required different members approved it, the wallet sends it like any other payout, sends the payout.approved webhook and the person whose API key made it is emailed. Owners may approve; admins too when the app's approval rule says admins_may_approve (403 approver_role otherwise). Nobody approves a payout made with an API key they created (409 own_request). Approving twice counts once. A payout that is not waiting answers 409 too. Needs the admin role or higher, a recent second factor and an Idempotency-Key.
 // @Tags wallet
 // @Produce json
 // @Security SessionAuth
@@ -380,7 +380,7 @@ func (h *handler) approvePayout(c *gin.Context) {
 
 // rejectPayout records the caller's rejection of a payout waiting for the team, which cancels it.
 // @Summary Reject a payout
-// @Description Rejects a payout that waits for the team's approval: the wallet cancels it, releases the money it held and sends the payout.failed webhook with failure_code rejected. One rejection is enough, and the person whose API key made the payout may reject it too. Owners may reject; admins too when the app's approval rule says admins_may_approve (403 approver_role otherwise). Rejecting twice changes nothing. A payout that is not waiting answers 409. Needs the admin role or higher, a recent second factor and an Idempotency-Key.
+// @Description Rejects a payout that waits for the team's approval: the wallet cancels it, releases the money it held, sends the payout.failed webhook with failure_code rejected and the payout.rejected webhook, and the person whose API key made it is emailed. One rejection is enough, and the person whose API key made the payout may reject it too. Owners may reject; admins too when the app's approval rule says admins_may_approve (403 approver_role otherwise). Rejecting twice changes nothing. A payout that is not waiting answers 409. Needs the admin role or higher, a recent second factor and an Idempotency-Key.
 // @Tags wallet
 // @Accept json
 // @Produce json

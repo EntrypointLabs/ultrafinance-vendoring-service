@@ -209,7 +209,7 @@ func (h *handler) consoleGetTrader(c *gin.Context) {
 
 // approveTrader lists a trader who was waiting for review.
 // @Summary Approve a trader
-// @Description Moves a trader from in_review to listed and stamps listed_at. Approving a trader who is already listed changes nothing and returns it. Needs the operator role.
+// @Description Moves a trader from in_review to listed, stamps listed_at and sends the copy.trader.listed webhook event once. Approving a trader who is already listed changes nothing and returns it. Needs the operator role.
 // @Tags copy trading
 // @Produce json
 // @Security SessionAuth
@@ -472,7 +472,7 @@ func (h *handler) keySaveSettings(c *gin.Context) {
 
 // keyApproveTrader answers POST /v1/copy/traders/{trader_id}/approve for an API key with the same rules as the console route.
 // @Summary Approve a trader
-// @Description Moves a trader from in_review to listed and stamps listed_at. Approving a trader who is already listed changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay returns the first response.
+// @Description Moves a trader from in_review to listed, stamps listed_at and sends the copy.trader.listed webhook event once. Approving a trader who is already listed changes nothing and returns it. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the copy:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags copy trading
 // @Produce json
 // @Security APIKeyAuth

@@ -77,6 +77,7 @@ const (
 	targetSettings       = "copy_settings"
 	targetTrader         = "copy_trader"
 	targetFollow         = "copy_follow"
+	topicTraderListed    = "copy.trader.listed"
 	topicFollowStarted   = "copy.follow.started"
 	topicFollowStopped   = "copy.follow.stopped"
 	reasonTraderDelisted = "trader_delisted"
