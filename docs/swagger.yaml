@@ -1382,12 +1382,85 @@ definitions:
         example: evm
         type: string
     type: object
+  dashboard.CohortsView:
+    properties:
+      cohorts:
+        items:
+          $ref: '#/definitions/walletapi.Cohort'
+        type: array
+      period:
+        type: string
+      range:
+        type: string
+    type: object
   dashboard.HealthView:
     properties:
       api:
         $ref: '#/definitions/apilog.Totals'
       failed_webhooks:
         type: integer
+    type: object
+  dashboard.LiquidationsView:
+    properties:
+      days:
+        items:
+          $ref: '#/definitions/walletapi.LiquidationDay'
+        type: array
+      markets:
+        items:
+          $ref: '#/definitions/walletapi.LiquidationMarket'
+        type: array
+      range:
+        type: string
+      recent:
+        items:
+          $ref: '#/definitions/walletapi.Liquidation'
+        type: array
+      total:
+        $ref: '#/definitions/walletapi.LiquidationFigures'
+      venues:
+        items:
+          $ref: '#/definitions/walletapi.LiquidationVenue'
+        type: array
+    type: object
+  dashboard.OpenInterestDay:
+    properties:
+      date:
+        type: string
+      long:
+        type: string
+      positions:
+        type: integer
+      read:
+        type: boolean
+      short:
+        type: string
+      venues:
+        items:
+          $ref: '#/definitions/walletapi.InterestVenue'
+        type: array
+    type: object
+  dashboard.OpenInterestView:
+    properties:
+      as_of:
+        type: string
+        x-nullable: true
+      days:
+        items:
+          $ref: '#/definitions/dashboard.OpenInterestDay'
+        type: array
+      markets:
+        items:
+          $ref: '#/definitions/walletapi.InterestMarket'
+        type: array
+      now:
+        $ref: '#/definitions/walletapi.InterestFigures'
+      range:
+        type: string
+      venues:
+        items:
+          $ref: '#/definitions/walletapi.InterestVenue'
+        type: array
     type: object
   dashboard.OverviewView:
     properties:
@@ -3918,6 +3991,21 @@ definitions:
       unit:
         type: string
     type: object
+  walletapi.Cohort:
+    properties:
+      active:
+        items:
+          type: integer
+        type: array
+      customers:
+        type: integer
+      start:
+        type: string
+      traders:
+        type: integer
+      volume:
+        type: string
+    type: object
   walletapi.DecisionView:
     properties:
       created_at:
@@ -3970,6 +4058,104 @@ definitions:
       removed_at:
         type: string
       status:
+        type: string
+    type: object
+  walletapi.InterestFigures:
+    properties:
+      long:
+        type: string
+      positions:
+        type: integer
+      short:
+        type: string
+    type: object
+  walletapi.InterestMarket:
+    properties:
+      long:
+        type: string
+      positions:
+        type: integer
+      short:
+        type: string
+      symbol:
+        type: string
+      venue:
+        type: string
+    type: object
+  walletapi.InterestVenue:
+    properties:
+      long:
+        type: string
+      positions:
+        type: integer
+      short:
+        type: string
+      taken_at:
+        type: string
+      venue:
+        type: string
+    type: object
+  walletapi.Liquidation:
+    properties:
+      customer_id:
+        type: string
+      liquidated_at:
+        type: string
+      notional:
+        type: string
+      price:
+        type: string
+      side:
+        type: string
+      size:
+        type: string
+      symbol:
+        type: string
+      venue:
+        type: string
+    type: object
+  walletapi.LiquidationDay:
+    properties:
+      count:
+        type: integer
+      date:
+        type: string
+      long:
+        type: string
+      short:
+        type: string
+    type: object
+  walletapi.LiquidationFigures:
+    properties:
+      count:
+        type: integer
+      long:
+        type: string
+      short:
+        type: string
+    type: object
+  walletapi.LiquidationMarket:
+    properties:
+      count:
+        type: integer
+      long:
+        type: string
+      short:
+        type: string
+      symbol:
+        type: string
+      venue:
+        type: string
+    type: object
+  walletapi.LiquidationVenue:
+    properties:
+      count:
+        type: integer
+      long:
+        type: string
+      short:
+        type: string
+      venue:
         type: string
     type: object
   walletapi.NetworkView:
@@ -12895,6 +13081,196 @@ paths:
       security:
       - SessionAuth: []
       summary: Get trading analytics
+      tags:
+      - dashboard
+  /console/v1/organizations/{org_id}/apps/{app_id}/trading-analytics/cohorts:
+    get:
+      description: 'The cohorts card of the Analytics page: your customers grouped
+        by the UTC week (from Monday) they signed up for the 7, 30 and 90 day ranges,
+        or the month for 365d, from the period holding the range''s first day up to
+        today, oldest first, every period present. Each cohort gives how many signed
+        up, how many traded since, the USDC they traded, and in active how many of
+        them traded in each period from their signup period (index 0) on. Trades are
+        the fills and Solana swaps settlement recorded. Amounts are strings of USDC
+        base units. Any member may read. Answers 503 wallet_not_configured when this
+        service has no WALLET_URL, and 502 upstream_error when the wallet fails.'
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      - description: 7d, 30d, 90d or 365d (default 30d)
+        in: query
+        name: range
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/dashboard.CohortsView'
+        "400":
+          description: Unknown range
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "502":
+          description: The wallet failed
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "503":
+          description: The wallet is not configured
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: Get signup cohorts
+      tags:
+      - dashboard
+  /console/v1/organizations/{org_id}/apps/{app_id}/trading-analytics/liquidations:
+    get:
+      description: 'The liquidations card of the Analytics page: your customers''
+        Hyperliquid and Phoenix positions the venue closed by force in the last 7,
+        30, 90 or 365 UTC days ending today, as settlement recorded them from the
+        liquidated fills. The fills a venue made at one moment for one account and
+        market count as one liquidation. total, venues and markets (the ten biggest)
+        give the count and the notional of long and short positions closed; days is
+        every UTC day of the range, oldest first, empty days included; recent is the
+        latest twenty with the customer, venue, market, side, size in the coin, average
+        price, notional and time. Amounts are strings of USDC base units. Any member
+        may read. Answers 503 wallet_not_configured when this service has no WALLET_URL,
+        and 502 upstream_error when the wallet fails.'
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      - description: 7d, 30d, 90d or 365d (default 30d)
+        in: query
+        name: range
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/dashboard.LiquidationsView'
+        "400":
+          description: Unknown range
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "502":
+          description: The wallet failed
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "503":
+          description: The wallet is not configured
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: Get liquidations
+      tags:
+      - dashboard
+  /console/v1/organizations/{org_id}/apps/{app_id}/trading-analytics/open-interest:
+    get:
+      description: 'The open interest card of the Analytics page: the notional of
+        your customers'' open Hyperliquid and Phoenix perp positions, long and short,
+        read from the venues every 15 minutes or so. as_of is when the latest reading
+        was taken (null before the first), now the latest reading of each venue added
+        up, venues the latest reading per venue with its time, and markets the ten
+        biggest markets of those readings. days is every UTC day of the last 7, 30,
+        90 or 365 ending today, oldest first, with the day''s last reading in total
+        and per venue; read is false for a day with no reading, whose figures are
+        zero. Amounts are strings of USDC base units. Any member may read. Answers
+        503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error
+        when the wallet fails.'
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      - description: 7d, 30d, 90d or 365d (default 30d)
+        in: query
+        name: range
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/dashboard.OpenInterestView'
+        "400":
+          description: Unknown range
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "502":
+          description: The wallet failed
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "503":
+          description: The wallet is not configured
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: Get open interest
       tags:
       - dashboard
   /console/v1/organizations/{org_id}/apps/{app_id}/trading-fee:

@@ -124,18 +124,55 @@ func Treasury(ctx context.Context, c *upstream.Client, appID int) (TreasuryView,
 // TradingActivity reads the app's settled trades from from up to to from the wallet.
 func TradingActivity(ctx context.Context, c *upstream.Client, appID int, from, to time.Time) (ActivityView, error) {
 	var out ActivityView
-	query := url.Values{"from": {from.UTC().Format(time.RFC3339)}, "to": {to.UTC().Format(time.RFC3339)}}
-	err := c.JSON(ctx, upstream.Request{Method: http.MethodGet, Path: appPath(appID, "/trading-activity"), Query: query}, &out)
-	if out.Products == nil {
-		out.Products = []ProductActivity{}
-	}
-	if out.Venues == nil {
-		out.Venues = []VenueActivity{}
-	}
-	if out.Days == nil {
-		out.Days = []ActivityDay{}
-	}
+	err := c.JSON(ctx, upstream.Request{Method: http.MethodGet, Path: appPath(appID, "/trading-activity"), Query: window(from, to)}, &out)
+	out.Products = orEmpty(out.Products)
+	out.Venues = orEmpty(out.Venues)
+	out.Days = orEmpty(out.Days)
 	return out, err
+}
+
+// window is the from and to query of a wallet read over a window.
+func window(from, to time.Time) url.Values {
+	return url.Values{"from": {from.UTC().Format(time.RFC3339)}, "to": {to.UTC().Format(time.RFC3339)}}
+}
+
+// OpenInterest reads the app's customers' open perp positions, and the days from from up to to the wallet read them, from the wallet.
+func OpenInterest(ctx context.Context, c *upstream.Client, appID int, from, to time.Time) (OpenInterestView, error) {
+	var out OpenInterestView
+	err := c.JSON(ctx, upstream.Request{Method: http.MethodGet, Path: appPath(appID, "/open-interest"), Query: window(from, to)}, &out)
+	out.Venues = orEmpty(out.Venues)
+	out.Markets = orEmpty(out.Markets)
+	out.Days = orEmpty(out.Days)
+	return out, err
+}
+
+// Liquidations reads the app's customers' liquidations from from up to to from the wallet.
+func Liquidations(ctx context.Context, c *upstream.Client, appID int, from, to time.Time) (LiquidationsView, error) {
+	var out LiquidationsView
+	err := c.JSON(ctx, upstream.Request{Method: http.MethodGet, Path: appPath(appID, "/liquidations"), Query: window(from, to)}, &out)
+	out.Venues = orEmpty(out.Venues)
+	out.Markets = orEmpty(out.Markets)
+	out.Days = orEmpty(out.Days)
+	out.Recent = orEmpty(out.Recent)
+	return out, err
+}
+
+// Cohorts reads the app's customers grouped by signup week or month, from the period holding from up to to, from the wallet.
+func Cohorts(ctx context.Context, c *upstream.Client, appID int, from, to time.Time, period string) (CohortsView, error) {
+	var out CohortsView
+	query := window(from, to)
+	query.Set("period", period)
+	err := c.JSON(ctx, upstream.Request{Method: http.MethodGet, Path: appPath(appID, "/cohorts"), Query: query}, &out)
+	out.Cohorts = orEmpty(out.Cohorts)
+	return out, err
+}
+
+// orEmpty returns an empty list in place of a missing one, so the reply shows [] rather than null.
+func orEmpty[T any](items []T) []T {
+	if items == nil {
+		return []T{}
+	}
+	return items
 }
 
 // treasury reads the app's balances per unit.

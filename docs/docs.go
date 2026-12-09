@@ -12436,6 +12436,255 @@ const docTemplate = `{
                 }
             }
         },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/trading-analytics/cohorts": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "The cohorts card of the Analytics page: your customers grouped by the UTC week (from Monday) they signed up for the 7, 30 and 90 day ranges, or the month for 365d, from the period holding the range's first day up to today, oldest first, every period present. Each cohort gives how many signed up, how many traded since, the USDC they traded, and in active how many of them traded in each period from their signup period (index 0) on. Trades are the fills and Solana swaps settlement recorded. Amounts are strings of USDC base units. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "dashboard"
+                ],
+                "summary": "Get signup cohorts",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "7d, 30d, 90d or 365d (default 30d)",
+                        "name": "range",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/dashboard.CohortsView"
+                        }
+                    },
+                    "400": {
+                        "description": "Unknown range",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet failed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The wallet is not configured",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/trading-analytics/liquidations": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "The liquidations card of the Analytics page: your customers' Hyperliquid and Phoenix positions the venue closed by force in the last 7, 30, 90 or 365 UTC days ending today, as settlement recorded them from the liquidated fills. The fills a venue made at one moment for one account and market count as one liquidation. total, venues and markets (the ten biggest) give the count and the notional of long and short positions closed; days is every UTC day of the range, oldest first, empty days included; recent is the latest twenty with the customer, venue, market, side, size in the coin, average price, notional and time. Amounts are strings of USDC base units. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "dashboard"
+                ],
+                "summary": "Get liquidations",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "7d, 30d, 90d or 365d (default 30d)",
+                        "name": "range",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/dashboard.LiquidationsView"
+                        }
+                    },
+                    "400": {
+                        "description": "Unknown range",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet failed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The wallet is not configured",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/trading-analytics/open-interest": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "The open interest card of the Analytics page: the notional of your customers' open Hyperliquid and Phoenix perp positions, long and short, read from the venues every 15 minutes or so. as_of is when the latest reading was taken (null before the first), now the latest reading of each venue added up, venues the latest reading per venue with its time, and markets the ten biggest markets of those readings. days is every UTC day of the last 7, 30, 90 or 365 ending today, oldest first, with the day's last reading in total and per venue; read is false for a day with no reading, whose figures are zero. Amounts are strings of USDC base units. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "dashboard"
+                ],
+                "summary": "Get open interest",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "7d, 30d, 90d or 365d (default 30d)",
+                        "name": "range",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/dashboard.OpenInterestView"
+                        }
+                    },
+                    "400": {
+                        "description": "Unknown range",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet failed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The wallet is not configured",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/console/v1/organizations/{org_id}/apps/{app_id}/trading-fee": {
             "get": {
                 "security": [
@@ -25829,6 +26078,23 @@ const docTemplate = `{
                 }
             }
         },
+        "dashboard.CohortsView": {
+            "type": "object",
+            "properties": {
+                "cohorts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.Cohort"
+                    }
+                },
+                "period": {
+                    "type": "string"
+                },
+                "range": {
+                    "type": "string"
+                }
+            }
+        },
         "dashboard.HealthView": {
             "type": "object",
             "properties": {
@@ -25837,6 +26103,100 @@ const docTemplate = `{
                 },
                 "failed_webhooks": {
                     "type": "integer"
+                }
+            }
+        },
+        "dashboard.LiquidationsView": {
+            "type": "object",
+            "properties": {
+                "days": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.LiquidationDay"
+                    }
+                },
+                "markets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.LiquidationMarket"
+                    }
+                },
+                "range": {
+                    "type": "string"
+                },
+                "recent": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.Liquidation"
+                    }
+                },
+                "total": {
+                    "$ref": "#/definitions/walletapi.LiquidationFigures"
+                },
+                "venues": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.LiquidationVenue"
+                    }
+                }
+            }
+        },
+        "dashboard.OpenInterestDay": {
+            "type": "object",
+            "properties": {
+                "date": {
+                    "type": "string"
+                },
+                "long": {
+                    "type": "string"
+                },
+                "positions": {
+                    "type": "integer"
+                },
+                "read": {
+                    "type": "boolean"
+                },
+                "short": {
+                    "type": "string"
+                },
+                "venues": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.InterestVenue"
+                    }
+                }
+            }
+        },
+        "dashboard.OpenInterestView": {
+            "type": "object",
+            "properties": {
+                "as_of": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "days": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dashboard.OpenInterestDay"
+                    }
+                },
+                "markets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.InterestMarket"
+                    }
+                },
+                "now": {
+                    "$ref": "#/definitions/walletapi.InterestFigures"
+                },
+                "range": {
+                    "type": "string"
+                },
+                "venues": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.InterestVenue"
+                    }
                 }
             }
         },
@@ -29641,6 +30001,29 @@ const docTemplate = `{
                 }
             }
         },
+        "walletapi.Cohort": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "customers": {
+                    "type": "integer"
+                },
+                "start": {
+                    "type": "string"
+                },
+                "traders": {
+                    "type": "integer"
+                },
+                "volume": {
+                    "type": "string"
+                }
+            }
+        },
         "walletapi.DecisionView": {
             "type": "object",
             "properties": {
@@ -29720,6 +30103,157 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "walletapi.InterestFigures": {
+            "type": "object",
+            "properties": {
+                "long": {
+                    "type": "string"
+                },
+                "positions": {
+                    "type": "integer"
+                },
+                "short": {
+                    "type": "string"
+                }
+            }
+        },
+        "walletapi.InterestMarket": {
+            "type": "object",
+            "properties": {
+                "long": {
+                    "type": "string"
+                },
+                "positions": {
+                    "type": "integer"
+                },
+                "short": {
+                    "type": "string"
+                },
+                "symbol": {
+                    "type": "string"
+                },
+                "venue": {
+                    "type": "string"
+                }
+            }
+        },
+        "walletapi.InterestVenue": {
+            "type": "object",
+            "properties": {
+                "long": {
+                    "type": "string"
+                },
+                "positions": {
+                    "type": "integer"
+                },
+                "short": {
+                    "type": "string"
+                },
+                "taken_at": {
+                    "type": "string"
+                },
+                "venue": {
+                    "type": "string"
+                }
+            }
+        },
+        "walletapi.Liquidation": {
+            "type": "object",
+            "properties": {
+                "customer_id": {
+                    "type": "string"
+                },
+                "liquidated_at": {
+                    "type": "string"
+                },
+                "notional": {
+                    "type": "string"
+                },
+                "price": {
+                    "type": "string"
+                },
+                "side": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "string"
+                },
+                "symbol": {
+                    "type": "string"
+                },
+                "venue": {
+                    "type": "string"
+                }
+            }
+        },
+        "walletapi.LiquidationDay": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "date": {
+                    "type": "string"
+                },
+                "long": {
+                    "type": "string"
+                },
+                "short": {
+                    "type": "string"
+                }
+            }
+        },
+        "walletapi.LiquidationFigures": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "long": {
+                    "type": "string"
+                },
+                "short": {
+                    "type": "string"
+                }
+            }
+        },
+        "walletapi.LiquidationMarket": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "long": {
+                    "type": "string"
+                },
+                "short": {
+                    "type": "string"
+                },
+                "symbol": {
+                    "type": "string"
+                },
+                "venue": {
+                    "type": "string"
+                }
+            }
+        },
+        "walletapi.LiquidationVenue": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "long": {
+                    "type": "string"
+                },
+                "short": {
+                    "type": "string"
+                },
+                "venue": {
                     "type": "string"
                 }
             }

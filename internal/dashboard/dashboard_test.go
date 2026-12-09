@@ -1,6 +1,6 @@
-// Tests the Overview and trading Analytics routes on the real router and a real Postgres against a fake wallet: the
-// windows asked of the wallet, every day of a chart filled in, API health and failed webhooks read from the database,
-// a bad range refused and no WALLET_URL answered with 503.
+// Tests the Overview, trading Analytics, open interest, liquidations and cohorts routes on the real router and a real
+// Postgres against a fake wallet: the windows asked of the wallet, every day of a chart filled in, API health and failed
+// webhooks read from the database, a bad range refused and no WALLET_URL answered with 503.
 
 package dashboard
 
@@ -32,13 +32,14 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
 )
 
-// fakeWallet records the windows asked of it and answers trading activity with one traded day, today.
+// fakeWallet records the windows and periods asked of it and answers trading activity, open interest, liquidations and cohorts with one day, today.
 type fakeWallet struct {
 	mu      sync.Mutex
 	windows [][2]string
+	periods []string
 }
 
-// ServeHTTP answers the treasury and trading activity routes like the wallet would.
+// ServeHTTP answers the treasury, trading activity, open interest, liquidations and cohorts routes like the wallet would.
 func (f *fakeWallet) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if strings.HasSuffix(r.URL.Path, "/treasury") {
@@ -48,8 +49,25 @@ func (f *fakeWallet) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
 	f.mu.Lock()
 	f.windows = append(f.windows, [2]string{from, to})
+	f.periods = append(f.periods, r.URL.Query().Get("period"))
 	f.mu.Unlock()
 	today := time.Now().UTC().Format(time.DateOnly)
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/open-interest"):
+		figures := `"long":"5000000","short":"2000000","positions":2`
+		venue := `{"venue":"hyperliquid","taken_at":"` + today + `T10:00:00Z",` + figures + `}`
+		_, _ = w.Write([]byte(`{"as_of":"` + today + `T10:00:00Z","now":{` + figures + `},"venues":[` + venue + `],` +
+			`"markets":[{"venue":"hyperliquid","symbol":"BTC",` + figures + `}],"days":[{"date":"` + today + `","venues":[` + venue + `],` + figures + `}]}`))
+		return
+	case strings.HasSuffix(r.URL.Path, "/liquidations"):
+		figures := `"count":1,"long":"0","short":"9000000"`
+		_, _ = w.Write([]byte(`{"total":{` + figures + `},"venues":[{"venue":"phoenix",` + figures + `}],"markets":[],` +
+			`"days":[{"date":"` + today + `",` + figures + `}],"recent":[{"customer_id":"c1","venue":"phoenix","symbol":"SOL","side":"short","size":"0.1","price":"90","notional":"9000000","liquidated_at":"` + today + `T09:00:00Z"}]}`))
+		return
+	case strings.HasSuffix(r.URL.Path, "/cohorts"):
+		_, _ = w.Write([]byte(`{"period":"` + r.URL.Query().Get("period") + `","cohorts":[{"start":"` + today + `","customers":2,"traders":1,"volume":"7","active":[1]}]}`))
+		return
+	}
 	product := `{"product":"perps","trades":5,"traders":3,"volume":null,"fees":"10","venue_fees":"2"}`
 	_, _ = w.Write([]byte(`{"from":"` + from + `","to":"` + to + `","traders":3,"products":[` + product + `],` +
 		`"venues":[{"venue":"hyperliquid","product":"perps","trades":5,"traders":3,"volume":null,"fees":"10","venue_fees":"2"}],` +
@@ -166,10 +184,63 @@ func TestTradingAnalytics(t *testing.T) {
 	require.Len(t, month.Days, 30)
 }
 
-// TestWalletNotConfigured checks both routes answer 503 wallet_not_configured without WALLET_URL.
+// TestAnalyticsCards checks open interest, liquidations and cohorts ask the wallet for the range, fill every day, mark unread days and pick the cohort period.
+func TestAnalyticsCards(t *testing.T) {
+	fake := &fakeWallet{}
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	engine, _, _, token, path := setup(t, upstream.New("wallet", srv.URL, srv.Client()))
+	today := time.Now().UTC().Format(time.DateOnly)
+
+	rec := get(engine, token, path+"/trading-analytics/open-interest?range=7d")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var oi OpenInterestView
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &oi))
+	require.Equal(t, "7d", oi.Range)
+	require.NotNil(t, oi.AsOf)
+	require.Equal(t, "5000000", oi.Now.Long)
+	require.Len(t, oi.Days, 7)
+	require.False(t, oi.Days[0].Read)
+	require.Equal(t, "0", oi.Days[0].Long)
+	require.NotNil(t, oi.Days[0].Venues)
+	require.True(t, oi.Days[6].Read)
+	require.Equal(t, today, oi.Days[6].Date)
+	require.Equal(t, "BTC", oi.Markets[0].Symbol)
+
+	rec = get(engine, token, path+"/trading-analytics/liquidations?range=90d")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var liq LiquidationsView
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &liq))
+	require.Len(t, liq.Days, 90)
+	require.Equal(t, 1, liq.Total.Count)
+	require.Equal(t, 1, liq.Days[89].Count)
+	require.Equal(t, "0", liq.Days[0].Short)
+	require.Equal(t, "SOL", liq.Recent[0].Symbol)
+	require.NotNil(t, liq.Markets)
+
+	for rangeName, period := range map[string]string{"30d": "week", "365d": "month"} {
+		rec = get(engine, token, path+"/trading-analytics/cohorts?range="+rangeName)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var coh CohortsView
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &coh))
+		require.Equal(t, period, coh.Period)
+		require.Equal(t, []int{1}, coh.Cohorts[0].Active)
+	}
+	require.Contains(t, fake.periods, "month")
+	from, err := time.Parse(time.RFC3339, fake.windows[0][0])
+	require.NoError(t, err)
+	to, err := time.Parse(time.RFC3339, fake.windows[0][1])
+	require.NoError(t, err)
+	require.Equal(t, 7*24*time.Hour, to.Sub(from))
+	for _, route := range []string{"open-interest", "liquidations", "cohorts"} {
+		require.Equal(t, http.StatusBadRequest, get(engine, token, path+"/trading-analytics/"+route+"?range=1d").Code)
+	}
+}
+
+// TestWalletNotConfigured checks every route answers 503 wallet_not_configured without WALLET_URL.
 func TestWalletNotConfigured(t *testing.T) {
 	engine, _, _, token, path := setup(t, upstream.New("wallet", "", nil))
-	for _, route := range []string{"/overview", "/trading-analytics"} {
+	for _, route := range []string{"/overview", "/trading-analytics", "/trading-analytics/open-interest", "/trading-analytics/liquidations", "/trading-analytics/cohorts"} {
 		rec := get(engine, token, path+route)
 		require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
 		require.Contains(t, rec.Body.String(), "wallet_not_configured")

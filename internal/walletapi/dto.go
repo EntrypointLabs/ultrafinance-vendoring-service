@@ -285,3 +285,102 @@ type CustomerFiguresView struct {
 type samplesView struct {
 	Events map[string]json.RawMessage `json:"events"`
 }
+
+// InterestFigures are open perp positions: long and short notional in USDC base units and how many positions.
+type InterestFigures struct {
+	Long      string `json:"long"`
+	Short     string `json:"short"`
+	Positions int    `json:"positions"`
+}
+
+// InterestVenue is one venue's open positions as last read, and when.
+type InterestVenue struct {
+	Venue   string `json:"venue"`
+	TakenAt string `json:"taken_at"`
+	InterestFigures
+}
+
+// InterestMarket is one market's open positions on one venue as last read.
+type InterestMarket struct {
+	Venue  string `json:"venue"`
+	Symbol string `json:"symbol"`
+	InterestFigures
+}
+
+// InterestDay is one UTC day's open positions as last read that day, in total and per venue read that day.
+type InterestDay struct {
+	Date   string          `json:"date"`
+	Venues []InterestVenue `json:"venues"`
+	InterestFigures
+}
+
+// OpenInterestView is the app's customers' open perp positions as the wallet last read them, and every UTC day of a window it read.
+type OpenInterestView struct {
+	AsOf    *string          `json:"as_of" extensions:"x-nullable"`
+	Now     InterestFigures  `json:"now"`
+	Venues  []InterestVenue  `json:"venues"`
+	Markets []InterestMarket `json:"markets"`
+	Days    []InterestDay    `json:"days"`
+}
+
+// LiquidationFigures are liquidations of one group: how many, and the notional of the long and short positions closed, in USDC base units.
+type LiquidationFigures struct {
+	Count int    `json:"count"`
+	Long  string `json:"long"`
+	Short string `json:"short"`
+}
+
+// LiquidationVenue is one venue's liquidations.
+type LiquidationVenue struct {
+	Venue string `json:"venue"`
+	LiquidationFigures
+}
+
+// LiquidationMarket is one market's liquidations on one venue.
+type LiquidationMarket struct {
+	Venue  string `json:"venue"`
+	Symbol string `json:"symbol"`
+	LiquidationFigures
+}
+
+// LiquidationDay is one UTC day's liquidations.
+type LiquidationDay struct {
+	Date string `json:"date"`
+	LiquidationFigures
+}
+
+// Liquidation is one position a venue closed by force: the customer, market, side, size in base units of the coin, average price and notional in USDC base units.
+type Liquidation struct {
+	CustomerID   string `json:"customer_id"`
+	Venue        string `json:"venue"`
+	Symbol       string `json:"symbol"`
+	Side         string `json:"side"`
+	Size         string `json:"size"`
+	Price        string `json:"price"`
+	Notional     string `json:"notional"`
+	LiquidatedAt string `json:"liquidated_at"`
+}
+
+// LiquidationsView is the app's customers' liquidations in a window, as the wallet recorded them.
+type LiquidationsView struct {
+	Total   LiquidationFigures  `json:"total"`
+	Venues  []LiquidationVenue  `json:"venues"`
+	Markets []LiquidationMarket `json:"markets"`
+	Days    []LiquidationDay    `json:"days"`
+	Recent  []Liquidation       `json:"recent"`
+}
+
+// Cohort is the customers who signed up in one week or month: how many, how many traded since, the USDC they traded in base units, and how many traded in each period from signup on.
+type Cohort struct {
+	Start     string `json:"start"`
+	Customers int    `json:"customers"`
+	Traders   int    `json:"traders"`
+	Volume    string `json:"volume"`
+	Active    []int  `json:"active"`
+}
+
+// CohortsView is the app's customers grouped by the week or month they signed up, oldest first.
+type CohortsView struct {
+	Period  string   `json:"period"`
+	Cohorts []Cohort `json:"cohorts"`
+}

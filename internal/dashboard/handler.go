@@ -1,10 +1,12 @@
-// The console handlers of the Overview and trading Analytics pages. They work out the app from what the sign-in
-// checks saved, check the range and reply with JSON.
+// The console handlers of the Overview and trading Analytics pages, the Analytics page's open interest, liquidations
+// and cohorts included. They work out the app from what the sign-in checks saved, check the range and reply with JSON.
 
 package dashboard
 
 import (
+	"context"
 	"net/http"
+	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/gin-gonic/gin"
@@ -67,6 +69,74 @@ func (h *handler) overview(c *gin.Context) {
 // @Failure 503 {object} httperror.Response "The wallet is not configured"
 // @Router /console/v1/organizations/{org_id}/apps/{app_id}/trading-analytics [get]
 func (h *handler) tradingAnalytics(c *gin.Context) {
+	ranged(h, c, h.svc.tradingAnalytics)
+}
+
+// openInterest replies with the app's customers' open perp positions and every day of the asked range.
+// @Summary Get open interest
+// @Description The open interest card of the Analytics page: the notional of your customers' open Hyperliquid and Phoenix perp positions, long and short, read from the venues every 15 minutes or so. as_of is when the latest reading was taken (null before the first), now the latest reading of each venue added up, venues the latest reading per venue with its time, and markets the ten biggest markets of those readings. days is every UTC day of the last 7, 30, 90 or 365 ending today, oldest first, with the day's last reading in total and per venue; read is false for a day with no reading, whose figures are zero. Amounts are strings of USDC base units. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.
+// @Tags dashboard
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param range query string false "7d, 30d, 90d or 365d (default 30d)"
+// @Success 200 {object} dashboard.OpenInterestView
+// @Failure 400 {object} httperror.Response "Unknown range"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 502 {object} httperror.Response "The wallet failed"
+// @Failure 503 {object} httperror.Response "The wallet is not configured"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/trading-analytics/open-interest [get]
+func (h *handler) openInterest(c *gin.Context) {
+	ranged(h, c, h.svc.openInterest)
+}
+
+// liquidations replies with the app's customers' liquidations over the asked range.
+// @Summary Get liquidations
+// @Description The liquidations card of the Analytics page: your customers' Hyperliquid and Phoenix positions the venue closed by force in the last 7, 30, 90 or 365 UTC days ending today, as settlement recorded them from the liquidated fills. The fills a venue made at one moment for one account and market count as one liquidation. total, venues and markets (the ten biggest) give the count and the notional of long and short positions closed; days is every UTC day of the range, oldest first, empty days included; recent is the latest twenty with the customer, venue, market, side, size in the coin, average price, notional and time. Amounts are strings of USDC base units. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.
+// @Tags dashboard
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param range query string false "7d, 30d, 90d or 365d (default 30d)"
+// @Success 200 {object} dashboard.LiquidationsView
+// @Failure 400 {object} httperror.Response "Unknown range"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 502 {object} httperror.Response "The wallet failed"
+// @Failure 503 {object} httperror.Response "The wallet is not configured"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/trading-analytics/liquidations [get]
+func (h *handler) liquidations(c *gin.Context) {
+	ranged(h, c, h.svc.liquidations)
+}
+
+// cohorts replies with the app's customers grouped by signup week or month over the asked range.
+// @Summary Get signup cohorts
+// @Description The cohorts card of the Analytics page: your customers grouped by the UTC week (from Monday) they signed up for the 7, 30 and 90 day ranges, or the month for 365d, from the period holding the range's first day up to today, oldest first, every period present. Each cohort gives how many signed up, how many traded since, the USDC they traded, and in active how many of them traded in each period from their signup period (index 0) on. Trades are the fills and Solana swaps settlement recorded. Amounts are strings of USDC base units. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.
+// @Tags dashboard
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param range query string false "7d, 30d, 90d or 365d (default 30d)"
+// @Success 200 {object} dashboard.CohortsView
+// @Failure 400 {object} httperror.Response "Unknown range"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 502 {object} httperror.Response "The wallet failed"
+// @Failure 503 {object} httperror.Response "The wallet is not configured"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/trading-analytics/cohorts [get]
+func (h *handler) cohorts(c *gin.Context) {
+	ranged(h, c, h.svc.cohorts)
+}
+
+// ranged works out the app and checks the range, then replies with what build makes of them.
+func ranged[T any](h *handler, c *gin.Context, build func(context.Context, int, string, time.Time) (T, error)) {
 	app, ok := authn.App(c)
 	if !ok {
 		h.d.Fail(c, httperror.NotFound("app not found"))
@@ -77,7 +147,7 @@ func (h *handler) tradingAnalytics(c *gin.Context) {
 		h.d.Fail(c, httperror.BadRequest("range must be 7d, 30d, 90d or 365d"))
 		return
 	}
-	out, err := h.svc.tradingAnalytics(c.Request.Context(), app.AppID, name, store.Now())
+	out, err := build(c.Request.Context(), app.AppID, name, store.Now())
 	if err != nil {
 		h.d.Fail(c, err)
 		return

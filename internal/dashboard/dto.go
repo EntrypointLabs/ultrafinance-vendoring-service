@@ -18,6 +18,9 @@ const (
 // ranges maps each accepted trading analytics range to its number of days.
 var ranges = map[string]int{"7d": 7, "30d": 30, "90d": 90, "365d": 365}
 
+// cohortPeriods maps each range to the period its signup cohorts are grouped by.
+var cohortPeriods = map[string]string{"7d": "week", "30d": "week", "90d": "week", "365d": "month"}
+
 // WindowView is the app's settled trades in one window: distinct traders and the figures per product that traded.
 type WindowView struct {
 	From     string                      `json:"from"`
@@ -54,4 +57,37 @@ type TradingAnalyticsView struct {
 // windowOf keeps the totals of an activity reply.
 func windowOf(a walletapi.ActivityView) WindowView {
 	return WindowView{From: a.From, To: a.To, Traders: a.Traders, Products: a.Products}
+}
+
+// OpenInterestDay is one UTC day of the range: the customers' open positions as last read that day, read false when the wallet did not read them that day.
+type OpenInterestDay struct {
+	Read bool `json:"read"`
+	walletapi.InterestDay
+}
+
+// OpenInterestView is the Analytics page's open interest: the customers' open perp positions as last read (as_of, now, per venue and the biggest markets) and every UTC day of the range, oldest first.
+type OpenInterestView struct {
+	Range   string                     `json:"range"`
+	AsOf    *string                    `json:"as_of" extensions:"x-nullable"`
+	Now     walletapi.InterestFigures  `json:"now"`
+	Venues  []walletapi.InterestVenue  `json:"venues"`
+	Markets []walletapi.InterestMarket `json:"markets"`
+	Days    []OpenInterestDay          `json:"days"`
+}
+
+// LiquidationsView is the Analytics page's liquidations over the range: totals, per venue, the biggest markets, every UTC day oldest first and the latest twenty.
+type LiquidationsView struct {
+	Range   string                        `json:"range"`
+	Total   walletapi.LiquidationFigures  `json:"total"`
+	Venues  []walletapi.LiquidationVenue  `json:"venues"`
+	Markets []walletapi.LiquidationMarket `json:"markets"`
+	Days    []walletapi.LiquidationDay    `json:"days"`
+	Recent  []walletapi.Liquidation       `json:"recent"`
+}
+
+// CohortsView is the Analytics page's signup cohorts: weekly for the 7, 30 and 90 day ranges and monthly for a year, oldest first.
+type CohortsView struct {
+	Range   string             `json:"range"`
+	Period  string             `json:"period"`
+	Cohorts []walletapi.Cohort `json:"cohorts"`
 }

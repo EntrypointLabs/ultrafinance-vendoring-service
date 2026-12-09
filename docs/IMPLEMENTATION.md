@@ -57,6 +57,13 @@ server-side, for the signed-in member's organization and app only.
   to it is open. Audited as `payout_destination.created` and `payout_destination.removed`.
 - There are no builder routes in the console. Builder fees are a platform matter: the wallet's one builder
   wallet, its balance and its sweeps stay staff-only (`/admin/v1/builder/sweeps` on the wallet).
+- Analytics (`internal/dashboard`): `GET .../trading-analytics` and its three cards,
+  `.../trading-analytics/open-interest`, `.../trading-analytics/liquidations` and `.../trading-analytics/cohorts`,
+  each take `range` (7d, 30d, 90d or 365d) and read the wallet's `/internal/v1/apps/{app_id}/` `trading-activity`,
+  `open-interest`, `liquidations` and `cohorts` over the UTC days of the range. This service only fills in every day
+  (an open interest day the wallet did not read is `read: false` with zeros) and picks the cohort period (week, or
+  month for 365d); the figures are the wallet's. Open interest comes from the wallet's open interest worker, never from
+  a venue read on request.
 
 ### Prediction markets (`internal/predictions`)
 
