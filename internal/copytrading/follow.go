@@ -66,6 +66,9 @@ func (s *service) startFollow(ctx context.Context, who caller, req followRequest
 		if err := checkParties(ctx, tx, copier, req.CopyTraderID, settings); err != nil {
 			return err
 		}
+		if err := checkCapacity(ctx, tx, row, settings); err != nil {
+			return err
+		}
 		if created, err = insertFollow(ctx, tx, &row); err != nil {
 			return err
 		}
@@ -186,6 +189,21 @@ func checkParties(ctx context.Context, tx bun.Tx, copier model.Customer, traderI
 	}
 	if following >= int64(*settings.MaxTraders) {
 		return httperror.Unprocessable("the copier already follows the most traders this app allows")
+	}
+	return nil
+}
+
+// checkCapacity makes sure the follow's amount fits in what is left of the trader's capacity, counting every live follow's amount.
+func checkCapacity(ctx context.Context, tx bun.Tx, row model.CopyFollow, settings model.CopySettings) error {
+	if settings.TraderCapacityUSD == nil || row.AmountUSD == nil {
+		return nil
+	}
+	taken, err := liveAllocation(ctx, tx, row.AppID, row.CopyTraderID)
+	if err != nil {
+		return err
+	}
+	if taken.Add(*row.AmountUSD).GreaterThan(*settings.TraderCapacityUSD) {
+		return httperror.Unprocessable("the trader has no capacity left for this amount; at most " + decimal.Max(settings.TraderCapacityUSD.Sub(taken), decimal.Zero).String() + " is left")
 	}
 	return nil
 }

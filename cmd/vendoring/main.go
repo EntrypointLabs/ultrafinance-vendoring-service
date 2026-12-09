@@ -171,7 +171,7 @@ func modules(sync *marketsync.Syncer, policy *marketpolicy.Worker, up upstreams,
 		application.RegisterClose(up.walletRead),
 		credential.Register(up.routing, eventsample.New(up.walletRead)),
 		customer.Register(up.walletRead),
-		copytrading.Register(up.routing),
+		copytrading.Register(up.walletRead),
 		referral.Register,
 		apilog.Register,
 		platform.Register,
@@ -251,6 +251,22 @@ func newUpstreams(cfg config.Config, tokens *auth.Signer) upstreams {
 		trading:     upstream.Forwarding("routing", cfg.MCP.RoutingURL, &http.Client{}),
 		channel:     channel,
 	}
+}
+
+// newCopyEngine builds the copy engine with clients that keep the wallet's and routing's exact status and code, each carrying this service's own service token; without both addresses and a signing key it does nothing.
+func newCopyEngine(cfg config.Config, db *postgres.DB, tokens *auth.Signer, log *zap.Logger) *copytrading.Engine {
+	client := func(name, baseURL, audience string, scopes ...string) *upstream.Client {
+		if baseURL == "" || tokens == nil {
+			return upstream.Forwarding(name, "", nil)
+		}
+		return upstream.Forwarding(name, baseURL, &http.Client{Transport: auth.Transport(tokens, audience, nil, scopes...)})
+	}
+	return copytrading.NewEngine(db.DB,
+		client("wallet", cfg.Wallet.URL, cfg.Wallet.Audience, walletScopeRead),
+		client("wallet", cfg.Wallet.URL, cfg.Wallet.Audience, walletScopeRead, walletScopeWrite),
+		client("routing", cfg.Sync.RoutingURL, cfg.Sync.RoutingAudience),
+		copytrading.EngineConfig{Every: cfg.Copy.Every, Lease: cfg.Copy.Lease, Overlap: cfg.Copy.Overlap, OutcomeWindow: cfg.Copy.OutcomeWindow, StatsEvery: cfg.Copy.StatsEvery},
+		log)
 }
 
 // newMarketPolicy builds the worker that applies app policies to new markets and has the syncer check recent markets again after every sync.
@@ -422,6 +438,7 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, log *zap.Log
 		return err
 	}
 	policy := newMarketPolicy(cfg, db, syncer, log)
+	copier := newCopyEngine(cfg, db, tokens, log)
 	signIn := oauth.NewService(db.DB, sealer, credential.NewService(db.DB, sealer, cfg.Secrets.WebhookSecretGrace), cfg.MCP, log)
 	deps := httpapi.Deps{DB: db, Log: log, Sealer: sealer, Cfg: cfg, Errors: httpapi.NewErrorMapper(), IDP: provider, APIHooks: []gin.HandlerFunc{recorder.Middleware()}, Degraded: []func(context.Context) bool{syncer.Degraded, policy.Degraded}, MCPTokens: signIn}
 	if tokens != nil {
@@ -453,6 +470,7 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, log *zap.Log
 	logRetention := make(chan struct{})
 	inviteEmails := make(chan struct{})
 	consoleEmails := make(chan struct{})
+	copyEngine := make(chan struct{})
 	go func() {
 		defer close(workers)
 		dispatcher.Run(workerCtx)
@@ -485,6 +503,10 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, log *zap.Log
 		defer close(consoleEmails)
 		notices.Run(workerCtx)
 	}()
+	go func() {
+		defer close(copyEngine)
+		copier.Run(workerCtx)
+	}()
 	defer func() {
 		stopWorkers()
 		<-workers
@@ -495,6 +517,7 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, log *zap.Log
 		<-logRetention
 		<-inviteEmails
 		<-consoleEmails
+		<-copyEngine
 	}()
 
 	srv := &http.Server{

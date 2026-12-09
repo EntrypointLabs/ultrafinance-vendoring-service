@@ -6637,6 +6637,107 @@ const docTemplate = `{
                 }
             }
         },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/copy/orders": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Lists the legs the copy engine decided on, newest first, optionally narrowed by follow and status. A skipped leg carries its reason; a leg routing refused carries routing's code. unknown means routing could not say whether the order was placed.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "copy trading"
+                ],
+                "summary": "List copied orders",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only legs of this follow",
+                        "name": "follow_id",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "pending",
+                            "filled",
+                            "skipped",
+                            "unknown"
+                        ],
+                        "type": "string",
+                        "description": "Only legs in this state",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 200 (default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "The next value of the previous page",
+                        "name": "after",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-copytrading_orderResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid filter or page",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/console/v1/organizations/{org_id}/apps/{app_id}/copy/settings": {
             "get": {
                 "security": [
@@ -6868,6 +6969,71 @@ const docTemplate = `{
                         "description": "Invalid limit or before_version",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/copy/stats": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Returns the volume, fills, skipped and unknown legs the copy engine copied in the last 30 days, the copy fees accrued, settled and unfunded so far, and whether the settings in force switch the engine on.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "copy trading"
+                ],
+                "summary": "Copy trading totals",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/copytrading.statsResponse"
                         }
                     },
                     "401": {
@@ -7507,95 +7673,6 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal error",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    }
-                }
-            }
-        },
-        "/console/v1/organizations/{org_id}/apps/{app_id}/copy/volume": {
-            "get": {
-                "security": [
-                    {
-                        "SessionAuth": []
-                    }
-                ],
-                "description": "Returns the USD volume and count of copy orders routing placed for the app over the last days, the count it skipped, and copied_share_pct: the share of copy orders that were placed, with one decimal, null when there were none. Any member of the organization may read it.",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "copy trading"
-                ],
-                "summary": "Get copy trading volume",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Organization id",
-                        "name": "org_id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "App id",
-                        "name": "app_id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "integer",
-                        "description": "Days to look back, 1 to 90, default 30",
-                        "name": "days",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/copytrading.volumeResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "days is not a number from 1 to 90",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "401": {
-                        "description": "Missing or invalid session",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "404": {
-                        "description": "Unknown app",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "429": {
-                        "description": "Rate limit exceeded",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal error",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "502": {
-                        "description": "Routing failed (upstream_error)",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "503": {
-                        "description": "Routing is not configured (routing_not_configured)",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -18760,6 +18837,94 @@ const docTemplate = `{
                 }
             }
         },
+        "/v1/copy/orders": {
+            "get": {
+                "security": [
+                    {
+                        "APIKeyAuth": []
+                    }
+                ],
+                "description": "Lists the legs the copy engine decided on for one follow, newest first, optionally narrowed by status. Needs a secret key with the copy:read scope.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "copy trading"
+                ],
+                "summary": "List a follow's copied orders",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The follow whose legs to list",
+                        "name": "follow_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "pending",
+                            "filled",
+                            "skipped",
+                            "unknown"
+                        ],
+                        "type": "string",
+                        "description": "Only legs in this state",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 200 (default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "The next value of the previous page",
+                        "name": "after",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-copytrading_orderResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Missing follow_id, invalid filter or page",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Not a secret key, or the key lacks the copy:read scope",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/v1/copy/settings": {
             "get": {
                 "security": [
@@ -19797,81 +19962,6 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal error",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    }
-                }
-            }
-        },
-        "/v1/copy/volume": {
-            "get": {
-                "security": [
-                    {
-                        "APIKeyAuth": []
-                    }
-                ],
-                "description": "Returns the USD volume and count of copy orders routing placed for the app over the last days, the count it skipped, and copied_share_pct: the share of copy orders that were placed, with one decimal, null when there were none. With an API key it needs a secret key with the copy:read scope.",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "copy trading"
-                ],
-                "summary": "Get copy trading volume",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "Days to look back, 1 to 90, default 30",
-                        "name": "days",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/copytrading.volumeResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "days is not a number from 1 to 90",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "401": {
-                        "description": "Missing or invalid API key",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "403": {
-                        "description": "Not a secret key, or the key lacks the copy:read scope",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "429": {
-                        "description": "Rate limit exceeded",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal error",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "502": {
-                        "description": "Routing failed (upstream_error)",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "503": {
-                        "description": "Routing is not configured (routing_not_configured)",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -24821,6 +24911,12 @@ const docTemplate = `{
                 "amount_usd": {
                     "type": "string"
                 },
+                "copied_fills": {
+                    "type": "integer"
+                },
+                "copied_volume_usd": {
+                    "type": "string"
+                },
                 "copier_customer_id": {
                     "type": "string"
                 },
@@ -24830,10 +24926,22 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "drawdown_pct": {
+                    "type": "string"
+                },
+                "fees_accrued_usd": {
+                    "type": "string"
+                },
+                "fees_settled_usd": {
+                    "type": "string"
+                },
                 "high_water_mark_usd": {
                     "type": "string"
                 },
                 "id": {
+                    "type": "string"
+                },
+                "max_drawdown_pct": {
                     "type": "string"
                 },
                 "max_leverage": {
@@ -24846,6 +24954,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "ratio": {
+                    "type": "string"
+                },
+                "realized_pnl_usd": {
+                    "type": "string"
+                },
+                "return_pct": {
                     "type": "string"
                 },
                 "risk_disclosure_accepted_at": {
@@ -24873,6 +24987,90 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "copytrading.orderResponse": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "open",
+                        "increase",
+                        "reduce",
+                        "close"
+                    ]
+                },
+                "attempt": {
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "filled_at": {
+                    "type": "string"
+                },
+                "filled_price": {
+                    "type": "string"
+                },
+                "filled_size": {
+                    "type": "string"
+                },
+                "follow_id": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "leader_fill_ref": {
+                    "type": "string"
+                },
+                "leader_filled_at": {
+                    "type": "string"
+                },
+                "leg": {
+                    "type": "integer"
+                },
+                "limit_price": {
+                    "type": "string"
+                },
+                "realized_pnl_usd": {
+                    "type": "string"
+                },
+                "reason_code": {
+                    "type": "string"
+                },
+                "reduce_only": {
+                    "type": "boolean"
+                },
+                "side": {
+                    "type": "string",
+                    "enum": [
+                        "buy",
+                        "sell"
+                    ]
+                },
+                "size": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "filled",
+                        "skipped",
+                        "unknown"
+                    ]
+                },
+                "symbol": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "venue": {
                     "type": "string"
                 }
             }
@@ -24922,6 +25120,13 @@ const docTemplate = `{
                 },
                 "effective_at": {
                     "type": "string"
+                },
+                "failure_handling": {
+                    "type": "string",
+                    "enum": [
+                        "skip",
+                        "retry"
+                    ]
                 },
                 "management_fee_pct": {
                     "type": "string"
@@ -24975,6 +25180,11 @@ const docTemplate = `{
                 },
                 "performance_fee_pct": {
                     "type": "string"
+                },
+                "retry_window_seconds": {
+                    "type": "integer",
+                    "maximum": 3600,
+                    "minimum": 1
                 },
                 "settlement": {
                     "type": "string",
@@ -25031,6 +25241,13 @@ const docTemplate = `{
                 "effective_at": {
                     "type": "string"
                 },
+                "failure_handling": {
+                    "type": "string",
+                    "enum": [
+                        "skip",
+                        "retry"
+                    ]
+                },
                 "management_fee_pct": {
                     "type": "string"
                 },
@@ -25076,6 +25293,9 @@ const docTemplate = `{
                 "performance_fee_pct": {
                     "type": "string"
                 },
+                "retry_window_seconds": {
+                    "type": "integer"
+                },
                 "settlement": {
                     "type": "string"
                 },
@@ -25098,6 +25318,35 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "version": {
+                    "type": "integer"
+                }
+            }
+        },
+        "copytrading.statsResponse": {
+            "type": "object",
+            "properties": {
+                "copied_fills_30d": {
+                    "type": "integer"
+                },
+                "copied_volume_30d_usd": {
+                    "type": "string"
+                },
+                "engine_on": {
+                    "type": "boolean"
+                },
+                "fees_accrued_usd": {
+                    "type": "string"
+                },
+                "fees_settled_usd": {
+                    "type": "string"
+                },
+                "fees_unfunded_usd": {
+                    "type": "string"
+                },
+                "skipped_30d": {
+                    "type": "integer"
+                },
+                "unknown_30d": {
                     "type": "integer"
                 }
             }
@@ -25129,6 +25378,15 @@ const docTemplate = `{
                 "customer_id": {
                     "type": "string"
                 },
+                "drawdown_pct": {
+                    "type": "string"
+                },
+                "equity_usd": {
+                    "type": "string"
+                },
+                "fees_earned_usd": {
+                    "type": "string"
+                },
                 "id": {
                     "type": "string"
                 },
@@ -25144,13 +25402,28 @@ const docTemplate = `{
                 "performance_fee_pct": {
                     "type": "string"
                 },
+                "products": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "public_name": {
+                    "type": "string"
+                },
+                "return_30d_pct": {
+                    "type": "string"
+                },
+                "stats_at": {
                     "type": "string"
                 },
                 "status": {
                     "type": "string"
                 },
                 "updated_at": {
+                    "type": "string"
+                },
+                "volume_30d_usd": {
                     "type": "string"
                 }
             }
@@ -25163,31 +25436,6 @@ const docTemplate = `{
                 },
                 "public_name": {
                     "type": "string"
-                }
-            }
-        },
-        "copytrading.volumeResponse": {
-            "type": "object",
-            "properties": {
-                "copied_orders": {
-                    "type": "integer",
-                    "example": 42
-                },
-                "copied_share_pct": {
-                    "type": "string",
-                    "example": "87.5"
-                },
-                "copied_volume_usd": {
-                    "type": "string",
-                    "example": "1250.00"
-                },
-                "days": {
-                    "type": "integer",
-                    "example": 30
-                },
-                "skipped_orders": {
-                    "type": "integer",
-                    "example": 6
                 }
             }
         },
@@ -26422,6 +26670,20 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/copytrading.followResponse"
+                    }
+                },
+                "next": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpapi.List-copytrading_orderResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/copytrading.orderResponse"
                     }
                 },
                 "next": {

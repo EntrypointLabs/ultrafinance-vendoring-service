@@ -11,8 +11,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -65,12 +64,6 @@ type attempt struct {
 // newWorld creates a fresh database, the real router on top of it and one app that has copy trading, perps and spot switched on, with no routing service configured.
 func newWorld(t *testing.T) world {
 	t.Helper()
-	return newWorldWith(t, upstream.New("routing", "", nil))
-}
-
-// newWorldWith creates a world whose copy volume route reads from the given routing client.
-func newWorldWith(t *testing.T, routing *upstream.Client) world {
-	t.Helper()
 	db := testdb.New(t)
 	fetcher, err := auth.NewJWKSFetcher(auth.Issuer{Name: "staff", JWKSURL: "https://staff.example/jwks.json", Kind: auth.User})
 	require.NoError(t, err)
@@ -85,7 +78,7 @@ func newWorldWith(t *testing.T, routing *upstream.Client) world {
 	cfg.Server.MaxBodyBytes = 1 << 20
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	httpapi.Register(engine, httpapi.Deps{DB: db, Log: zap.NewNop(), Cfg: cfg, Errors: httpapi.NewErrorMapper()}, guards, "{}", Register(routing))
+	httpapi.Register(engine, httpapi.Deps{DB: db, Log: zap.NewNop(), Cfg: cfg, Errors: httpapi.NewErrorMapper()}, guards, "{}", Register(upstream.New("wallet", "", nil)))
 	return addWorld(t, db, engine)
 }
 
@@ -284,50 +277,6 @@ func countOutbox(t *testing.T, w world, topic string) int {
 	n, err := w.db.NewSelect().Model((*model.Outbox)(nil)).Where("app_id = ?", w.app.AppID).Where("topic = ?", topic).Count(context.Background())
 	require.NoError(t, err)
 	return int(n)
-}
-
-// TestCopyVolume checks the volume route passes the app and days to routing, works out the copied share, refuses bad days and wrong callers, and answers 503 without routing and 502 when routing fails.
-func TestCopyVolume(t *testing.T) {
-	var asked url.Values
-	reply := `{"days":7,"copied_volume_usd":"1250.50","copied_orders":7,"skipped_orders":1}`
-	status := http.StatusOK
-	routing := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != copyVolumePath {
-			http.NotFound(rw, r)
-			return
-		}
-		asked = r.URL.Query()
-		rw.Header().Set("Content-Type", "application/json")
-		rw.WriteHeader(status)
-		_, _ = rw.Write([]byte(reply))
-	}))
-	t.Cleanup(routing.Close)
-	w := newWorldWith(t, upstream.New("routing", routing.URL, routing.Client()))
-	viewer := signIn(t, w, authn.RoleViewer, false)
-
-	got := ask[map[string]any](t, w, http.MethodGet, w.console("/copy/volume?days=7"), viewer, nil, http.StatusOK)
-	require.Equal(t, map[string]any{"days": 7.0, "copied_volume_usd": "1250.50", "copied_orders": 7.0, "skipped_orders": 1.0, "copied_share_pct": "87.5"}, got)
-	require.Equal(t, url.Values{"app_id": {strconv.Itoa(w.app.AppID)}, "days": {"7"}}, asked)
-
-	reply = `{"days":30,"copied_volume_usd":"0.00","copied_orders":0,"skipped_orders":0}`
-	none := ask[map[string]any](t, w, http.MethodGet, "/v1/copy/volume", w.key, nil, http.StatusOK)
-	require.Equal(t, map[string]any{"days": 30.0, "copied_volume_usd": "0.00", "copied_orders": 0.0, "skipped_orders": 0.0, "copied_share_pct": nil}, none)
-	require.Equal(t, "30", asked.Get("days"))
-	reply = `{"days":90,"copied_volume_usd":"10.00","copied_orders":1,"skipped_orders":2}`
-	require.Equal(t, "33.3", ask[map[string]any](t, w, http.MethodGet, "/v1/copy/volume?days=90", w.key, nil, http.StatusOK)["copied_share_pct"])
-
-	for _, days := range []string{"0", "91", "-1", "week"} {
-		expect(t, w, http.MethodGet, w.console("/copy/volume?days="+days), viewer, nil, http.StatusBadRequest)
-	}
-	expect(t, w, http.MethodGet, "/v1/copy/volume", addKey(t, w, apikey.KindSecret, apikey.ScopeCustomersRead), nil, http.StatusForbidden)
-	expect(t, w, http.MethodGet, "/v1/copy/volume", addKey(t, w, apikey.KindPublishable, apikey.ScopeCopyRead), nil, http.StatusForbidden)
-	expect(t, w, http.MethodGet, w.console("/copy/volume"), "", nil, http.StatusUnauthorized)
-	status = http.StatusInternalServerError
-	expect(t, w, http.MethodGet, w.console("/copy/volume"), viewer, nil, http.StatusBadGateway)
-
-	off := newWorld(t)
-	rec := expect(t, off, http.MethodGet, off.console("/copy/volume"), off.admin, nil, http.StatusServiceUnavailable)
-	require.Contains(t, rec.Body.String(), "routing_not_configured")
 }
 
 // TestSettingsVersions walks saving settings: one version per real change, none for a repeat, which version is in force and the app's own limits.
@@ -729,4 +678,634 @@ func TestTestKeysMayOnlyRead(t *testing.T) {
 	require.Equal(t, followActive, getFollow(t, w, follow.ID).Status)
 	require.Equal(t, trader.PublicName, ask[traderResponse](t, w, http.MethodGet, traderAPI, w.key, nil, http.StatusOK).PublicName)
 	require.Equal(t, followPaused, ask[followResponse](t, w, http.MethodPost, followAPI+"/pause", w.key, nil, http.StatusOK).Status)
+}
+
+// fakeOrder is one order the fake routing service received, keyed by its retry key.
+type fakeOrder struct {
+	key  string
+	body placeRequest
+}
+
+// fakeAnswer is what the fake routing service answers one order with.
+type fakeAnswer struct {
+	status int
+	code   string
+	result placeResult
+}
+
+// fakeServices stands in for the wallet and routing: it serves fills, summaries and wallets, takes fee postings once per key and answers orders once per key, replaying the stored answer for a repeated key.
+type fakeServices struct {
+	mu          sync.Mutex
+	fills       []leaderFill
+	summaries   map[uuid.UUID]tradingSummary
+	wallets     map[uuid.UUID]string
+	answer      func(placeRequest) fakeAnswer
+	orders      []fakeOrder
+	stored      map[string]fakeAnswer
+	accruals    map[string]accrualRequest
+	settlements map[string]settlementRequest
+	unfunded    map[uuid.UUID]bool
+	hangUps     int
+	stall       chan struct{}
+}
+
+// newFakeServices starts the fake services and returns them with an engine that calls them over HTTP.
+func newFakeServices(t *testing.T, w world) (*fakeServices, *Engine) {
+	t.Helper()
+	f := &fakeServices{
+		summaries: map[uuid.UUID]tradingSummary{}, wallets: map[uuid.UUID]string{}, stored: map[string]fakeAnswer{},
+		accruals: map[string]accrualRequest{}, settlements: map[string]settlementRequest{}, unfunded: map[uuid.UUID]bool{},
+	}
+	f.answer = func(req placeRequest) fakeAnswer {
+		return fakeAnswer{status: http.StatusOK, result: placeResult{OrderID: "1", Status: statusFilled, Filled: req.Size, FilledAvg: req.Price}}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(srv.Close)
+	client := func(name string) *upstream.Client { return upstream.Forwarding(name, srv.URL, srv.Client()) }
+	e := NewEngine(w.db.DB, client("wallet"), client("wallet"), client("routing"), EngineConfig{StatsEvery: time.Hour}, zap.NewNop())
+	return f, e
+}
+
+// serve answers one request to the fake wallet or routing service.
+func (f *fakeServices) serve(rw http.ResponseWriter, r *http.Request) {
+	if f.stall != nil {
+		select {
+		case <-f.stall:
+		case <-r.Context().Done():
+		}
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	path := r.URL.Path
+	switch {
+	case strings.HasSuffix(path, "/fills"):
+		f.serveFills(rw, r)
+	case strings.HasSuffix(path, "/trading-summary"):
+		id := uuid.MustParse(strings.Split(path, "/")[6])
+		s := f.summaries[id]
+		writeJSON(rw, http.StatusOK, map[string]any{"equity": s.Equity.String(), "realised_pnl": s.RealisedPnl.String(), "realised_pnl_30d": s.RealisedPnl30d.String(), "volume_30d": s.Volume30d.String(), "products_30d": s.Products30d, "copy_fees_earned": "0"})
+	case strings.HasSuffix(path, "/customer-wallets"):
+		items := []map[string]string{}
+		for _, id := range r.URL.Query()["customer_id"] {
+			if a, ok := f.wallets[uuid.MustParse(id)]; ok {
+				items = append(items, map[string]string{"customer_id": id, "chain_family": "evm", "address": a})
+			}
+		}
+		writeJSON(rw, http.StatusOK, map[string]any{"items": items})
+	case strings.HasSuffix(path, "/copy-fees/accruals"):
+		var req accrualRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if f.unfunded[req.CustomerID] {
+			writeJSON(rw, http.StatusPaymentRequired, map[string]any{"error": map[string]string{"code": "insufficient_funds", "message": "too little"}})
+			return
+		}
+		f.accruals[req.Ref] = req
+		writeJSON(rw, http.StatusOK, map[string]string{"transaction_id": uuid.NewString()})
+	case strings.HasSuffix(path, "/copy-fees/settlements"):
+		var req settlementRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		f.settlements[req.Ref] = req
+		writeJSON(rw, http.StatusOK, map[string]string{"transaction_id": uuid.NewString()})
+	case strings.Contains(path, "/markets/"):
+		writeJSON(rw, http.StatusOK, map[string]string{"lotSize": "0.001", "tickSize": "1"})
+	case strings.HasSuffix(path, "/orders"):
+		f.serveOrder(rw, r)
+	default:
+		http.NotFound(rw, r)
+	}
+}
+
+// serveFills answers one page of the fill feed after the given position.
+func (f *fakeServices) serveFills(rw http.ResponseWriter, r *http.Request) {
+	after, _ := time.Parse(time.RFC3339Nano, r.URL.Query().Get("after"))
+	ref := r.URL.Query().Get("after_ref")
+	items := []leaderFill{}
+	for _, fill := range f.fills {
+		if laterThan(fill.CreatedAt, fill.ExternalRef, after, ref) {
+			items = append(items, fill)
+		}
+	}
+	writeJSON(rw, http.StatusOK, map[string]any{"items": items})
+}
+
+// serveOrder answers an order once per key and replays the stored answer for a key it has seen; while hang-ups are left it stores the answer but closes the connection.
+func (f *fakeServices) serveOrder(rw http.ResponseWriter, r *http.Request) {
+	key := r.Header.Get(middleware.IdempotencyKeyHeader)
+	var req placeRequest
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	a, seen := f.stored[key]
+	if !seen {
+		f.orders = append(f.orders, fakeOrder{key: key, body: req})
+		a = f.answer(req)
+		if a.status < http.StatusInternalServerError {
+			f.stored[key] = fakeAnswer{status: a.status, code: a.code, result: a.result}
+		}
+	}
+	if f.hangUps > 0 {
+		f.hangUps--
+		conn, _, err := rw.(http.Hijacker).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+		return
+	}
+	if a.status >= http.StatusBadRequest {
+		writeJSON(rw, a.status, map[string]any{"error": map[string]string{"code": a.code, "message": a.code}})
+		return
+	}
+	writeJSON(rw, a.status, a.result)
+}
+
+// writeJSON writes one JSON answer.
+func writeJSON(rw http.ResponseWriter, status int, body any) {
+	rw.Header().Set("Content-Type", "application/json")
+	rw.WriteHeader(status)
+	_ = json.NewEncoder(rw).Encode(body)
+}
+
+// addFill records one leader fill in the fake feed, a moment after the previous one.
+func (f *fakeServices) addFill(customerID uuid.UUID, side, size, price string, start *string) leaderFill {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	at := time.Now().UTC().Add(time.Duration(len(f.fills)) * time.Millisecond)
+	fill := leaderFill{ExternalRef: "hl:fill:" + uuid.NewString(), CustomerID: customerID, Venue: venueHyperliquid, Symbol: "BTC", Side: &side, Size: size, Price: price, StartPosition: start, FilledAt: at, CreatedAt: at}
+	f.fills = append(f.fills, fill)
+	return fill
+}
+
+// setSummary sets a customer's figures in USDC base units from dollars.
+func (f *fakeServices) setSummary(customerID uuid.UUID, equity, pnl string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	units := func(s string) decimal.Decimal { return decimal.RequireFromString(s).Shift(usdcDecimals) }
+	f.summaries[customerID] = tradingSummary{Equity: units(equity), RealisedPnl: units(pnl), RealisedPnl30d: units(pnl), Volume30d: units("1000000"), Products30d: []string{productPerps}}
+}
+
+// orderCount returns how many distinct orders the fake routing service received.
+func (f *fakeServices) orderCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.orders)
+}
+
+// engineSettings returns valid settings that switch the engine on with the given failure handling and settlement schedule.
+func engineSettings(failure, settlement string) settingsRequest {
+	req := validSettings()
+	req.Settlement, req.FailureHandling, req.Approval = settlement, &failure, approvalAuto
+	if failure == failureRetry {
+		req.RetryWindowSeconds = new(30)
+	}
+	return req
+}
+
+// copyPair lists a trader and starts one follow of a fresh copier with the given amount, both with wallets and summaries in the fakes.
+func copyPair(t *testing.T, w world, f *fakeServices, amount string) (traderResponse, followResponse) {
+	t.Helper()
+	trader := listTrader(t, w, "Trader"+secret.Token(6)[:6])
+	copier := addCustomer(t, w, nil)
+	req := validFollow(copier.ID, trader.ID)
+	req.AmountUSD = dec(amount)
+	follow := ask[followResponse](t, w, http.MethodPost, followsAPI, w.key, req, http.StatusCreated)
+	f.mu.Lock()
+	f.wallets[copier.ID] = "0x" + strings.Repeat("c", 40)
+	f.mu.Unlock()
+	f.setSummary(trader.CustomerID, "100000", "0")
+	f.setSummary(copier.ID, "10000", "0")
+	return trader, follow
+}
+
+// legs returns a follow's copy order legs, oldest first.
+func legs(t *testing.T, w world, followID uuid.UUID) []model.CopyOrder {
+	t.Helper()
+	var rows []model.CopyOrder
+	require.NoError(t, w.db.NewSelect().Model(&rows).Where("follow_id = ?", followID).Order("created_at", "leg").Scan(context.Background()))
+	return rows
+}
+
+// reasons returns the status or skip reason of each leg, oldest first.
+func reasons(rows []model.CopyOrder) []string {
+	out := make([]string, 0, len(rows))
+	for _, o := range rows {
+		if o.ReasonCode != nil {
+			out = append(out, o.Status+":"+*o.ReasonCode)
+		} else {
+			out = append(out, o.Status+":"+o.Action+":"+o.Size.String())
+		}
+	}
+	return out
+}
+
+// followRow reads a follow straight from the database.
+func followRow(t *testing.T, w world, id uuid.UUID) model.CopyFollow {
+	t.Helper()
+	var row model.CopyFollow
+	require.NoError(t, w.db.NewSelect().Model(&row).Where("id = ?", id).Scan(context.Background()))
+	return row
+}
+
+// fees returns a follow's fees, oldest first.
+func fees(t *testing.T, w world, followID uuid.UUID) []model.CopyFee {
+	t.Helper()
+	var rows []model.CopyFee
+	require.NoError(t, w.db.NewSelect().Model(&rows).Where("follow_id = ?", followID).Order("created_at", "kind", "period").Scan(context.Background()))
+	return rows
+}
+
+// TestEngineStaysOffUntilChosen checks the engine copies nothing until the business picks failure handling, and that switching it on needs a slippage band, leverage and, for retries, a window.
+func TestEngineStaysOffUntilChosen(t *testing.T) {
+	w := newWorld(t)
+	f, e := newFakeServices(t, w)
+	saveSettings(t, w, validSettings())
+	trader, follow := copyPair(t, w, f, "1000")
+	f.addFill(trader.CustomerID, sideBuy, "1", "50000", new("0"))
+	require.NoError(t, e.RunOnce(context.Background()))
+	require.Empty(t, legs(t, w, follow.ID))
+	require.Equal(t, 0, f.orderCount())
+	n, err := w.db.NewSelect().Model((*model.CopyEngineCursor)(nil)).Where("app_id = ?", w.app.AppID).Count(context.Background())
+	require.NoError(t, err)
+	require.Zero(t, n)
+
+	noBand := engineSettings(failureSkip, settlePerTrade)
+	noBand.MaxSlippageBps = nil
+	noWindow := engineSettings(failureRetry, settlePerTrade)
+	noWindow.RetryWindowSeconds = nil
+	stray := engineSettings(failureSkip, settlePerTrade)
+	stray.RetryWindowSeconds = new(30)
+	for name, req := range map[string]settingsRequest{"no band": noBand, "retry without window": noWindow, "window without retry": stray} {
+		t.Run(name, func(t *testing.T) {
+			expect(t, w, http.MethodPost, w.console("/copy/settings"), w.admin, req, http.StatusUnprocessableEntity)
+		})
+	}
+	on := saveSettings(t, w, engineSettings(failureRetry, settlePerTrade))
+	require.Equal(t, failureRetry, *on.FailureHandling)
+	require.Equal(t, 30, *on.RetryWindowSeconds)
+	stats := ask[statsResponse](t, w, http.MethodGet, w.console("/copy/stats"), w.admin, nil, http.StatusOK)
+	require.True(t, stats.EngineOn)
+}
+
+// TestEngineMirrorsAPositionOnce walks a leader opening, adding to, reducing and closing a position: each leg is copied once at the follow's share, the result and fee are recorded once, and replays and a second engine change nothing.
+func TestEngineMirrorsAPositionOnce(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	f, e := newFakeServices(t, w)
+	saveSettings(t, w, engineSettings(failureSkip, settlePerTrade))
+	trader, follow := copyPair(t, w, f, "1000")
+	require.Equal(t, 1, countOutbox(t, w, topicTraderListed))
+	require.NoError(t, e.RunOnce(ctx))
+
+	fillAt := func(px string) func(placeRequest) fakeAnswer {
+		return func(req placeRequest) fakeAnswer {
+			return fakeAnswer{status: http.StatusOK, result: placeResult{OrderID: "2", Status: statusFilled, Filled: req.Size, FilledAvg: px}}
+		}
+	}
+	f.answer = fillAt("50000")
+	f.addFill(trader.CustomerID, sideBuy, "1", "50000", new("0"))
+	f.addFill(trader.CustomerID, sideBuy, "1", "50000", new("1"))
+	require.NoError(t, e.RunOnce(ctx))
+	f.answer = fillAt("55000")
+	f.addFill(trader.CustomerID, sideSell, "1", "55000", new("2"))
+	f.addFill(trader.CustomerID, sideSell, "1", "55000", new("1"))
+	require.NoError(t, e.RunOnce(ctx))
+
+	require.Equal(t, []string{"filled:open:0.01", "filled:increase:0.01", "filled:reduce:0.01", "filled:close:0.01"}, reasons(legs(t, w, follow.ID)))
+	got := followRow(t, w, follow.ID)
+	require.Equal(t, 4, got.CopiedFills)
+	require.Equal(t, "100", got.RealizedPnlUSD.String())
+	require.Equal(t, "100", got.HighWaterMarkUSD.String())
+	charged := fees(t, w, follow.ID)
+	require.Len(t, charged, 1)
+	require.Equal(t, feePerformance, charged[0].Kind)
+	require.Equal(t, "20", charged[0].AmountUSD.String())
+	require.Equal(t, "10", charged[0].TraderUSD.String())
+	require.Equal(t, feeSettled, charged[0].Status)
+	require.Len(t, f.accruals, 1)
+	require.Len(t, f.settlements, 1)
+	for _, s := range f.settlements {
+		require.Equal(t, "10000000", s.TraderAmount)
+		require.Equal(t, "10000000", s.BusinessAmount)
+		require.Equal(t, trader.CustomerID, s.TraderCustomerID)
+	}
+	require.Equal(t, 4, countOutbox(t, w, topicOrderPlaced))
+
+	again := NewEngine(w.db.DB, e.c.wallet, e.c.ledger, e.c.routing, EngineConfig{StatsEvery: time.Hour}, zap.NewNop())
+	require.NoError(t, e.RunOnce(ctx))
+	require.NoError(t, again.RunOnce(ctx))
+	require.Len(t, legs(t, w, follow.ID), 4)
+	require.Equal(t, 4, f.orderCount())
+	require.Len(t, fees(t, w, follow.ID), 1)
+	require.Len(t, f.settlements, 1)
+
+	api := ask[httpapi.List[orderResponse]](t, w, http.MethodGet, "/v1/copy/orders?follow_id="+follow.ID.String(), w.key, nil, http.StatusOK)
+	require.Len(t, api.Items, 4)
+	stats := ask[statsResponse](t, w, http.MethodGet, w.console("/copy/stats"), w.admin, nil, http.StatusOK)
+	require.Equal(t, 4, stats.CopiedFills30d)
+	require.Equal(t, "2100", stats.CopiedVolume30dUSD.String())
+	view := getFollow(t, w, follow.ID)
+	require.Equal(t, "10", view.ReturnPct.String())
+}
+
+// TestEngineSurvivesALostAnswer checks that an order whose answer never arrived is asked about again under the same key and applied once.
+func TestEngineSurvivesALostAnswer(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	f, e := newFakeServices(t, w)
+	saveSettings(t, w, engineSettings(failureSkip, settlePerTrade))
+	trader, follow := copyPair(t, w, f, "1000")
+	require.NoError(t, e.RunOnce(ctx))
+	f.mu.Lock()
+	f.hangUps = 5
+	f.mu.Unlock()
+	f.addFill(trader.CustomerID, sideBuy, "1", "50000", new("0"))
+	require.NoError(t, e.RunOnce(ctx))
+	pending := legs(t, w, follow.ID)
+	require.Equal(t, orderPending, pending[0].Status)
+	require.Equal(t, 1, pending[0].Attempt)
+
+	f.mu.Lock()
+	f.hangUps = 0
+	f.mu.Unlock()
+	e.now = func() time.Time { return time.Now().Add(20 * time.Second) }
+	require.NoError(t, e.RunOnce(ctx))
+	done := legs(t, w, follow.ID)
+	require.Equal(t, orderFilled, done[0].Status)
+	require.Equal(t, 1, f.orderCount())
+	require.Equal(t, 1, followRow(t, w, follow.ID).CopiedFills)
+}
+
+// TestEnginePassEndsWithItsLease checks a pass whose wallet never answers gives up when its lease runs out, so it never acts on an app another replica may hold.
+func TestEnginePassEndsWithItsLease(t *testing.T) {
+	w := newWorld(t)
+	f, e := newFakeServices(t, w)
+	saveSettings(t, w, engineSettings(failureSkip, settlePerTrade))
+	e.cfg.Lease = time.Second
+	f.stall = make(chan struct{})
+	t.Cleanup(func() { close(f.stall) })
+	start := time.Now()
+	require.ErrorIs(t, e.RunOnce(context.Background()), context.DeadlineExceeded)
+	require.Less(t, time.Since(start), 10*time.Second)
+}
+
+// TestEngineRefusalsAndRetries checks a refused order is skipped with routing's code and never sent again, skip mode gives up on an unfilled order at once, and retry mode tries again under new keys until it fills or the window ends.
+func TestEngineRefusalsAndRetries(t *testing.T) {
+	ctx := context.Background()
+	t.Run("refused", func(t *testing.T) {
+		w := newWorld(t)
+		f, e := newFakeServices(t, w)
+		saveSettings(t, w, engineSettings(failureRetry, settlePerTrade))
+		trader, follow := copyPair(t, w, f, "1000")
+		require.NoError(t, e.RunOnce(ctx))
+		f.answer = func(placeRequest) fakeAnswer { return fakeAnswer{status: http.StatusLocked, code: "signing_paused"} }
+		f.addFill(trader.CustomerID, sideBuy, "1", "50000", new("0"))
+		require.NoError(t, e.RunOnce(ctx))
+		e.now = func() time.Time { return time.Now().Add(10 * time.Second) }
+		require.NoError(t, e.RunOnce(ctx))
+		require.Equal(t, []string{"skipped:signing_paused"}, reasons(legs(t, w, follow.ID)))
+		require.Equal(t, 1, f.orderCount())
+		require.Equal(t, 1, countOutbox(t, w, topicOrderSkipped))
+	})
+	t.Run("skip mode", func(t *testing.T) {
+		w := newWorld(t)
+		f, e := newFakeServices(t, w)
+		saveSettings(t, w, engineSettings(failureSkip, settlePerTrade))
+		trader, follow := copyPair(t, w, f, "1000")
+		require.NoError(t, e.RunOnce(ctx))
+		f.answer = func(placeRequest) fakeAnswer {
+			return fakeAnswer{status: http.StatusUnprocessableEntity, code: codeRejected}
+		}
+		f.addFill(trader.CustomerID, sideBuy, "1", "50000", new("0"))
+		require.NoError(t, e.RunOnce(ctx))
+		require.Equal(t, []string{"skipped:not_filled"}, reasons(legs(t, w, follow.ID)))
+		require.Equal(t, 1, f.orderCount())
+	})
+	t.Run("retry mode", func(t *testing.T) {
+		w := newWorld(t)
+		f, e := newFakeServices(t, w)
+		saveSettings(t, w, engineSettings(failureRetry, settlePerTrade))
+		trader, follow := copyPair(t, w, f, "1000")
+		require.NoError(t, e.RunOnce(ctx))
+		tries := 0
+		f.answer = func(req placeRequest) fakeAnswer {
+			tries++
+			if tries < 3 {
+				return fakeAnswer{status: http.StatusOK, result: placeResult{Status: "cancelled"}}
+			}
+			return fakeAnswer{status: http.StatusOK, result: placeResult{OrderID: "4", Status: statusFilled, Filled: req.Size, FilledAvg: req.Price}}
+		}
+		start := time.Now()
+		f.addFill(trader.CustomerID, sideBuy, "1", "50000", new("0"))
+		for i := range 3 {
+			e.now = func() time.Time { return start.Add(time.Duration(i*5) * time.Second) }
+			require.NoError(t, e.RunOnce(ctx))
+		}
+		rows := legs(t, w, follow.ID)
+		require.Equal(t, orderFilled, rows[0].Status)
+		require.Equal(t, 3, rows[0].Attempt)
+		require.Equal(t, "50500", rows[0].LimitPrice.String())
+		seen := map[string]bool{}
+		for _, o := range f.orders {
+			require.False(t, seen[o.key])
+			seen[o.key] = true
+			require.Equal(t, "50500", o.body.Price)
+			require.Equal(t, tifIOC, o.body.TIF)
+		}
+		require.Len(t, seen, 3)
+
+		f.answer = func(placeRequest) fakeAnswer {
+			return fakeAnswer{status: http.StatusOK, result: placeResult{Status: "cancelled"}}
+		}
+		f.addFill(trader.CustomerID, sideBuy, "1", "50000", new("1"))
+		e.now = func() time.Time { return start.Add(20 * time.Second) }
+		require.NoError(t, e.RunOnce(ctx))
+		require.Equal(t, orderPending, legs(t, w, follow.ID)[1].Status)
+		e.now = func() time.Time { return start.Add(2 * time.Minute) }
+		require.NoError(t, e.RunOnce(ctx))
+		require.Equal(t, []string{"filled:open:0.01", "skipped:not_filled"}, reasons(legs(t, w, follow.ID)))
+		require.Equal(t, 5, f.orderCount())
+	})
+}
+
+// TestEngineLimits checks the product switches, unsupported markets, missing positions, the leader's minimum balance, the follow's allocation and the trader's capacity each skip or cut a copy.
+func TestEngineLimits(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	f, e := newFakeServices(t, w)
+	settings := engineSettings(failureSkip, settlePerTrade)
+	settings.TraderCapacityUSD = dec("1500")
+	saveSettings(t, w, settings)
+	trader, follow := copyPair(t, w, f, "100")
+	settings.MinEquityUSD = decimal.NewFromInt(50)
+	saveSettings(t, w, settings)
+	require.NoError(t, e.RunOnce(ctx))
+
+	f.addFill(trader.CustomerID, sideBuy, "1", "50000", nil)
+	f.addFill(trader.CustomerID, sideBuy, "1", "50000", new("0"))
+	f.mu.Lock()
+	f.fills[len(f.fills)-1].Symbol = "PURR/USDC"
+	f.mu.Unlock()
+	f.addFill(trader.CustomerID, sideSell, "1", "50000", new("1"))
+	f.addFill(trader.CustomerID, sideBuy, "10", "50000", new("0"))
+	require.NoError(t, e.RunOnce(ctx))
+	require.Equal(t, []string{"skipped:position_unknown", "skipped:market_not_supported", "skipped:no_copied_position", "filled:open:0.01"}, reasons(legs(t, w, follow.ID)))
+
+	f.answer = func(req placeRequest) fakeAnswer {
+		return fakeAnswer{status: http.StatusOK, result: placeResult{OrderID: "7", Status: statusFilled, Filled: req.Size, FilledAvg: "60000"}}
+	}
+	f.addFill(trader.CustomerID, sideBuy, "30", "50000", new("10"))
+	require.NoError(t, e.RunOnce(ctx))
+	require.Equal(t, "filled:increase:0.009", reasons(legs(t, w, follow.ID))[4])
+
+	other := startFollow(t, w, trader.ID)
+	otherCopier := followRow(t, w, other.ID).CopierCustomerID
+	f.mu.Lock()
+	f.wallets[otherCopier] = "0x" + strings.Repeat("d", 40)
+	f.mu.Unlock()
+	f.setSummary(otherCopier, "10000", "0")
+	f.addFill(trader.CustomerID, sideBuy, "10", "50000", new("40"))
+	require.NoError(t, e.RunOnce(ctx))
+	f.addFill(trader.CustomerID, sideBuy, "10", "50000", new("50"))
+	require.NoError(t, e.RunOnce(ctx))
+	require.Equal(t, []string{"skipped:over_allocation", "skipped:over_allocation"}, reasons(legs(t, w, follow.ID))[5:])
+	require.Equal(t, []string{"filled:increase:0.009", "skipped:trader_capacity"}, reasons(legs(t, w, other.ID)))
+
+	f.setSummary(trader.CustomerID, "10", "0")
+	f.addFill(trader.CustomerID, sideBuy, "1", "50000", new("60"))
+	require.NoError(t, e.RunOnce(ctx))
+	require.Equal(t, "skipped:leader_below_min_equity", reasons(legs(t, w, other.ID))[2])
+
+	off := settings
+	off.CopyPerps = new(false)
+	saveSettings(t, w, off)
+	f.addFill(trader.CustomerID, sideBuy, "1", "50000", new("61"))
+	require.NoError(t, e.RunOnce(ctx))
+	require.Equal(t, "skipped:product_off", reasons(legs(t, w, other.ID))[3])
+
+	full := engineSettings(failureSkip, settlePerTrade)
+	full.TraderCapacityUSD = dec("150")
+	saveSettings(t, w, full)
+	refused := validFollow(addCustomer(t, w, nil).ID, trader.ID)
+	expect(t, w, http.MethodPost, followsAPI, w.key, refused, http.StatusUnprocessableEntity)
+}
+
+// TestEnginePausesAndStops checks a trader past the drawdown limit is paused so only shrinking legs are copied, and a follow past its stop loss is stopped and announced once.
+func TestEnginePausesAndStops(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	f, e := newFakeServices(t, w)
+	settings := engineSettings(failureSkip, settlePerTrade)
+	settings.PauseDrawdownPct = dec("15")
+	settings.StopLossPct = dec("5")
+	saveSettings(t, w, settings)
+	trader, follow := copyPair(t, w, f, "1000")
+	f.setSummary(trader.CustomerID, "10000", "1000")
+	require.NoError(t, e.RunOnce(ctx))
+	f.answer = func(req placeRequest) fakeAnswer {
+		return fakeAnswer{status: http.StatusOK, result: placeResult{OrderID: "5", Status: statusFilled, Filled: req.Size, FilledAvg: "50000"}}
+	}
+	f.addFill(trader.CustomerID, sideBuy, "1", "50000", new("0"))
+	require.NoError(t, e.RunOnce(ctx))
+
+	f.setSummary(trader.CustomerID, "8000", "-1000")
+	e.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	require.NoError(t, e.RunOnce(ctx))
+	paused := ask[traderResponse](t, w, http.MethodGet, tradersAPI+"/"+trader.ID.String(), w.key, nil, http.StatusOK)
+	require.Equal(t, traderPaused, paused.Status)
+	require.Equal(t, reasonDrawdown, *paused.PauseReasonCode)
+	require.Equal(t, "20", paused.DrawdownPct.String())
+
+	f.answer = func(req placeRequest) fakeAnswer {
+		return fakeAnswer{status: http.StatusOK, result: placeResult{OrderID: "5", Status: statusFilled, Filled: req.Size, FilledAvg: "40000"}}
+	}
+	f.addFill(trader.CustomerID, sideBuy, "1", "40000", new("1"))
+	f.addFill(trader.CustomerID, sideSell, "2", "40000", new("2"))
+	require.NoError(t, e.RunOnce(ctx))
+	require.Equal(t, []string{"filled:open:0.1", "skipped:trader_paused", "filled:close:0.1"}, reasons(legs(t, w, follow.ID)))
+	stopped := followRow(t, w, follow.ID)
+	require.Equal(t, followStopped, stopped.Status)
+	require.Equal(t, reasonStopLoss, *stopped.StopReasonCode)
+	require.Equal(t, "-1000", stopped.RealizedPnlUSD.String())
+	require.Equal(t, "100", stopped.DrawdownPct.String())
+	require.Equal(t, 1, countOutbox(t, w, topicFollowStopped))
+	require.Empty(t, fees(t, w, follow.ID))
+}
+
+// TestEngineFeeSchedules advances the clock through weeks and months to check period performance fees over the high-water mark, monthly subscriptions, daily management fees, unfunded fees and when each is paid out.
+func TestEngineFeeSchedules(t *testing.T) {
+	ctx := context.Background()
+	for _, schedule := range []string{settleWeekly, settleMonthly} {
+		t.Run(schedule, func(t *testing.T) {
+			w := newWorld(t)
+			f, e := newFakeServices(t, w)
+			settings := engineSettings(failureSkip, schedule)
+			settings.SubscriptionUSD = decimal.NewFromInt(10)
+			settings.ManagementFeePct = decimal.RequireFromString("3.65")
+			saveSettings(t, w, settings)
+			trader, follow := copyPair(t, w, f, "1000")
+			require.NoError(t, e.RunOnce(ctx))
+			f.answer = func(req placeRequest) fakeAnswer {
+				return fakeAnswer{status: http.StatusOK, result: placeResult{OrderID: "6", Status: statusFilled, Filled: req.Size, FilledAvg: "50000"}}
+			}
+			f.addFill(trader.CustomerID, sideBuy, "1", "50000", new("0"))
+			require.NoError(t, e.RunOnce(ctx))
+			f.answer = func(req placeRequest) fakeAnswer {
+				return fakeAnswer{status: http.StatusOK, result: placeResult{OrderID: "6", Status: statusFilled, Filled: req.Size, FilledAvg: "60000"}}
+			}
+			f.addFill(trader.CustomerID, sideSell, "1", "60000", new("1"))
+			require.NoError(t, e.RunOnce(ctx))
+			require.Equal(t, "100", followRow(t, w, follow.ID).RealizedPnlUSD.String())
+			kinds := func() map[string]int {
+				out := map[string]int{}
+				for _, fee := range fees(t, w, follow.ID) {
+					out[fee.Kind]++
+				}
+				return out
+			}
+			require.Equal(t, map[string]int{feeSubscription: 1}, kinds())
+
+			start := time.Now().UTC()
+			_, end := lastEndedPeriod(schedule, settleAfter(schedule, start).Add(time.Hour))
+			e.now = func() time.Time { return end.Add(time.Hour) }
+			require.NoError(t, e.RunOnce(ctx))
+			require.NoError(t, e.RunOnce(ctx))
+			days := int(end.Sub(start.Truncate(24*time.Hour)).Hours()/24) + 0
+			got := kinds()
+			require.Equal(t, 1, got[feePerformance])
+			require.Equal(t, min(days, maxFeeDays), got[feeManagement])
+			require.Equal(t, schedule == settleMonthly, got[feeSubscription] == 2)
+			for _, fee := range fees(t, w, follow.ID) {
+				if fee.Kind == feePerformance {
+					require.Equal(t, "20", fee.AmountUSD.String())
+				}
+				if fee.Kind == feeManagement {
+					require.Equal(t, "0.1", fee.AmountUSD.String())
+				}
+			}
+			row := followRow(t, w, follow.ID)
+			require.Equal(t, "100", row.HighWaterMarkUSD.String())
+			require.True(t, row.FeesAccruedUSD.IsPositive())
+
+			settled := 0
+			for _, fee := range fees(t, w, follow.ID) {
+				if fee.Status == feeSettled {
+					settled++
+				}
+			}
+			require.Equal(t, 1, len(f.settlements))
+			require.Positive(t, settled)
+
+			f.mu.Lock()
+			f.unfunded[followRow(t, w, follow.ID).CopierCustomerID] = true
+			f.mu.Unlock()
+			later := end.AddDate(0, 0, 2).Add(time.Hour)
+			e.now = func() time.Time { return later }
+			require.NoError(t, e.RunOnce(ctx))
+			unfunded := 0
+			for _, fee := range fees(t, w, follow.ID) {
+				if fee.Status == feeUnfunded {
+					unfunded++
+				}
+			}
+			require.Positive(t, unfunded)
+		})
+	}
 }

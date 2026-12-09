@@ -518,15 +518,27 @@ definitions:
     properties:
       amount_usd:
         type: string
+      copied_fills:
+        type: integer
+      copied_volume_usd:
+        type: string
       copier_customer_id:
         type: string
       copy_trader_id:
         type: string
       created_at:
         type: string
+      drawdown_pct:
+        type: string
+      fees_accrued_usd:
+        type: string
+      fees_settled_usd:
+        type: string
       high_water_mark_usd:
         type: string
       id:
+        type: string
+      max_drawdown_pct:
         type: string
       max_leverage:
         type: string
@@ -535,6 +547,10 @@ definitions:
       mode:
         type: string
       ratio:
+        type: string
+      realized_pnl_usd:
+        type: string
+      return_pct:
         type: string
       risk_disclosure_accepted_at:
         type: string
@@ -553,6 +569,64 @@ definitions:
       terms_version:
         type: string
       updated_at:
+        type: string
+    type: object
+  copytrading.orderResponse:
+    properties:
+      action:
+        enum:
+        - open
+        - increase
+        - reduce
+        - close
+        type: string
+      attempt:
+        type: integer
+      created_at:
+        type: string
+      filled_at:
+        type: string
+      filled_price:
+        type: string
+      filled_size:
+        type: string
+      follow_id:
+        type: string
+      id:
+        type: string
+      leader_fill_ref:
+        type: string
+      leader_filled_at:
+        type: string
+      leg:
+        type: integer
+      limit_price:
+        type: string
+      realized_pnl_usd:
+        type: string
+      reason_code:
+        type: string
+      reduce_only:
+        type: boolean
+      side:
+        enum:
+        - buy
+        - sell
+        type: string
+      size:
+        type: string
+      status:
+        enum:
+        - pending
+        - filled
+        - skipped
+        - unknown
+        type: string
+      symbol:
+        type: string
+      updated_at:
+        type: string
+      venue:
         type: string
     type: object
   copytrading.reasonRequest:
@@ -576,6 +650,11 @@ definitions:
       copy_spot:
         type: boolean
       effective_at:
+        type: string
+      failure_handling:
+        enum:
+        - skip
+        - retry
         type: string
       management_fee_pct:
         type: string
@@ -615,6 +694,10 @@ definitions:
         type: string
       performance_fee_pct:
         type: string
+      retry_window_seconds:
+        maximum: 3600
+        minimum: 1
+        type: integer
       settlement:
         enum:
         - per_trade
@@ -664,6 +747,11 @@ definitions:
         type: string
       effective_at:
         type: string
+      failure_handling:
+        enum:
+        - skip
+        - retry
+        type: string
       management_fee_pct:
         type: string
       max_alloc_pct:
@@ -694,6 +782,8 @@ definitions:
         type: string
       performance_fee_pct:
         type: string
+      retry_window_seconds:
+        type: integer
       settlement:
         type: string
       stop_loss_pct:
@@ -709,6 +799,25 @@ definitions:
       traders_set_fee:
         type: boolean
       version:
+        type: integer
+    type: object
+  copytrading.statsResponse:
+    properties:
+      copied_fills_30d:
+        type: integer
+      copied_volume_30d_usd:
+        type: string
+      engine_on:
+        type: boolean
+      fees_accrued_usd:
+        type: string
+      fees_settled_usd:
+        type: string
+      fees_unfunded_usd:
+        type: string
+      skipped_30d:
+        type: integer
+      unknown_30d:
         type: integer
     type: object
   copytrading.traderRegisterRequest:
@@ -729,6 +838,12 @@ definitions:
         type: string
       customer_id:
         type: string
+      drawdown_pct:
+        type: string
+      equity_usd:
+        type: string
+      fees_earned_usd:
+        type: string
       id:
         type: string
       listed_at:
@@ -739,11 +854,21 @@ definitions:
         type: string
       performance_fee_pct:
         type: string
+      products:
+        items:
+          type: string
+        type: array
       public_name:
+        type: string
+      return_30d_pct:
+        type: string
+      stats_at:
         type: string
       status:
         type: string
       updated_at:
+        type: string
+      volume_30d_usd:
         type: string
     type: object
   copytrading.traderUpdateRequest:
@@ -752,24 +877,6 @@ definitions:
         type: string
       public_name:
         type: string
-    type: object
-  copytrading.volumeResponse:
-    properties:
-      copied_orders:
-        example: 42
-        type: integer
-      copied_share_pct:
-        example: "87.5"
-        type: string
-      copied_volume_usd:
-        example: "1250.00"
-        type: string
-      days:
-        example: 30
-        type: integer
-      skipped_orders:
-        example: 6
-        type: integer
     type: object
   credential.APIKeyResponse:
     properties:
@@ -1606,6 +1713,15 @@ definitions:
       items:
         items:
           $ref: '#/definitions/copytrading.followResponse'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-copytrading_orderResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/copytrading.orderResponse'
         type: array
       next:
         type: string
@@ -9007,6 +9123,76 @@ paths:
       summary: List follows
       tags:
       - copy trading
+  /console/v1/organizations/{org_id}/apps/{app_id}/copy/orders:
+    get:
+      description: Lists the legs the copy engine decided on, newest first, optionally
+        narrowed by follow and status. A skipped leg carries its reason; a leg routing
+        refused carries routing's code. unknown means routing could not say whether
+        the order was placed.
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      - description: Only legs of this follow
+        in: query
+        name: follow_id
+        type: string
+      - description: Only legs in this state
+        enum:
+        - pending
+        - filled
+        - skipped
+        - unknown
+        in: query
+        name: status
+        type: string
+      - description: Page size, 1 to 200 (default 50)
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-copytrading_orderResponse'
+        "400":
+          description: Invalid filter or page
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: List copied orders
+      tags:
+      - copy trading
   /console/v1/organizations/{org_id}/apps/{app_id}/copy/settings:
     get:
       description: Returns the saved settings version with the highest number that
@@ -9186,6 +9372,50 @@ paths:
       security:
       - SessionAuth: []
       summary: List copy trading settings versions
+      tags:
+      - copy trading
+  /console/v1/organizations/{org_id}/apps/{app_id}/copy/stats:
+    get:
+      description: Returns the volume, fills, skipped and unknown legs the copy engine
+        copied in the last 30 days, the copy fees accrued, settled and unfunded so
+        far, and whether the settings in force switch the engine on.
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/copytrading.statsResponse'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: Copy trading totals
       tags:
       - copy trading
   /console/v1/organizations/{org_id}/apps/{app_id}/copy/traders:
@@ -9604,67 +9834,6 @@ paths:
       security:
       - SessionAuth: []
       summary: Resume a trader
-      tags:
-      - copy trading
-  /console/v1/organizations/{org_id}/apps/{app_id}/copy/volume:
-    get:
-      description: 'Returns the USD volume and count of copy orders routing placed
-        for the app over the last days, the count it skipped, and copied_share_pct:
-        the share of copy orders that were placed, with one decimal, null when there
-        were none. Any member of the organization may read it.'
-      parameters:
-      - description: Organization id
-        in: path
-        name: org_id
-        required: true
-        type: string
-      - description: App id
-        in: path
-        name: app_id
-        required: true
-        type: string
-      - description: Days to look back, 1 to 90, default 30
-        in: query
-        name: days
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/copytrading.volumeResponse'
-        "400":
-          description: days is not a number from 1 to 90
-          schema:
-            $ref: '#/definitions/httperror.Response'
-        "401":
-          description: Missing or invalid session
-          schema:
-            $ref: '#/definitions/httperror.Response'
-        "404":
-          description: Unknown app
-          schema:
-            $ref: '#/definitions/httperror.Response'
-        "429":
-          description: Rate limit exceeded
-          schema:
-            $ref: '#/definitions/httperror.Response'
-        "500":
-          description: Internal error
-          schema:
-            $ref: '#/definitions/httperror.Response'
-        "502":
-          description: Routing failed (upstream_error)
-          schema:
-            $ref: '#/definitions/httperror.Response'
-        "503":
-          description: Routing is not configured (routing_not_configured)
-          schema:
-            $ref: '#/definitions/httperror.Response'
-      security:
-      - SessionAuth: []
-      summary: Get copy trading volume
       tags:
       - copy trading
   /console/v1/organizations/{org_id}/apps/{app_id}/customers:
@@ -17586,6 +17755,66 @@ paths:
       summary: Stop a follow
       tags:
       - copy trading
+  /v1/copy/orders:
+    get:
+      description: Lists the legs the copy engine decided on for one follow, newest
+        first, optionally narrowed by status. Needs a secret key with the copy:read
+        scope.
+      parameters:
+      - description: The follow whose legs to list
+        in: query
+        name: follow_id
+        required: true
+        type: string
+      - description: Only legs in this state
+        enum:
+        - pending
+        - filled
+        - skipped
+        - unknown
+        in: query
+        name: status
+        type: string
+      - description: Page size, 1 to 200 (default 50)
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-copytrading_orderResponse'
+        "400":
+          description: Missing follow_id, invalid filter or page
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid API key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not a secret key, or the key lacks the copy:read scope
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: List a follow's copied orders
+      tags:
+      - copy trading
   /v1/copy/settings:
     get:
       description: Returns the saved settings version with the highest number that
@@ -18326,57 +18555,6 @@ paths:
       security:
       - APIKeyAuth: []
       summary: Withdraw a trader
-      tags:
-      - copy trading
-  /v1/copy/volume:
-    get:
-      description: 'Returns the USD volume and count of copy orders routing placed
-        for the app over the last days, the count it skipped, and copied_share_pct:
-        the share of copy orders that were placed, with one decimal, null when there
-        were none. With an API key it needs a secret key with the copy:read scope.'
-      parameters:
-      - description: Days to look back, 1 to 90, default 30
-        in: query
-        name: days
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/copytrading.volumeResponse'
-        "400":
-          description: days is not a number from 1 to 90
-          schema:
-            $ref: '#/definitions/httperror.Response'
-        "401":
-          description: Missing or invalid API key
-          schema:
-            $ref: '#/definitions/httperror.Response'
-        "403":
-          description: Not a secret key, or the key lacks the copy:read scope
-          schema:
-            $ref: '#/definitions/httperror.Response'
-        "429":
-          description: Rate limit exceeded
-          schema:
-            $ref: '#/definitions/httperror.Response'
-        "500":
-          description: Internal error
-          schema:
-            $ref: '#/definitions/httperror.Response'
-        "502":
-          description: Routing failed (upstream_error)
-          schema:
-            $ref: '#/definitions/httperror.Response'
-        "503":
-          description: Routing is not configured (routing_not_configured)
-          schema:
-            $ref: '#/definitions/httperror.Response'
-      security:
-      - APIKeyAuth: []
-      summary: Get copy trading volume
       tags:
       - copy trading
   /v1/customers:

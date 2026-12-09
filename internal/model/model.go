@@ -611,38 +611,40 @@ type Customer struct {
 type CopySettings struct {
 	bun.BaseModel `bun:"table:copy_settings,alias:copy_settings"`
 
-	AppID             int              `bun:"app_id,pk"`
-	Version           int              `bun:"version,pk"`
-	EffectiveAt       time.Time        `bun:"effective_at,nullzero,default:now()"`
-	ChangedBy         *uuid.UUID       `bun:"changed_by"`
-	ChangedByActor    *string          `bun:"changed_by_actor"`
-	PerformanceFeePct decimal.Decimal  `bun:"performance_fee_pct"`
-	TraderSharePct    decimal.Decimal  `bun:"trader_share_pct"`
-	SubscriptionUSD   decimal.Decimal  `bun:"subscription_usd"`
-	ManagementFeePct  decimal.Decimal  `bun:"management_fee_pct"`
-	Settlement        string           `bun:"settlement"`
-	TradersSetFee     bool             `bun:"traders_set_fee"`
-	TraderFeeMaxPct   *decimal.Decimal `bun:"trader_fee_max_pct"`
-	MinTier           int16            `bun:"min_tier"`
-	MinAccountAgeDays int              `bun:"min_account_age_days"`
-	MinEquityUSD      decimal.Decimal  `bun:"min_equity_usd"`
-	MinVolume30dUSD   decimal.Decimal  `bun:"min_volume_30d_usd"`
-	PauseDrawdownPct  *decimal.Decimal `bun:"pause_drawdown_pct"`
-	Approval          string           `bun:"approval"`
-	CopyPerps         bool             `bun:"copy_perps"`
-	CopySpot          bool             `bun:"copy_spot"`
-	CopyPredictions   bool             `bun:"copy_predictions"`
-	ModeProportional  bool             `bun:"mode_proportional"`
-	ModeRatio         bool             `bun:"mode_ratio"`
-	ModeFixed         bool             `bun:"mode_fixed"`
-	MinCopyUSD        decimal.Decimal  `bun:"min_copy_usd"`
-	MaxAllocPct       *decimal.Decimal `bun:"max_alloc_pct"`
-	MaxTraders        *int             `bun:"max_traders"`
-	MaxLeverage       *decimal.Decimal `bun:"max_leverage"`
-	MaxSlippageBps    *int             `bun:"max_slippage_bps"`
-	StopLossPct       *decimal.Decimal `bun:"stop_loss_pct"`
-	TraderCapacityUSD *decimal.Decimal `bun:"trader_capacity_usd"`
-	CreatedAt         time.Time        `bun:"created_at,nullzero,default:now()"`
+	AppID              int              `bun:"app_id,pk"`
+	Version            int              `bun:"version,pk"`
+	EffectiveAt        time.Time        `bun:"effective_at,nullzero,default:now()"`
+	ChangedBy          *uuid.UUID       `bun:"changed_by"`
+	ChangedByActor     *string          `bun:"changed_by_actor"`
+	PerformanceFeePct  decimal.Decimal  `bun:"performance_fee_pct"`
+	TraderSharePct     decimal.Decimal  `bun:"trader_share_pct"`
+	SubscriptionUSD    decimal.Decimal  `bun:"subscription_usd"`
+	ManagementFeePct   decimal.Decimal  `bun:"management_fee_pct"`
+	Settlement         string           `bun:"settlement"`
+	TradersSetFee      bool             `bun:"traders_set_fee"`
+	TraderFeeMaxPct    *decimal.Decimal `bun:"trader_fee_max_pct"`
+	MinTier            int16            `bun:"min_tier"`
+	MinAccountAgeDays  int              `bun:"min_account_age_days"`
+	MinEquityUSD       decimal.Decimal  `bun:"min_equity_usd"`
+	MinVolume30dUSD    decimal.Decimal  `bun:"min_volume_30d_usd"`
+	PauseDrawdownPct   *decimal.Decimal `bun:"pause_drawdown_pct"`
+	Approval           string           `bun:"approval"`
+	CopyPerps          bool             `bun:"copy_perps"`
+	CopySpot           bool             `bun:"copy_spot"`
+	CopyPredictions    bool             `bun:"copy_predictions"`
+	ModeProportional   bool             `bun:"mode_proportional"`
+	ModeRatio          bool             `bun:"mode_ratio"`
+	ModeFixed          bool             `bun:"mode_fixed"`
+	MinCopyUSD         decimal.Decimal  `bun:"min_copy_usd"`
+	MaxAllocPct        *decimal.Decimal `bun:"max_alloc_pct"`
+	MaxTraders         *int             `bun:"max_traders"`
+	MaxLeverage        *decimal.Decimal `bun:"max_leverage"`
+	MaxSlippageBps     *int             `bun:"max_slippage_bps"`
+	StopLossPct        *decimal.Decimal `bun:"stop_loss_pct"`
+	TraderCapacityUSD  *decimal.Decimal `bun:"trader_capacity_usd"`
+	FailureHandling    *string          `bun:"failure_handling"`
+	RetryWindowSeconds *int             `bun:"retry_window_seconds"`
+	CreatedAt          time.Time        `bun:"created_at,nullzero,default:now()"`
 }
 
 // CopyTrader is one row of the copy_trader table.
@@ -658,6 +660,15 @@ type CopyTrader struct {
 	ListedAt          *time.Time       `bun:"listed_at"`
 	PausedAt          *time.Time       `bun:"paused_at"`
 	PauseReasonCode   *string          `bun:"pause_reason_code"`
+	EquityUSD         *decimal.Decimal `bun:"equity_usd"`
+	RealizedPnlUSD    *decimal.Decimal `bun:"realized_pnl_usd"`
+	PeakPnlUSD        *decimal.Decimal `bun:"peak_pnl_usd"`
+	Return30dPct      *decimal.Decimal `bun:"return_30d_pct"`
+	DrawdownPct       *decimal.Decimal `bun:"drawdown_pct"`
+	Volume30dUSD      *decimal.Decimal `bun:"volume_30d_usd"`
+	Products          []string         `bun:"products,array,nullzero,default:'{}'"`
+	FeesEarnedUSD     decimal.Decimal  `bun:"fees_earned_usd"`
+	StatsAt           *time.Time       `bun:"stats_at"`
 	CreatedAt         time.Time        `bun:"created_at,nullzero,default:now()"`
 	UpdatedAt         time.Time        `bun:"updated_at,nullzero,default:now()"`
 }
@@ -684,8 +695,92 @@ type CopyFollow struct {
 	StartedAt                time.Time        `bun:"started_at,nullzero,default:now()"`
 	StoppedAt                *time.Time       `bun:"stopped_at"`
 	StopReasonCode           *string          `bun:"stop_reason_code"`
+	CopiedFills              int              `bun:"copied_fills"`
+	CopiedVolumeUSD          decimal.Decimal  `bun:"copied_volume_usd"`
+	RealizedPnlUSD           decimal.Decimal  `bun:"realized_pnl_usd"`
+	PeakPnlUSD               decimal.Decimal  `bun:"peak_pnl_usd"`
+	DrawdownPct              decimal.Decimal  `bun:"drawdown_pct"`
+	MaxDrawdownPct           decimal.Decimal  `bun:"max_drawdown_pct"`
+	FeesAccruedUSD           decimal.Decimal  `bun:"fees_accrued_usd"`
+	FeesSettledUSD           decimal.Decimal  `bun:"fees_settled_usd"`
+	FeesChargedThrough       *time.Time       `bun:"fees_charged_through,type:date"`
 	CreatedAt                time.Time        `bun:"created_at,nullzero,default:now()"`
 	UpdatedAt                time.Time        `bun:"updated_at,nullzero,default:now()"`
+}
+
+// CopyEngineCursor is one row of the copy_engine_cursor table: where the engine has read an app's fills up to.
+type CopyEngineCursor struct {
+	bun.BaseModel `bun:"table:copy_engine_cursor,alias:copy_engine_cursor"`
+
+	AppID      int        `bun:"app_id,pk"`
+	AfterAt    time.Time  `bun:"after_at"`
+	AfterRef   string     `bun:"after_ref"`
+	LeaseOwner *uuid.UUID `bun:"lease_owner"`
+	LeaseUntil *time.Time `bun:"lease_until"`
+	UpdatedAt  time.Time  `bun:"updated_at,nullzero,default:now()"`
+}
+
+// CopyOrder is one row of the copy_order table: one leg of a leader fill copied for one follow.
+type CopyOrder struct {
+	bun.BaseModel `bun:"table:copy_order,alias:copy_order"`
+
+	AppID          int              `bun:"app_id,pk"`
+	ID             uuid.UUID        `bun:"id,pk,nullzero,default:uuidv7()"`
+	FollowID       uuid.UUID        `bun:"follow_id"`
+	LeaderFillRef  string           `bun:"leader_fill_ref"`
+	Leg            int16            `bun:"leg"`
+	Action         string           `bun:"action"`
+	Venue          string           `bun:"venue"`
+	Symbol         string           `bun:"symbol"`
+	Side           string           `bun:"side"`
+	Size           decimal.Decimal  `bun:"size"`
+	LimitPrice     decimal.Decimal  `bun:"limit_price"`
+	ReduceOnly     bool             `bun:"reduce_only"`
+	Status         string           `bun:"status"`
+	ReasonCode     *string          `bun:"reason_code"`
+	Attempt        int              `bun:"attempt"`
+	NextAttemptAt  time.Time        `bun:"next_attempt_at"`
+	RetryUntil     time.Time        `bun:"retry_until"`
+	VenueOrderID   *string          `bun:"venue_order_id"`
+	FilledSize     decimal.Decimal  `bun:"filled_size"`
+	FilledPrice    *decimal.Decimal `bun:"filled_price"`
+	RealizedPnlUSD decimal.Decimal  `bun:"realized_pnl_usd"`
+	FilledAt       *time.Time       `bun:"filled_at"`
+	LeaderFilledAt time.Time        `bun:"leader_filled_at"`
+	CreatedAt      time.Time        `bun:"created_at,nullzero,default:now()"`
+	UpdatedAt      time.Time        `bun:"updated_at,nullzero,default:now()"`
+}
+
+// CopyPosition is one row of the copy_position table: a follow's open copied position in one market, positive when long.
+type CopyPosition struct {
+	bun.BaseModel `bun:"table:copy_position,alias:copy_position"`
+
+	AppID      int             `bun:"app_id,pk"`
+	FollowID   uuid.UUID       `bun:"follow_id,pk"`
+	Venue      string          `bun:"venue,pk"`
+	Symbol     string          `bun:"symbol,pk"`
+	Size       decimal.Decimal `bun:"size"`
+	EntryPrice decimal.Decimal `bun:"entry_price"`
+	UpdatedAt  time.Time       `bun:"updated_at,nullzero,default:now()"`
+}
+
+// CopyFee is one row of the copy_fee table: one fee charged to a copier.
+type CopyFee struct {
+	bun.BaseModel `bun:"table:copy_fee,alias:copy_fee"`
+
+	AppID         int             `bun:"app_id,pk"`
+	ID            uuid.UUID       `bun:"id,pk,nullzero,default:uuidv7()"`
+	FollowID      uuid.UUID       `bun:"follow_id"`
+	Kind          string          `bun:"kind"`
+	Period        string          `bun:"period"`
+	AmountUSD     decimal.Decimal `bun:"amount_usd"`
+	TraderUSD     decimal.Decimal `bun:"trader_usd"`
+	Status        string          `bun:"status,nullzero,default:'accrued'"`
+	SettleAfter   time.Time       `bun:"settle_after"`
+	SettlementRef *string         `bun:"settlement_ref"`
+	AccruedAt     *time.Time      `bun:"accrued_at"`
+	SettledAt     *time.Time      `bun:"settled_at"`
+	CreatedAt     time.Time       `bun:"created_at,nullzero,default:now()"`
 }
 
 // PlatformAccessGrant is one row of the platform_access_grant table: break glass.

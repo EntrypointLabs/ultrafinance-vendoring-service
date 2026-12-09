@@ -306,6 +306,26 @@ func (m *MarketPolicy) Validate() error {
 	return nil
 }
 
+// CopyEngine holds how often the copy engine runs, how long it holds an app, how far back it reads fills again, how long it waits to learn an order's outcome and how often trader figures are refreshed.
+type CopyEngine struct {
+	Every         time.Duration `env:"COPY_ENGINE_EVERY" envDefault:"5s"`
+	Lease         time.Duration `env:"COPY_ENGINE_LEASE" envDefault:"2m"`
+	Overlap       time.Duration `env:"COPY_ENGINE_OVERLAP" envDefault:"2m"`
+	OutcomeWindow time.Duration `env:"COPY_ENGINE_OUTCOME_WINDOW" envDefault:"1m"`
+	StatsEvery    time.Duration `env:"COPY_ENGINE_STATS_EVERY" envDefault:"10m"`
+}
+
+// Validate checks that every copy engine time is positive and that the lease outlasts a pass.
+func (c *CopyEngine) Validate() error {
+	if c.Every <= 0 || c.Lease <= 0 || c.Overlap <= 0 || c.OutcomeWindow <= 0 || c.StatsEvery <= 0 {
+		return errors.New("COPY_ENGINE_EVERY, _LEASE, _OVERLAP, _OUTCOME_WINDOW and _STATS_EVERY must be positive")
+	}
+	if c.Lease <= c.Every {
+		return errors.New("COPY_ENGINE_LEASE must be longer than COPY_ENGINE_EVERY")
+	}
+	return nil
+}
+
 // APILog holds how long API request logs are kept and how many old rows one delete removes.
 type APILog struct {
 	Retention   time.Duration `env:"API_LOG_RETENTION" envDefault:"720h"`
@@ -335,6 +355,7 @@ type Config struct {
 	Wallet    Wallet
 	MCP       MCP
 	Policy    MarketPolicy
+	Copy      CopyEngine
 	APILog    APILog
 	Abuse     abuse.Settings
 }
@@ -347,7 +368,7 @@ type validator interface {
 // Load reads all settings from the environment and checks that each section is valid.
 func Load() (Config, error) {
 	var cfg Config
-	if err := load(&cfg.Server, &cfg.Postgres, &cfg.Auth, &cfg.Console, &cfg.Stytch, &cfg.Secrets, &cfg.Bootstrap, &cfg.Webhooks, &cfg.Sync, &cfg.Wallet, &cfg.MCP, &cfg.Policy, &cfg.APILog, &cfg.Abuse); err != nil {
+	if err := load(&cfg.Server, &cfg.Postgres, &cfg.Auth, &cfg.Console, &cfg.Stytch, &cfg.Secrets, &cfg.Bootstrap, &cfg.Webhooks, &cfg.Sync, &cfg.Wallet, &cfg.MCP, &cfg.Policy, &cfg.Copy, &cfg.APILog, &cfg.Abuse); err != nil {
 		return cfg, err
 	}
 	if err := cfg.requireRouting(); err != nil {

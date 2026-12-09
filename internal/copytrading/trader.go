@@ -8,6 +8,7 @@ package copytrading
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
@@ -99,6 +100,9 @@ func (s *service) newTrader(ctx context.Context, appID int, req traderRegisterRe
 		return model.CopyTrader{}, notFoundAs(err, "customer not found")
 	}
 	if err := mayTrade(customer, settings); err != nil {
+		return model.CopyTrader{}, err
+	}
+	if err := s.meetsMinimums(ctx, appID, customer.ID, settings); err != nil {
 		return model.CopyTrader{}, err
 	}
 	name, err := cleanName(req.PublicName)
@@ -335,6 +339,27 @@ func mayTrade(c model.Customer, settings model.CopySettings) error {
 	}
 	if !olderThan(c.FirstSeenAt, settings.MinAccountAgeDays) {
 		return httperror.Unprocessable("the customer's account is too new to be a trader")
+	}
+	return nil
+}
+
+// meetsMinimums makes sure a customer has the balance and 30-day volume the app asks of traders, reading them from the wallet only when the app asks for any.
+func (s *service) meetsMinimums(ctx context.Context, appID int, customerID uuid.UUID, settings model.CopySettings) error {
+	if !settings.MinEquityUSD.IsPositive() && !settings.MinVolume30dUSD.IsPositive() {
+		return nil
+	}
+	if !s.wallet.Configured() {
+		return httperror.New(http.StatusServiceUnavailable, "wallet_not_configured", "the wallet service is needed to check the app's minimum balance and volume for traders")
+	}
+	summary, err := (clients{wallet: s.wallet}).summary(ctx, appID, customerID)
+	if err != nil {
+		return err
+	}
+	if summary.Equity.LessThan(settings.MinEquityUSD) {
+		return httperror.Unprocessable("the customer's balance is below the app's minimum for traders")
+	}
+	if summary.Volume30d.LessThan(settings.MinVolume30dUSD) {
+		return httperror.Unprocessable("the customer's 30-day trading volume is below the app's minimum for traders")
 	}
 	return nil
 }

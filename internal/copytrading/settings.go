@@ -135,35 +135,37 @@ func (s *service) checkAgainstApp(ctx context.Context, row model.CopySettings) e
 // newSettings checks a settings request against every rule of the table and builds the row to save.
 func newSettings(who caller, req settingsRequest) (model.CopySettings, error) {
 	row := model.CopySettings{
-		AppID:             who.appID,
-		ChangedBy:         who.userID,
-		ChangedByActor:    authn.ActorText(who.actor),
-		PerformanceFeePct: *req.PerformanceFeePct,
-		TraderSharePct:    *req.TraderSharePct,
-		SubscriptionUSD:   req.SubscriptionUSD,
-		ManagementFeePct:  req.ManagementFeePct,
-		Settlement:        req.Settlement,
-		TradersSetFee:     *req.TradersSetFee,
-		TraderFeeMaxPct:   req.TraderFeeMaxPct,
-		MinTier:           req.MinTier,
-		MinAccountAgeDays: req.MinAccountAgeDays,
-		MinEquityUSD:      req.MinEquityUSD,
-		MinVolume30dUSD:   req.MinVolume30dUSD,
-		PauseDrawdownPct:  req.PauseDrawdownPct,
-		Approval:          req.Approval,
-		CopyPerps:         *req.CopyPerps,
-		CopySpot:          *req.CopySpot,
-		CopyPredictions:   *req.CopyPredictions,
-		ModeProportional:  *req.ModeProportional,
-		ModeRatio:         *req.ModeRatio,
-		ModeFixed:         *req.ModeFixed,
-		MinCopyUSD:        req.MinCopyUSD,
-		MaxAllocPct:       req.MaxAllocPct,
-		MaxTraders:        req.MaxTraders,
-		MaxLeverage:       req.MaxLeverage,
-		MaxSlippageBps:    req.MaxSlippageBps,
-		StopLossPct:       req.StopLossPct,
-		TraderCapacityUSD: req.TraderCapacityUSD,
+		AppID:              who.appID,
+		ChangedBy:          who.userID,
+		ChangedByActor:     authn.ActorText(who.actor),
+		PerformanceFeePct:  *req.PerformanceFeePct,
+		TraderSharePct:     *req.TraderSharePct,
+		SubscriptionUSD:    req.SubscriptionUSD,
+		ManagementFeePct:   req.ManagementFeePct,
+		Settlement:         req.Settlement,
+		TradersSetFee:      *req.TradersSetFee,
+		TraderFeeMaxPct:    req.TraderFeeMaxPct,
+		MinTier:            req.MinTier,
+		MinAccountAgeDays:  req.MinAccountAgeDays,
+		MinEquityUSD:       req.MinEquityUSD,
+		MinVolume30dUSD:    req.MinVolume30dUSD,
+		PauseDrawdownPct:   req.PauseDrawdownPct,
+		Approval:           req.Approval,
+		CopyPerps:          *req.CopyPerps,
+		CopySpot:           *req.CopySpot,
+		CopyPredictions:    *req.CopyPredictions,
+		ModeProportional:   *req.ModeProportional,
+		ModeRatio:          *req.ModeRatio,
+		ModeFixed:          *req.ModeFixed,
+		MinCopyUSD:         req.MinCopyUSD,
+		MaxAllocPct:        req.MaxAllocPct,
+		MaxTraders:         req.MaxTraders,
+		MaxLeverage:        req.MaxLeverage,
+		MaxSlippageBps:     req.MaxSlippageBps,
+		StopLossPct:        req.StopLossPct,
+		TraderCapacityUSD:  req.TraderCapacityUSD,
+		FailureHandling:    req.FailureHandling,
+		RetryWindowSeconds: req.RetryWindowSeconds,
 	}
 	if req.EffectiveAt != nil {
 		row.EffectiveAt = req.EffectiveAt.UTC().Truncate(time.Microsecond)
@@ -206,6 +208,21 @@ func checkSettingsChoices(row model.CopySettings) error {
 	}
 	if row.TradersSetFee && row.TraderFeeMaxPct == nil {
 		return httperror.Unprocessable("trader_fee_max_pct is required when traders_set_fee is true")
+	}
+	return checkEngineChoices(row)
+}
+
+// checkEngineChoices makes sure a business switching the copy engine on has chosen every limit it copies under.
+func checkEngineChoices(row model.CopySettings) error {
+	retry := row.FailureHandling != nil && *row.FailureHandling == failureRetry
+	if retry != (row.RetryWindowSeconds != nil) {
+		return httperror.Unprocessable("retry_window_seconds is required when failure_handling is retry and not allowed otherwise")
+	}
+	if row.FailureHandling == nil {
+		return nil
+	}
+	if row.MaxSlippageBps == nil || row.MaxLeverage == nil {
+		return httperror.Unprocessable("max_slippage_bps and max_leverage are required when failure_handling is set, because every copy is placed under them")
 	}
 	return nil
 }

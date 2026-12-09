@@ -6,10 +6,7 @@ package copytrading
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -25,14 +22,6 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
-)
-
-// These are where routing counts an app's copy orders, the volume shown when it sends none, and the days a volume read may cover.
-const (
-	copyVolumePath    = "/v1/internal/copy-volume"
-	noVolume          = "0.00"
-	defaultVolumeDays = 30
-	maxVolumeDays     = 90
 )
 
 // These are the product names stored in app_product and app_capability.
@@ -105,28 +94,10 @@ type caller struct {
 	userID *uuid.UUID
 }
 
-// service holds the copy trading rules and runs each change in one transaction.
+// service holds the copy trading rules and runs each change in one transaction, reading customers' figures from the wallet.
 type service struct {
-	db      *bun.DB
-	routing *upstream.Client
-}
-
-// volume asks routing how much of the app's copy trading was placed or skipped over the last days and works out the share that was placed.
-func (s *service) volume(ctx context.Context, appID, days int) (volumeResponse, error) {
-	query := url.Values{"app_id": {strconv.Itoa(appID)}, "days": {strconv.Itoa(days)}}
-	var got routingVolume
-	if err := s.routing.JSON(ctx, upstream.Request{Method: http.MethodGet, Path: copyVolumePath, Query: query}, &got); err != nil {
-		return volumeResponse{}, err
-	}
-	out := volumeResponse{Days: days, CopiedVolumeUSD: got.CopiedVolumeUSD, CopiedOrders: got.CopiedOrders, SkippedOrders: got.SkippedOrders}
-	if out.CopiedVolumeUSD == "" {
-		out.CopiedVolumeUSD = noVolume
-	}
-	if total := got.CopiedOrders + got.SkippedOrders; total > 0 {
-		share := decimal.NewFromInt(got.CopiedOrders * 100).Div(decimal.NewFromInt(total)).StringFixed(1)
-		out.CopiedSharePct = &share
-	}
-	return out, nil
+	db     *bun.DB
+	wallet *upstream.Client
 }
 
 // requireEnabled returns an error unless the app has switched copy trading on.

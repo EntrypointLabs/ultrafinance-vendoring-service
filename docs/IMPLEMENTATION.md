@@ -239,7 +239,7 @@ outside; these are the rules the code relies on.
   /v1/trading-fee`, `GET /v1/usage`, `GET /v1/access-grants`, `GET /v1/logs`, `GET /v1/analytics`, `GET
   /v1/audit-events`, `GET/PUT /v1/market-policy`, `GET /v1/markets/new`, `GET /v1/prediction-venues`, `PUT
   /v1/prediction-venues/{venue}`, `GET/PUT /v1/trading-policy`, `PUT /v1/customers/{id}/risk-state`, `PUT
-  /v1/customers/{id}/country`, `GET /v1/copy/volume`, `GET /v1/copy/settings[/versions]`,
+  /v1/customers/{id}/country`, `GET /v1/copy/settings[/versions]`,
   `POST /v1/copy/settings`, `POST /v1/copy/traders/{id}/{approve,reject,pause,resume,delist}`, `GET
   /v1/referral-settings/versions`, `POST /v1/referral-settings`, `POST /v1/referrals/{id}/approve`, `GET
   /v1/webhooks`, `GET /v1/webhooks/event-types`, `GET /v1/webhooks/{id}[/deliveries]`, `PATCH
@@ -317,12 +317,21 @@ outside; these are the rules the code relies on.
 
 - Settings are versions. One trader row per customer and one live follow per trader and copier; inserts skip
   existing rows and status changes save only from the status read.
-- `GET .../copy/volume` reads routing's `GET /v1/internal/copy-volume?app_id=&days=` with this service's
-  token and adds `copied_share_pct`: placed orders over placed plus skipped, one decimal, null when there were
-  none. Without `ROUTING_URL` it answers `503 routing_not_configured`.
 - Delisting a trader stops all its follows in the same transaction. Pausing, stopping and delisting still
   work after copy trading is switched off, so an app can always wind down. The trader's public name stays out
   of the audit trail.
+- Engine exactly-once: the cursor moves only past fills whose legs were all written, and each pass reads
+  `COPY_ENGINE_OVERLAP` back again; `copy_order (app_id, follow_id, leader_fill_ref, leg)` is unique, so a
+  re-read writes nothing. Leg updates are guarded on `status = 'pending'`, so a crashed pass that resumes
+  applies a fill once. Positions, P&L and fees change in the same transaction as the leg.
+- Routing answers: 2xx filled or not, 202 unknown (asked again under the same key until the window ends, then
+  `outcome_unknown`), 409 in flight (wait), 422 `rejected` not filled, other 4xx and 423 refused (skipped with
+  routing's code), 5xx and 429 retried with the same key until the window ends (`venue_unavailable`).
+- Shrinking legs are sized from the follow's own copied position, counting legs still pending, so a close
+  never sells more than the copier holds. Phoenix, spot and prediction fills are skipped
+  (`market_not_supported`) until the wallet records their start position.
+- Open: routing must list this service in `AUTH_TRUSTED_SERVICE_ISSUERS` before copied orders can act on a
+  copier's account; without it every leg is refused and skipped with routing's code.
 
 ### Referrals (`internal/referral`)
 

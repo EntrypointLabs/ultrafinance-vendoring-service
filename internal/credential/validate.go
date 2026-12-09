@@ -45,6 +45,8 @@ const (
 	EventCopyTraderListed       = "copy.trader.listed"
 	EventCopyFollowStarted      = "copy.follow.started"
 	EventCopyFollowStopped      = "copy.follow.stopped"
+	EventCopyOrderPlaced        = "copy.order.placed"
+	EventCopyOrderSkipped       = "copy.order.skipped"
 	EventAppSigningPaused       = "app.signing_paused"
 	EventAppSigningResumed      = "app.signing_resumed"
 	EventAppAccessChanged       = "app.access_changed"
@@ -114,6 +116,8 @@ func EventTypes() []string {
 		EventCopyTraderListed,
 		EventCopyFollowStarted,
 		EventCopyFollowStopped,
+		EventCopyOrderPlaced,
+		EventCopyOrderSkipped,
 		EventAppSigningPaused,
 		EventAppSigningResumed,
 		EventAppAccessChanged,

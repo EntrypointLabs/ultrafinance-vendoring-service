@@ -14,10 +14,10 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
 )
 
-// Register returns the module that adds this package's routes, reading copy volume through the routing client.
-func Register(routing *upstream.Client) httpapi.Module {
+// Register returns the module that adds this package's routes, reading customers' figures from the wallet.
+func Register(wallet *upstream.Client) httpapi.Module {
 	return func(d httpapi.Deps, r httpapi.Routes) {
-		h := &handler{d: d, svc: &service{db: d.DB.DB, routing: routing}}
+		h := &handler{d: d, svc: &service{db: d.DB.DB, wallet: wallet}}
 		g := r.Guards
 		registerConsole(h, r.OrgApp, g)
 		registerAPI(h, r.API, g)
@@ -31,10 +31,11 @@ func registerConsole(h *handler, r gin.IRouter, g *authn.Guards) {
 	r.GET("/copy/settings", h.getSettings)
 	r.GET("/copy/settings/versions", h.listSettingsVersions)
 	r.POST("/copy/settings", g.Role(authn.RoleAdmin), g.MFA(), g.Idempotency(), h.saveSettings)
-	r.GET("/copy/volume", h.getVolume)
 	r.GET("/copy/traders", h.consoleListTraders)
 	r.GET("/copy/traders/:"+traderParam, h.consoleGetTrader)
 	r.GET("/copy/follows", h.consoleListFollows)
+	r.GET("/copy/orders", h.consoleListOrders)
+	r.GET("/copy/stats", h.consoleStats)
 	operator := r.Group("/copy/traders/:"+traderParam, g.Role(authn.RoleOperator))
 	operator.POST("/approve", h.approveTrader)
 	operator.POST("/reject", h.rejectTrader)
@@ -51,6 +52,7 @@ func registerAPI(h *handler, r gin.IRouter, g *authn.Guards) {
 	private := reads.Group("", g.SecretKey())
 	private.GET("/follows", h.apiListFollows)
 	private.GET("/follows/:"+followParam, h.apiGetFollow)
+	private.GET("/orders", h.apiListOrders)
 	writes := r.Group("/copy", g.SecretWrite(apikey.ScopeCopyWrite)...)
 	writes.POST("/traders", h.registerTrader)
 	writes.PATCH("/traders/:"+traderParam, h.updateTrader)
@@ -63,7 +65,6 @@ func registerAPI(h *handler, r gin.IRouter, g *authn.Guards) {
 	settings.GET("", h.keyGetSettings)
 	settings.GET("/versions", h.keyListSettingsVersions)
 	r.POST("/copy/settings", append(g.KeyWrite(apikey.ScopeCopyWrite), h.keySaveSettings)...)
-	r.GET("/copy/volume", append(g.KeyRead(apikey.ScopeCopyRead), h.keyGetVolume)...)
 	decide := r.Group("/copy/traders/:"+traderParam, g.KeyWrite(apikey.ScopeCopyWrite)...)
 	decide.POST("/approve", h.keyApproveTrader)
 	decide.POST("/reject", h.keyRejectTrader)

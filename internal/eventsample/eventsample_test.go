@@ -17,7 +17,7 @@ import (
 )
 
 // notSent lists the catalogue's event types nothing sends yet, so they have no sample.
-var notSent = []string{credential.EventAll, credential.EventCopyTraderListed}
+var notSent = []string{credential.EventAll}
 
 // TestEveryEventTypeHasASampleSource checks each catalogue event is built here, built by the wallet, or sent by nothing yet, and each local sample is a JSON object.
 func TestEveryEventTypeHasASampleSource(t *testing.T) {
@@ -60,7 +60,7 @@ func TestSampleComesFromHereOrTheWallet(t *testing.T) {
 
 	require.Contains(t, src.Testable(), credential.EventDepositCredited)
 	require.Contains(t, src.Testable(), credential.EventCustomerCreated)
-	require.NotContains(t, src.Testable(), credential.EventCopyTraderListed)
+	require.Contains(t, src.Testable(), credential.EventCopyOrderSkipped)
 	offline := New(upstream.New("wallet", "", http.DefaultClient)).Testable()
 	require.NotContains(t, offline, credential.EventDepositCredited)
 	require.Contains(t, offline, credential.EventCustomerCreated)

@@ -24,7 +24,6 @@ const (
 	statusQuery = "status"
 	traderQuery = "copy_trader_id"
 	copierQuery = "copier_customer_id"
-	daysQuery   = "days"
 )
 
 // handler serves the copy trading routes for the console, the API and platform staff.
