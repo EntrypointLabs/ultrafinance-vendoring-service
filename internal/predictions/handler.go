@@ -182,14 +182,14 @@ func (h *handler) markets(c *gin.Context) {
 	h.pass(c, reply, '[')
 }
 
-// ticker passes on routing's ticker for one market of a prediction venue.
-// @Summary Get a prediction market's ticker
-// @Description Passes on routing's GET /v1/{venue}/markets/{symbol}/ticker unchanged: best bid and ask, mark and last price of one outcome market. URL-encode a symbol holding a colon. Any signed-in console user may read. Answers 503 routing_not_configured when this service has no ROUTING_URL, and 502 upstream_error when routing fails.
+// ticker passes on routing's ticker for one market of a prediction, perps or spot venue.
+// @Summary Get a market's ticker
+// @Description Passes on routing's GET /v1/{venue}/markets/{symbol}/ticker unchanged: best bid and ask, mark and last price of one market, on a prediction venue (one outcome market) or a perps or spot venue. URL-encode a symbol holding a colon. Any signed-in console user may read. Answers 503 routing_not_configured when this service has no ROUTING_URL, and 502 upstream_error when routing fails.
 // @Tags predictions
 // @Produce json
 // @Security SessionAuth
-// @Param venue path string true "Prediction venue" Enums(world, jupiter_pm)
-// @Param symbol path string true "Market symbol, for example 0xabc:YES"
+// @Param venue path string true "Venue" Enums(world, jupiter_pm, hyperliquid, phoenix, jupiter)
+// @Param symbol path string true "Market symbol, for example 0xabc:YES or BTC"
 // @Success 200 {object} predictions.RoutingTicker
 // @Failure 400 {object} httperror.Response "Invalid symbol"
 // @Failure 401 {object} httperror.Response "Missing or invalid session"
@@ -200,8 +200,9 @@ func (h *handler) markets(c *gin.Context) {
 // @Failure 503 {object} httperror.Response "Routing or the venue is not configured"
 // @Router /console/v1/routing/v1/{venue}/markets/{symbol}/ticker [get]
 func (h *handler) ticker(c *gin.Context) {
-	venue, ok := h.venue(c)
-	if !ok {
+	venue := c.Param(venueParam)
+	if !isTickerVenue(venue) {
+		h.d.Fail(c, httperror.NotFound("unknown venue"))
 		return
 	}
 	symbol := c.Param(symbolParam)

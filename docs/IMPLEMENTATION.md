@@ -71,7 +71,8 @@ server-side, for the signed-in member's organization and app only.
   routing with this service's service token, using `ROUTING_URL` and `ROUTING_AUDIENCE` (the market sync's
   settings; routing's read routes accept any valid service token). It replies with routing's JSON unchanged,
   after checking it is a JSON list or object, passes `limit`, `cursor` and `X-Next-Cursor` through, and is open
-  to any signed-in console session for the venues in `Venues` only.
+  to any signed-in console session for the venues in `Venues` only; the ticker also serves the perps and spot
+  venues (`hyperliquid`, `phoenix`, `jupiter`), which the console's quickstart reads.
 
 ## Areas
 

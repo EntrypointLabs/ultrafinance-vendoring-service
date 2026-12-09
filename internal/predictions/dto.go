@@ -20,6 +20,14 @@ const (
 	targetVenue         = "prediction_venue"
 )
 
+// tradingVenues are the perps and spot venues whose tickers the console may also read.
+var tradingVenues = []string{"hyperliquid", "phoenix", "jupiter"}
+
+// isTickerVenue reports whether the text names a venue the console may read a ticker from.
+func isTickerVenue(s string) bool {
+	return isVenue(s) || slices.Contains(tradingVenues, s)
+}
+
 // isVenue reports whether the text names a prediction venue the console offers.
 func isVenue(s string) bool {
 	return slices.Contains(Venues, s)

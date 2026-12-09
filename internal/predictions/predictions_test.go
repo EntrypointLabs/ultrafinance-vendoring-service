@@ -220,7 +220,7 @@ func TestRoutingPassThrough(t *testing.T) {
 			require.Equal(t, "abc", r.URL.Query().Get("cursor"))
 			w.Header().Set("X-Next-Cursor", "def")
 			_, _ = w.Write([]byte(markets))
-		case "/v1/jupiter_pm/markets/m2:NO/ticker", "/v1/jupiter_pm/markets/m2%3ANO/ticker":
+		case "/v1/jupiter_pm/markets/m2:NO/ticker", "/v1/jupiter_pm/markets/m2%3ANO/ticker", "/v1/hyperliquid/markets/BTC/ticker":
 			_, _ = w.Write([]byte(ticker))
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -243,6 +243,11 @@ func TestRoutingPassThrough(t *testing.T) {
 	rec = s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/jupiter_pm/markets/m2:NO/ticker", "", "")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, ticker, rec.Body.String())
+
+	rec = s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/hyperliquid/markets/BTC/ticker", "", "")
+	require.Equal(t, http.StatusOK, rec.Code, "a perps venue's ticker is passed on too")
+	require.Equal(t, http.StatusNotFound, s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/hyperliquid/markets", "", "").Code)
+	require.Equal(t, http.StatusNotFound, s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/nowhere/markets/BTC/ticker", "", "").Code)
 
 	rec = s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/world/markets/nope/ticker", "", "")
 	require.Equal(t, http.StatusNotFound, rec.Code)

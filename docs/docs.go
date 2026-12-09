@@ -14852,29 +14852,32 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Passes on routing's GET /v1/{venue}/markets/{symbol}/ticker unchanged: best bid and ask, mark and last price of one outcome market. URL-encode a symbol holding a colon. Any signed-in console user may read. Answers 503 routing_not_configured when this service has no ROUTING_URL, and 502 upstream_error when routing fails.",
+                "description": "Passes on routing's GET /v1/{venue}/markets/{symbol}/ticker unchanged: best bid and ask, mark and last price of one market, on a prediction venue (one outcome market) or a perps or spot venue. URL-encode a symbol holding a colon. Any signed-in console user may read. Answers 503 routing_not_configured when this service has no ROUTING_URL, and 502 upstream_error when routing fails.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "predictions"
                 ],
-                "summary": "Get a prediction market's ticker",
+                "summary": "Get a market's ticker",
                 "parameters": [
                     {
                         "enum": [
                             "world",
-                            "jupiter_pm"
+                            "jupiter_pm",
+                            "hyperliquid",
+                            "phoenix",
+                            "jupiter"
                         ],
                         "type": "string",
-                        "description": "Prediction venue",
+                        "description": "Venue",
                         "name": "venue",
                         "in": "path",
                         "required": true
                     },
                     {
                         "type": "string",
-                        "description": "Market symbol, for example 0xabc:YES",
+                        "description": "Market symbol, for example 0xabc:YES or BTC",
                         "name": "symbol",
                         "in": "path",
                         "required": true

@@ -14075,20 +14075,24 @@ paths:
   /console/v1/routing/v1/{venue}/markets/{symbol}/ticker:
     get:
       description: 'Passes on routing''s GET /v1/{venue}/markets/{symbol}/ticker unchanged:
-        best bid and ask, mark and last price of one outcome market. URL-encode a
-        symbol holding a colon. Any signed-in console user may read. Answers 503 routing_not_configured
+        best bid and ask, mark and last price of one market, on a prediction venue
+        (one outcome market) or a perps or spot venue. URL-encode a symbol holding
+        a colon. Any signed-in console user may read. Answers 503 routing_not_configured
         when this service has no ROUTING_URL, and 502 upstream_error when routing
         fails.'
       parameters:
-      - description: Prediction venue
+      - description: Venue
         enum:
         - world
         - jupiter_pm
+        - hyperliquid
+        - phoenix
+        - jupiter
         in: path
         name: venue
         required: true
         type: string
-      - description: Market symbol, for example 0xabc:YES
+      - description: Market symbol, for example 0xabc:YES or BTC
         in: path
         name: symbol
         required: true
@@ -14130,7 +14134,7 @@ paths:
             $ref: '#/definitions/httperror.Response'
       security:
       - SessionAuth: []
-      summary: Get a prediction market's ticker
+      summary: Get a market's ticker
       tags:
       - predictions
   /console/v1/session/organization:
