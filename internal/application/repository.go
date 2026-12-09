@@ -310,6 +310,32 @@ func (repository) insertTierLimit(ctx context.Context, tx bun.IDB, row *model.Ti
 	return inserted(res, err, "insert tier limit")
 }
 
+// latestTradingPolicy returns the app's trading policy version with the highest number.
+func (repository) latestTradingPolicy(ctx context.Context, db bun.IDB, appID int) (model.AppTradingPolicy, error) {
+	var row model.AppTradingPolicy
+	err := db.NewSelect().Model(&row).
+		Where("app_id = ?", appID).
+		Order("version desc").
+		Limit(1).
+		Scan(ctx)
+	return row, wrap(err, "load latest trading policy")
+}
+
+// insertTradingPolicy adds a trading policy version.
+func (repository) insertTradingPolicy(ctx context.Context, tx bun.IDB, row *model.AppTradingPolicy) error {
+	_, err := tx.NewInsert().Model(row).Exec(ctx)
+	return wrap(err, "insert trading policy")
+}
+
+// venueHasMarket reports whether the catalog holds at least one market of the product on the venue.
+func (repository) venueHasMarket(ctx context.Context, db bun.IDB, venue, product string) (bool, error) {
+	found, err := db.NewSelect().Model((*model.Market)(nil)).
+		Where("venue = ?", venue).
+		Where("product = ?", product).
+		Exists(ctx)
+	return found, wrap(err, "look for a venue market")
+}
+
 // latestTradingFee returns the app's trading fee version with the highest number, in force or not.
 func (repository) latestTradingFee(ctx context.Context, db bun.IDB, appID int) (model.AppTradingFee, error) {
 	var row model.AppTradingFee

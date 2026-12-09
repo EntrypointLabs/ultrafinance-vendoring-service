@@ -101,16 +101,16 @@ func cleanOptional(value *string) *string {
 	return &trimmed
 }
 
-// sameText reports whether two optional texts are both missing or hold the same text.
-func sameText(a, b *string) bool {
+// SameText reports whether two optional texts are both missing or hold the same text.
+func SameText(a, b *string) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
 	return *a == *b
 }
 
-// sameAmount reports whether two optional amounts are both missing or hold the same number.
-func sameAmount(a, b *decimal.Decimal) bool {
+// SameAmount reports whether two optional amounts are both missing or hold the same number.
+func SameAmount(a, b *decimal.Decimal) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
@@ -119,7 +119,7 @@ func sameAmount(a, b *decimal.Decimal) bool {
 
 // sameAgentDetails reports whether two versions of an agent have the same editable details.
 func sameAgentDetails(a, b model.Agent) bool {
-	return a.Name == b.Name && sameText(a.Purpose, b.Purpose) && slices.Equal(a.AllowedTools, b.AllowedTools) && sameAmount(a.SpendLimitUSDDay, b.SpendLimitUSDDay)
+	return a.Name == b.Name && SameText(a.Purpose, b.Purpose) && slices.Equal(a.AllowedTools, b.AllowedTools) && SameAmount(a.SpendLimitUSDDay, b.SpendLimitUSDDay)
 }
 
 // conflict builds the error sent when a row's current state does not allow the change.

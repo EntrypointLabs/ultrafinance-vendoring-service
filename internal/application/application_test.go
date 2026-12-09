@@ -239,6 +239,8 @@ func appRoutes(market model.Market) []route {
 		{http.MethodPost, "/tier-limits/1", map[string]any{"name": "Theirs"}},
 		{http.MethodGet, "/trading-fee/versions", nil},
 		{http.MethodPost, "/trading-fee", map[string]any{"perp_fee_tenth_bps": 10, "spot_fee_tenth_bps": 20}},
+		{http.MethodGet, "/trading-policy", nil},
+		{http.MethodPut, "/trading-policy", map[string]any{"max_leverage": "5"}},
 		{http.MethodGet, "/usage", nil},
 		{http.MethodGet, "/access-grants", nil},
 	}
@@ -476,6 +478,98 @@ func TestTradingFee(t *testing.T) {
 	viaAPI := w.must(t, http.StatusOK, http.MethodGet, "/v1/trading-fee", readKey, "", nil)
 	require.Equal(t, float64(100), viaAPI["spot_fee_tenth_bps"])
 	w.must(t, http.StatusForbidden, http.MethodGet, "/v1/trading-fee", noScope, "", nil)
+}
+
+// TestTradingPolicy saves a policy, checks each validation rule, that the same terms add no version or audit event, who may save, and the API key routes.
+func TestTradingPolicy(t *testing.T) {
+	w := newWorld(t)
+	path := w.appPath + "/trading-policy"
+	admin := w.signIn(t, authn.RoleAdmin, true)
+	adminNoMFA := w.signIn(t, authn.RoleAdmin, false)
+	operator := w.signIn(t, authn.RoleOperator, true)
+	viewer := w.signIn(t, authn.RoleViewer, false)
+	market := addMarket(t, w.db, "listed")
+	saves := func() int {
+		return len(slices.DeleteFunc(trail(t, w.db, audit.ScopeApp, w.app.AppID), func(a string) bool { return a != actionTradingPolicyUpdated }))
+	}
+	versions := func() int {
+		n, err := w.db.NewSelect().Model((*model.AppTradingPolicy)(nil)).Where("app_id = ?", w.app.AppID).Count(context.Background())
+		require.NoError(t, err)
+		return int(n)
+	}
+
+	empty := w.must(t, http.StatusOK, http.MethodGet, path, viewer, "", nil)
+	require.EqualValues(t, 0, empty["version"])
+	require.Nil(t, empty["max_leverage"])
+	require.Equal(t, map[string]any{"crypto": nil, "stocks": nil, "commodities": nil, "forex": nil}, empty["leverage_caps"])
+	require.Equal(t, []any{}, empty["blocked_regions"])
+	require.Equal(t, map[string]any{"perps": nil, "spot": nil}, empty["venue_pins"])
+	require.Nil(t, empty["created_at"])
+	require.Nil(t, empty["changed_by_actor"])
+
+	policy := map[string]any{
+		"max_leverage":    "50",
+		"leverage_caps":   map[string]any{"crypto": "50", "stocks": "10", "commodities": "20", "forex": "25.5"},
+		"blocked_regions": []map[string]any{{"country": "US", "scope": "perps"}, {"country": "IR", "scope": "all"}},
+		"venue_pins":      map[string]any{"perps": market.Venue, "spot": nil},
+	}
+	w.must(t, http.StatusForbidden, http.MethodPut, path, operator, "p0", policy)
+	reply := w.must(t, http.StatusForbidden, http.MethodPut, path, adminNoMFA, "p0", policy)
+	require.Equal(t, authn.CodeMFARequired, reply["error"].(map[string]any)["code"])
+	w.must(t, http.StatusBadRequest, http.MethodPut, path, admin, "", policy)
+	for name, bad := range map[string]map[string]any{
+		"leverage below 1":        {"max_leverage": "0.5"},
+		"leverage above 100":      {"max_leverage": "101"},
+		"leverage two decimals":   {"leverage_caps": map[string]any{"stocks": "2.55"}},
+		"lower case country":      {"blocked_regions": []map[string]any{{"country": "us", "scope": "all"}}},
+		"three letter country":    {"blocked_regions": []map[string]any{{"country": "USA", "scope": "all"}}},
+		"country named twice":     {"blocked_regions": []map[string]any{{"country": "US", "scope": "all"}, {"country": "US", "scope": "perps"}}},
+		"unknown scope":           {"blocked_regions": []map[string]any{{"country": "US", "scope": "spot"}}},
+		"pin without a market":    {"venue_pins": map[string]any{"perps": "nowhere"}},
+		"pin for another product": {"venue_pins": map[string]any{"spot": market.Venue}},
+		"pin that is no venue":    {"venue_pins": map[string]any{"perps": "Not A Venue"}},
+	} {
+		w.must(t, http.StatusUnprocessableEntity, http.MethodPut, path, admin, uuid.NewString(), bad)
+		require.Zero(t, versions(), name)
+	}
+	require.Zero(t, saves())
+
+	first := w.must(t, http.StatusOK, http.MethodPut, path, admin, "p1", policy)
+	require.EqualValues(t, 1, first["version"])
+	require.Equal(t, "50", first["max_leverage"])
+	require.Equal(t, map[string]any{"crypto": "50", "stocks": "10", "commodities": "20", "forex": "25.5"}, first["leverage_caps"])
+	require.Equal(t, []any{map[string]any{"country": "IR", "scope": "all"}, map[string]any{"country": "US", "scope": "perps"}}, first["blocked_regions"])
+	require.Equal(t, map[string]any{"perps": market.Venue, "spot": nil}, first["venue_pins"])
+	require.NotNil(t, first["changed_by"])
+	require.Contains(t, first["changed_by_actor"], "console_user:")
+	require.NotNil(t, first["created_at"])
+	require.Equal(t, first, w.must(t, http.StatusOK, http.MethodPut, path, admin, "p1", policy))
+	again := w.must(t, http.StatusOK, http.MethodPut, path, w.signIn(t, authn.RoleOwner, true), "p2", policy)
+	require.Equal(t, first, again)
+	require.Equal(t, 1, versions())
+	require.Equal(t, 1, saves())
+	require.Equal(t, first, w.must(t, http.StatusOK, http.MethodGet, path, viewer, "", nil))
+
+	second := w.must(t, http.StatusOK, http.MethodPut, path, admin, "p3", map[string]any{"max_leverage": "20"})
+	require.EqualValues(t, 2, second["version"])
+	require.Equal(t, []any{}, second["blocked_regions"])
+	require.Equal(t, 2, saves())
+
+	_, err := w.db.NewUpdate().Model((*model.App)(nil)).Set("status = ?", "live").Where("app_id = ?", w.app.AppID).Exec(context.Background())
+	require.NoError(t, err)
+	server, serverToken := testdb.APIKey(t, w.db, w.app, apikey.KindSecret, "live", nil, apikey.ScopeAppsRead, apikey.ScopeAppsWrite)
+	_, readOnly := testdb.APIKey(t, w.db, w.app, apikey.KindSecret, "live", nil, apikey.ScopeAppsRead)
+	_, noScope := testdb.APIKey(t, w.db, w.app, apikey.KindSecret, "live", nil, apikey.ScopeReferralRead)
+	require.EqualValues(t, 2, w.must(t, http.StatusOK, http.MethodGet, "/v1/trading-policy", readOnly, "", nil)["version"])
+	w.must(t, http.StatusForbidden, http.MethodGet, "/v1/trading-policy", noScope, "", nil)
+	w.must(t, http.StatusForbidden, http.MethodPut, "/v1/trading-policy", readOnly, "k0", policy)
+	w.must(t, http.StatusBadRequest, http.MethodPut, "/v1/trading-policy", serverToken, "", policy)
+	third := w.must(t, http.StatusOK, http.MethodPut, "/v1/trading-policy", serverToken, "k1", policy)
+	require.EqualValues(t, 3, third["version"])
+	require.Nil(t, third["changed_by"])
+	require.Equal(t, "api_key:"+server.ID.String(), third["changed_by_actor"])
+	require.Equal(t, third, w.must(t, http.StatusOK, http.MethodPut, "/v1/trading-policy", serverToken, "k2", policy))
+	require.Equal(t, 3, saves())
 }
 
 // TestSettingsWithAPIKey checks a live secret server key reads and changes the app's settings with a retry key and is recorded as the actor, while agent, publishable and test keys and keys without the scope are refused.

@@ -1,5 +1,5 @@
 // Lists every route for apps and what an app offers: signing pause and resume, trusted networks and websites, capabilities,
-// products, markets, tier limits, the trading fee, usage and staff access grants. The everyday ones are also open to API keys:
+// products, markets, tier limits, the trading fee, the trading policy, usage and staff access grants. The everyday ones are also open to API keys:
 // reads to a secret key with the scope, changes to a live secret server key with the scope and a retry key. Fees and limits use apps:*.
 
 package application
@@ -41,6 +41,8 @@ func Register(d httpapi.Deps, r httpapi.Routes) {
 	r.OrgApp.GET("/trading-fee", h.getTradingFee)
 	r.OrgApp.GET("/trading-fee/versions", h.listTradingFeeVersions)
 	r.OrgApp.POST("/trading-fee", admin, g.MFA(), g.Idempotency(), h.saveTradingFee)
+	r.OrgApp.GET("/trading-policy", h.getTradingPolicy)
+	r.OrgApp.PUT("/trading-policy", admin, g.MFA(), g.Idempotency(), h.saveTradingPolicy)
 
 	r.OrgApp.GET("/usage", h.listUsage)
 	r.OrgApp.GET("/access-grants", h.listAccessGrants)
@@ -59,6 +61,7 @@ func registerAPI(h *handler, r httpapi.Routes) {
 	appsRead.GET("/tier-limits/:tier/versions", h.keyListTierVersions)
 	appsRead.GET("/trading-fee", h.apiGetTradingFee)
 	appsRead.GET("/trading-fee/versions", h.keyListTradingFeeVersions)
+	appsRead.GET("/trading-policy", h.keyGetTradingPolicy)
 	appsRead.GET("/usage", h.keyListUsage)
 	r.API.GET("/access-grants", append(g.KeyRead(apikey.ScopeAuditRead), h.keyListAccessGrants)...)
 	appsWrite := r.API.Group("", g.KeyWrite(apikey.ScopeAppsWrite)...)
@@ -67,6 +70,7 @@ func registerAPI(h *handler, r httpapi.Routes) {
 	appsWrite.PUT("/products/:product", h.keySetProduct)
 	appsWrite.POST("/tier-limits/:tier", h.keySaveTierLimit)
 	appsWrite.POST("/trading-fee", h.keySaveTradingFee)
+	appsWrite.PUT("/trading-policy", h.keySaveTradingPolicy)
 	marketsRead := r.API.Group("/markets", g.KeyRead(apikey.ScopeMarketsRead)...)
 	marketsRead.GET("", h.keyListMarkets)
 	marketsRead.GET("/catalog", h.keyListCatalog)

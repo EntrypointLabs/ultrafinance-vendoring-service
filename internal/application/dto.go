@@ -26,23 +26,25 @@ const (
 
 // These are the audit actions, audit target kinds and queue topics this package writes.
 const (
-	actionAppCreated      = "app.created"
-	actionAppUpdated      = "app.updated"
-	actionSigningPaused   = "app.signing_paused"
-	actionSigningResumed  = "app.signing_resumed"
-	actionProductEnabled  = "app.product_enabled"
-	actionProductDisabled = "app.product_disabled"
-	actionMarketUpdated   = "app.market_updated"
-	actionTierLimitSaved  = "app.tier_limit_saved"
-	actionAccessChanged   = "app.access_changed"
-	actionTradingFeeSaved = "app.trading_fee_saved"
+	actionAppCreated           = "app.created"
+	actionAppUpdated           = "app.updated"
+	actionSigningPaused        = "app.signing_paused"
+	actionSigningResumed       = "app.signing_resumed"
+	actionProductEnabled       = "app.product_enabled"
+	actionProductDisabled      = "app.product_disabled"
+	actionMarketUpdated        = "app.market_updated"
+	actionTierLimitSaved       = "app.tier_limit_saved"
+	actionAccessChanged        = "app.access_changed"
+	actionTradingFeeSaved      = "app.trading_fee_saved"
+	actionTradingPolicyUpdated = "trading_policy.updated"
 
-	targetApp        = "app"
-	targetCapability = "app_capability"
-	targetProduct    = "app_product"
-	targetMarket     = "app_market"
-	targetTierLimit  = "tier_limit"
-	targetTradingFee = "app_trading_fee"
+	targetApp           = "app"
+	targetCapability    = "app_capability"
+	targetProduct       = "app_product"
+	targetMarket        = "app_market"
+	targetTierLimit     = "tier_limit"
+	targetTradingFee    = "app_trading_fee"
+	targetTradingPolicy = "app_trading_policy"
 )
 
 // caller is whoever makes a change, as the audit trail and the rows record them; userID is nil for an API key.
@@ -106,6 +108,74 @@ type tradingFeeRequest struct {
 	PerpFeeTenthBps *int       `json:"perp_fee_tenth_bps" binding:"required,min=0,max=100"`
 	SpotFeeTenthBps *int       `json:"spot_fee_tenth_bps" binding:"required,min=0,max=1000"`
 	EffectiveAt     *time.Time `json:"effective_at"`
+}
+
+// leverageCaps are the highest leverage per asset class; a class left out or null has no cap of its own.
+type leverageCaps struct {
+	Crypto      *decimal.Decimal `json:"crypto" swaggertype:"string" example:"50"`
+	Stocks      *decimal.Decimal `json:"stocks" swaggertype:"string" example:"10"`
+	Commodities *decimal.Decimal `json:"commodities" swaggertype:"string" example:"20"`
+	Forex       *decimal.Decimal `json:"forex" swaggertype:"string" example:"25"`
+}
+
+// blockedRegion is one country whose customers may not trade at all (scope all) or may not open perps orders (scope perps).
+type blockedRegion struct {
+	Country string `json:"country" example:"US"`
+	Scope   string `json:"scope" enums:"all,perps" example:"perps"`
+}
+
+// venuePins name the one venue each product's orders must go to; null means any venue.
+type venuePins struct {
+	Perps *string `json:"perps" example:"phoenix"`
+	Spot  *string `json:"spot" example:"jupiter"`
+}
+
+// tradingPolicyRequest is the body for saving the app's whole trading policy; anything left out or null is not limited.
+type tradingPolicyRequest struct {
+	MaxLeverage    *decimal.Decimal `json:"max_leverage" swaggertype:"string" example:"50"`
+	LeverageCaps   leverageCaps     `json:"leverage_caps"`
+	BlockedRegions []blockedRegion  `json:"blocked_regions" binding:"max=500"`
+	VenuePins      venuePins        `json:"venue_pins"`
+}
+
+// tradingPolicyResponse is the app's trading policy in force; version 0 with nothing set means none was ever saved.
+type tradingPolicyResponse struct {
+	Version        int              `json:"version"`
+	MaxLeverage    *decimal.Decimal `json:"max_leverage" swaggertype:"string" example:"50"`
+	LeverageCaps   leverageCaps     `json:"leverage_caps"`
+	BlockedRegions []blockedRegion  `json:"blocked_regions"`
+	VenuePins      venuePins        `json:"venue_pins"`
+	ChangedBy      *uuid.UUID       `json:"changed_by"`
+	ChangedByActor *string          `json:"changed_by_actor" example:"console_user:0198c1de-0000-7000-8000-000000000001"`
+	CreatedAt      *time.Time       `json:"created_at"`
+}
+
+// newTradingPolicyResponse turns a trading policy row into its reply shape: countries blocked from everything first, then those blocked from perps.
+func newTradingPolicyResponse(p model.AppTradingPolicy) tradingPolicyResponse {
+	regions := make([]blockedRegion, 0, len(p.BlockedCountries)+len(p.BlockedPerpsCountries))
+	for _, country := range p.BlockedCountries {
+		regions = append(regions, blockedRegion{Country: country, Scope: scopeAll})
+	}
+	for _, country := range p.BlockedPerpsCountries {
+		regions = append(regions, blockedRegion{Country: country, Scope: scopePerps})
+	}
+	out := tradingPolicyResponse{
+		Version:     p.Version,
+		MaxLeverage: p.MaxLeverage,
+		LeverageCaps: leverageCaps{
+			Crypto:      p.MaxLeverageCrypto,
+			Stocks:      p.MaxLeverageStocks,
+			Commodities: p.MaxLeverageCommodities,
+			Forex:       p.MaxLeverageForex,
+		},
+		BlockedRegions: regions,
+		VenuePins:      venuePins{Perps: p.PinnedPerpsVenue, Spot: p.PinnedSpotVenue},
+		ChangedBy:      p.ChangedBy,
+	}
+	if p.Version > 0 {
+		out.ChangedByActor, out.CreatedAt = &p.ChangedByActor, &p.CreatedAt
+	}
+	return out
 }
 
 // marketFilter holds the optional filters for the market catalog.

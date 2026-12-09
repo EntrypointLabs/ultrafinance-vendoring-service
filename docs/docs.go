@@ -12367,6 +12367,177 @@ const docTemplate = `{
                 }
             }
         },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/trading-policy": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Returns the app's trading policy: the leverage cap for every market and per asset class (crypto, stocks, commodities, forex), blocked countries (scope all: the customer cannot be created or open any order; scope perps: no perps orders) and the venue each product is pinned to. Null means no limit or no pin. Always answers 200: an app that never saved one gets version 0 with nothing set. Any member may read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "trading policy"
+                ],
+                "summary": "Get the trading policy",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/application.tradingPolicyResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Saves the whole trading policy as a new immutable version that applies at once; anything left out or null is not limited. Leverage caps are 1 to 100 with at most one decimal. Each blocked country is a two-letter upper case code named once, with scope all or perps. A pinned venue must list at least one market of that product. Saving the terms already in place returns that version and adds nothing. Audited as trading_policy.updated with before and after. Needs the admin role, a recent second factor check and an Idempotency-Key.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "trading policy"
+                ],
+                "summary": "Save the trading policy",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Replay key, at most 255 bytes",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The whole policy",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/application.tradingPolicyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The policy in force after the save",
+                        "schema": {
+                            "$ref": "#/definitions/application.tradingPolicyResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid body or missing Idempotency-Key",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Not an admin or owner, or a recent second factor check is required",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "The app is closed, or the Idempotency-Key is still running",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "A cap, country, scope or pinned venue is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/console/v1/organizations/{org_id}/apps/{app_id}/treasury": {
             "get": {
                 "security": [
@@ -21891,6 +22062,141 @@ const docTemplate = `{
                 }
             }
         },
+        "/v1/trading-policy": {
+            "get": {
+                "security": [
+                    {
+                        "APIKeyAuth": []
+                    }
+                ],
+                "description": "Returns the app's trading policy: leverage caps, blocked countries and pinned venues. Always answers 200: an app that never saved one gets version 0 with nothing set. With an API key it needs a secret key with the apps:read scope.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "trading policy"
+                ],
+                "summary": "Get the trading policy",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/application.tradingPolicyResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Not a secret key, or the key lacks the apps:read scope",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "APIKeyAuth": []
+                    }
+                ],
+                "description": "Saves the whole trading policy as a new immutable version that applies at once; anything left out or null is not limited. Saving the terms already in place returns that version and adds nothing. Audited as trading_policy.updated. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "trading policy"
+                ],
+                "summary": "Save the trading policy",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Replay key, at most 255 bytes",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The whole policy",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/application.tradingPolicyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The policy in force after the save",
+                        "schema": {
+                            "$ref": "#/definitions/application.tradingPolicyResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid body or missing Idempotency-Key",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Not a live secret server key, or the key lacks the apps:write scope",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "The app is closed, or the Idempotency-Key is still running",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "A cap, country, scope or pinned venue is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/v1/usage": {
             "get": {
                 "security": [
@@ -22836,6 +23142,23 @@ const docTemplate = `{
                 }
             }
         },
+        "application.blockedRegion": {
+            "type": "object",
+            "properties": {
+                "country": {
+                    "type": "string",
+                    "example": "US"
+                },
+                "scope": {
+                    "type": "string",
+                    "enum": [
+                        "all",
+                        "perps"
+                    ],
+                    "example": "perps"
+                }
+            }
+        },
         "application.capabilityResponse": {
             "type": "object",
             "properties": {
@@ -22910,6 +23233,27 @@ const docTemplate = `{
                 "slug": {
                     "type": "string",
                     "maxLength": 40
+                }
+            }
+        },
+        "application.leverageCaps": {
+            "type": "object",
+            "properties": {
+                "commodities": {
+                    "type": "string",
+                    "example": "20"
+                },
+                "crypto": {
+                    "type": "string",
+                    "example": "50"
+                },
+                "forex": {
+                    "type": "string",
+                    "example": "25"
+                },
+                "stocks": {
+                    "type": "string",
+                    "example": "10"
                 }
             }
         },
@@ -23155,6 +23499,62 @@ const docTemplate = `{
                 }
             }
         },
+        "application.tradingPolicyRequest": {
+            "type": "object",
+            "properties": {
+                "blocked_regions": {
+                    "type": "array",
+                    "maxItems": 500,
+                    "items": {
+                        "$ref": "#/definitions/application.blockedRegion"
+                    }
+                },
+                "leverage_caps": {
+                    "$ref": "#/definitions/application.leverageCaps"
+                },
+                "max_leverage": {
+                    "type": "string",
+                    "example": "50"
+                },
+                "venue_pins": {
+                    "$ref": "#/definitions/application.venuePins"
+                }
+            }
+        },
+        "application.tradingPolicyResponse": {
+            "type": "object",
+            "properties": {
+                "blocked_regions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/application.blockedRegion"
+                    }
+                },
+                "changed_by": {
+                    "type": "string"
+                },
+                "changed_by_actor": {
+                    "type": "string",
+                    "example": "console_user:0198c1de-0000-7000-8000-000000000001"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "leverage_caps": {
+                    "$ref": "#/definitions/application.leverageCaps"
+                },
+                "max_leverage": {
+                    "type": "string",
+                    "example": "50"
+                },
+                "venue_pins": {
+                    "$ref": "#/definitions/application.venuePins"
+                },
+                "version": {
+                    "type": "integer"
+                }
+            }
+        },
         "application.updateAppRequest": {
             "type": "object",
             "required": [
@@ -23184,6 +23584,19 @@ const docTemplate = `{
                 },
                 "updated_at": {
                     "type": "string"
+                }
+            }
+        },
+        "application.venuePins": {
+            "type": "object",
+            "properties": {
+                "perps": {
+                    "type": "string",
+                    "example": "phoenix"
+                },
+                "spot": {
+                    "type": "string",
+                    "example": "jupiter"
                 }
             }
         },
