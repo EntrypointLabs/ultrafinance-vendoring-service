@@ -13632,7 +13632,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Returns the organization's live seats, newest first, each with the email and name of its holder. Any member may call it.",
+                "description": "Returns the organization's live seats, newest first, each with the email and name of its holder, whether they have a second factor (two_factor: a live passkey or a confirmed authenticator app) and when they last used the console (last_active_at, null when never). Any member may call it.",
                 "produces": [
                     "application/json"
                 ],
@@ -24691,6 +24691,9 @@ const docTemplate = `{
                 "ip": {
                     "type": "string"
                 },
+                "last_seen_at": {
+                    "type": "string"
+                },
                 "mfa_satisfied_at": {
                     "type": "string"
                 },
@@ -25832,6 +25835,9 @@ const docTemplate = `{
                 "invited_by": {
                     "type": "string"
                 },
+                "last_active_at": {
+                    "type": "string"
+                },
                 "removed_at": {
                     "type": "string"
                 },
@@ -25840,6 +25846,9 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "string"
+                },
+                "two_factor": {
+                    "type": "boolean"
                 },
                 "updated_at": {
                     "type": "string"

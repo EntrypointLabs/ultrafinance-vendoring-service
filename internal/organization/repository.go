@@ -185,6 +185,35 @@ func consoleUsersByIDs(ctx context.Context, db bun.IDB, ids []uuid.UUID) ([]mode
 	return users, store.Wrap(err)
 }
 
+// userLastSeen is when any session of one console user was last used.
+type userLastSeen struct {
+	ConsoleUserID uuid.UUID  `bun:"console_user_id"`
+	LastSeenAt    *time.Time `bun:"last_seen_at"`
+}
+
+// lastSeenByUser returns when each of the given console users last used any of their sessions; a user who never did is left out.
+func lastSeenByUser(ctx context.Context, db bun.IDB, ids []uuid.UUID) (map[uuid.UUID]*time.Time, error) {
+	out := make(map[uuid.UUID]*time.Time, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []userLastSeen
+	err := db.NewSelect().Model((*model.ConsoleSession)(nil)).
+		Column("console_user_id").
+		ColumnExpr("max(last_seen_at) as last_seen_at").
+		Where("console_user_id in (?)", bun.List(ids)).
+		Where("last_seen_at is not null").
+		Group("console_user_id").
+		Scan(ctx, &rows)
+	if err != nil {
+		return nil, store.Wrap(err)
+	}
+	for _, row := range rows {
+		out[row.ConsoleUserID] = row.LastSeenAt
+	}
+	return out, nil
+}
+
 // consoleUserByEmail reads the console user with the given lowercase email.
 func consoleUserByEmail(ctx context.Context, db bun.IDB, email string) (model.ConsoleUser, error) {
 	var user model.ConsoleUser

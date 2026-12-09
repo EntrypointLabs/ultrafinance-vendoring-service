@@ -91,26 +91,40 @@ func (g *Guards) MFAOrFirstFactor() gin.HandlerFunc {
 
 // HasSecondFactor reports whether a console user has a live passkey or a confirmed authenticator app.
 func HasSecondFactor(ctx context.Context, db bun.IDB, userID uuid.UUID) (bool, error) {
-	hasPasskey, err := db.NewSelect().Model((*model.ConsolePasskey)(nil)).
-		Where("console_user_id = ?", userID).
+	with, err := UsersWithSecondFactor(ctx, db, []uuid.UUID{userID})
+	return with[userID], err
+}
+
+// UsersWithSecondFactor returns which of the given console users have a live passkey or a confirmed authenticator app.
+func UsersWithSecondFactor(ctx context.Context, db bun.IDB, userIDs []uuid.UUID) (map[uuid.UUID]bool, error) {
+	with := make(map[uuid.UUID]bool, len(userIDs))
+	if len(userIDs) == 0 {
+		return with, nil
+	}
+	var passkeyUsers []uuid.UUID
+	err := db.NewSelect().Model((*model.ConsolePasskey)(nil)).
+		ColumnExpr("distinct console_user_id").
+		Where("console_user_id in (?)", bun.List(userIDs)).
 		Where("revoked_at is null").
-		Exists(ctx)
+		Scan(ctx, &passkeyUsers)
 	if err != nil {
-		return false, fmt.Errorf("authn: look for a passkey: %w", err)
+		return nil, fmt.Errorf("authn: look for passkeys: %w", err)
 	}
-	if hasPasskey {
-		return true, nil
-	}
-	hasApp, err := db.NewSelect().Model((*model.ConsoleMFA)(nil)).
-		Where("console_user_id = ?", userID).
+	var appUsers []uuid.UUID
+	err = db.NewSelect().Model((*model.ConsoleMFA)(nil)).
+		ColumnExpr("distinct console_user_id").
+		Where("console_user_id in (?)", bun.List(userIDs)).
 		Where("kind = ?", FactorTOTP).
 		Where("confirmed_at is not null").
 		Where("revoked_at is null").
-		Exists(ctx)
+		Scan(ctx, &appUsers)
 	if err != nil {
-		return false, fmt.Errorf("authn: look for an authenticator app: %w", err)
+		return nil, fmt.Errorf("authn: look for authenticator apps: %w", err)
 	}
-	return hasApp, nil
+	for _, id := range slices.Concat(passkeyUsers, appUsers) {
+		with[id] = true
+	}
+	return with, nil
 }
 
 // mfaFresh reports whether the session passed a second factor check within the configured window.

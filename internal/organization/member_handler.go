@@ -17,7 +17,7 @@ const memberParam = "member_id"
 
 // listMembers lists the live seats of the organization named in the URL.
 // @Summary List members
-// @Description Returns the organization's live seats, newest first, each with the email and name of its holder. Any member may call it.
+// @Description Returns the organization's live seats, newest first, each with the email and name of its holder, whether they have a second factor (two_factor: a live passkey or a confirmed authenticator app) and when they last used the console (last_active_at, null when never). Any member may call it.
 // @Tags members
 // @Produce json
 // @Security SessionAuth

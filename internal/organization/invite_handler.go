@@ -215,14 +215,19 @@ func (h *handler) listMyInvites(c *gin.Context) {
 }
 
 // joined replies with the organization a person joined and their seat, or with the error that stopped it.
-func (h *handler) joined(c *gin.Context, user model.ConsoleUser, joined Membership, err error) {
+func (h *handler) joined(c *gin.Context, joined Membership, err error) {
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	member, err := h.svc.MemberOf(c.Request.Context(), joined.Seat)
 	if err != nil {
 		h.d.Fail(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, AcceptInviteResponse{
 		Organization: newMembershipResponse(joined),
-		Member:       newMemberResponse(Member{Seat: joined.Seat, User: user}),
+		Member:       newMemberResponse(member),
 	})
 }
 
@@ -254,7 +259,7 @@ func (h *handler) acceptInvite(c *gin.Context) {
 		return
 	}
 	joined, err := h.svc.AcceptInvite(c.Request.Context(), console.User, authn.Actor(c), req.Token)
-	h.joined(c, console.User, joined, err)
+	h.joined(c, joined, err)
 }
 
 // acceptInviteByID gives the signed-in user the seat of one of the invites listed for their email.
@@ -283,7 +288,7 @@ func (h *handler) acceptInviteByID(c *gin.Context) {
 		return
 	}
 	joined, err := h.svc.AcceptInviteByID(c.Request.Context(), console.User, authn.Actor(c), id)
-	h.joined(c, console.User, joined, err)
+	h.joined(c, joined, err)
 }
 
 // declineInvite lets the signed-in person turn down one of the invites listed for their email.

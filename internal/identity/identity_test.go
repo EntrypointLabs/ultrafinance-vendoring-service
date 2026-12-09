@@ -781,6 +781,7 @@ func TestSessionsAndPin(t *testing.T) {
 	require.Len(t, list.Items, 1)
 	require.True(t, list.Items[0].Current)
 	require.Equal(t, mine.PublicID, *list.Items[0].OrganizationID)
+	require.NotNil(t, list.Items[0].LastSeenAt, "the session in use shows when it was last used")
 	require.NotEmpty(t, list.Next)
 	require.Equal(t, http.StatusOK, w.do(t, "GET /sessions", stranger.Token, nil, &list))
 	require.Len(t, list.Items, 1)

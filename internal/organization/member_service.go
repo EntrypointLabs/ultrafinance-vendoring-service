@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
@@ -29,10 +30,12 @@ const (
 // msgMemberNotFound is the reply for a seat that does not exist in the caller's organization.
 const msgMemberNotFound = "member not found"
 
-// Member is a seat together with the console user who holds it.
+// Member is a seat together with the console user who holds it, whether that person has a second factor and when any of their sessions was last used.
 type Member struct {
-	Seat model.OrgMember
-	User model.ConsoleUser
+	Seat         model.OrgMember
+	User         model.ConsoleUser
+	TwoFactor    bool
+	LastActiveAt *time.Time
 }
 
 // roleSnapshot is the role of a seat as written to the audit trail.
@@ -65,7 +68,7 @@ func mayManage(acting, target model.OrgMember, newRole string) error {
 	return nil
 }
 
-// withUsers pairs each seat with the console user who holds it, using one query for all of them.
+// withUsers pairs each seat with the console user who holds it, their second factor state and when they were last active, using one query of each kind for all of them.
 func withUsers(ctx context.Context, db bun.IDB, seats []model.OrgMember) ([]Member, error) {
 	ids := make([]uuid.UUID, 0, len(seats))
 	for _, seat := range seats {
@@ -79,9 +82,18 @@ func withUsers(ctx context.Context, db bun.IDB, seats []model.OrgMember) ([]Memb
 	for _, user := range users {
 		byID[user.ID] = user
 	}
+	twoFactor, err := authn.UsersWithSecondFactor(ctx, db, ids)
+	if err != nil {
+		return nil, fmt.Errorf("organization: reading members' second factors: %w", err)
+	}
+	lastActive, err := lastSeenByUser(ctx, db, ids)
+	if err != nil {
+		return nil, fmt.Errorf("organization: reading members' last sessions: %w", err)
+	}
 	out := make([]Member, 0, len(seats))
 	for _, seat := range seats {
-		out = append(out, Member{Seat: seat, User: byID[seat.ConsoleUserID]})
+		id := seat.ConsoleUserID
+		out = append(out, Member{Seat: seat, User: byID[id], TwoFactor: twoFactor[id], LastActiveAt: lastActive[id]})
 	}
 	return out, nil
 }
@@ -93,6 +105,11 @@ func withUser(ctx context.Context, db bun.IDB, seat model.OrgMember) (Member, er
 		return Member{}, err
 	}
 	return members[0], nil
+}
+
+// MemberOf pairs a seat with its holder, their second factor state and when they were last active.
+func (s *Service) MemberOf(ctx context.Context, seat model.OrgMember) (Member, error) {
+	return withUser(ctx, s.db, seat)
 }
 
 // lockSeats holds the organization so seat changes run one at a time, then reads the caller's current seat and the target seat.

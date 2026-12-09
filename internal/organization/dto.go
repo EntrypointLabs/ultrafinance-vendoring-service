@@ -112,18 +112,20 @@ type OrganizationResponse struct {
 	UpdatedAt             time.Time `json:"updated_at"`
 }
 
-// MemberResponse is one seat in an organization with the email and name of the person holding it.
+// MemberResponse is one seat in an organization with the email and name of the person holding it, whether they have a passkey or authenticator app, and when they last used the console.
 type MemberResponse struct {
-	ID        uuid.UUID  `json:"id"`
-	UserID    uuid.UUID  `json:"user_id"`
-	Email     string     `json:"email"`
-	FullName  string     `json:"full_name"`
-	Role      string     `json:"role"`
-	Status    string     `json:"status"`
-	InvitedBy *uuid.UUID `json:"invited_by,omitempty"`
-	RemovedAt *time.Time `json:"removed_at,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	ID           uuid.UUID  `json:"id"`
+	UserID       uuid.UUID  `json:"user_id"`
+	Email        string     `json:"email"`
+	FullName     string     `json:"full_name"`
+	Role         string     `json:"role"`
+	Status       string     `json:"status"`
+	TwoFactor    bool       `json:"two_factor"`
+	LastActiveAt *time.Time `json:"last_active_at"`
+	InvitedBy    *uuid.UUID `json:"invited_by,omitempty"`
+	RemovedAt    *time.Time `json:"removed_at,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 // InviteResponse is an invite as shown to the organization, without its token.
@@ -247,16 +249,18 @@ func newMembershipResponse(m Membership) OrganizationResponse {
 // newMemberResponse shapes a seat and its holder for a reply.
 func newMemberResponse(m Member) MemberResponse {
 	return MemberResponse{
-		ID:        m.Seat.ID,
-		UserID:    m.Seat.ConsoleUserID,
-		Email:     m.User.Email,
-		FullName:  m.User.FullName,
-		Role:      m.Seat.Role,
-		Status:    m.Seat.Status,
-		InvitedBy: m.Seat.InvitedBy,
-		RemovedAt: m.Seat.RemovedAt,
-		CreatedAt: m.Seat.CreatedAt,
-		UpdatedAt: m.Seat.UpdatedAt,
+		ID:           m.Seat.ID,
+		UserID:       m.Seat.ConsoleUserID,
+		Email:        m.User.Email,
+		FullName:     m.User.FullName,
+		Role:         m.Seat.Role,
+		Status:       m.Seat.Status,
+		TwoFactor:    m.TwoFactor,
+		LastActiveAt: m.LastActiveAt,
+		InvitedBy:    m.Seat.InvitedBy,
+		RemovedAt:    m.Seat.RemovedAt,
+		CreatedAt:    m.Seat.CreatedAt,
+		UpdatedAt:    m.Seat.UpdatedAt,
 	}
 }
 

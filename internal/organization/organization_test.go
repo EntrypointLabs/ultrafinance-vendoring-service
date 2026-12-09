@@ -431,6 +431,27 @@ func TestMemberLifecycle(t *testing.T) {
 	require.Equal(t, []string{actionMemberRoleChanged, actionMemberRoleChanged, actionMemberRemoved, actionMemberLeft}, s.actions(t, org))
 }
 
+// TestMembersShowSecondFactorAndLastActive checks the member list says who has a live passkey and when each person last used a session.
+func TestMembersShowSecondFactorAndLastActive(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	org := testdb.Organization(t, s.db)
+	owner, viewer := s.seat(t, org, authn.RoleOwner), s.seat(t, org, authn.RoleViewer)
+	passkey := model.ConsolePasskey{ConsoleUserID: owner.user.ID, CredentialID: []byte(uuid.NewString()), PublicKey: []byte("key"), Label: "laptop"}
+	_, err := s.db.NewInsert().Model(&passkey).Exec(context.Background())
+	require.NoError(t, err)
+
+	members := decode[httpapi.List[MemberResponse]](t, s.do(t, http.MethodGet, orgPath(org, "/members"), owner.token, nil), http.StatusOK)
+	byUser := map[uuid.UUID]MemberResponse{}
+	for _, m := range members.Items {
+		byUser[m.UserID] = m
+	}
+	require.True(t, byUser[owner.user.ID].TwoFactor, "a live passkey is a second factor")
+	require.NotNil(t, byUser[owner.user.ID].LastActiveAt, "the request itself marks the owner's session as used")
+	require.False(t, byUser[viewer.user.ID].TwoFactor)
+	require.Nil(t, byUser[viewer.user.ID].LastActiveAt, "a person who never used a session has no last active time")
+}
+
 // TestOwnersDemotingEachOtherKeepOneOwner checks that two owners acting at the same moment cannot leave the organization ownerless.
 func TestOwnersDemotingEachOtherKeepOneOwner(t *testing.T) {
 	t.Parallel()

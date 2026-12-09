@@ -107,6 +107,7 @@ type SessionView struct {
 	IP             *string    `json:"ip"`
 	UserAgent      *string    `json:"user_agent"`
 	MFASatisfiedAt *time.Time `json:"mfa_satisfied_at"`
+	LastSeenAt     *time.Time `json:"last_seen_at"`
 	ExpiresAt      time.Time  `json:"expires_at"`
 	CreatedAt      time.Time  `json:"created_at"`
 	Current        bool       `json:"current"`
@@ -191,6 +192,7 @@ func newSessionView(s model.ConsoleSession, pinned *uuid.UUID, current uuid.UUID
 		IP:             s.IP,
 		UserAgent:      s.UserAgent,
 		MFASatisfiedAt: s.MFASatisfiedAt,
+		LastSeenAt:     s.LastSeenAt,
 		ExpiresAt:      s.ExpiresAt,
 		CreatedAt:      s.CreatedAt,
 		Current:        s.ID == current,
