@@ -39,6 +39,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
 	"github.com/EntrypointLabs/ultrafinance-kit/counter"
 	"github.com/EntrypointLabs/ultrafinance-kit/email"
+	"github.com/EntrypointLabs/ultrafinance-kit/filestore"
 	"github.com/EntrypointLabs/ultrafinance-kit/idempotency"
 	"github.com/EntrypointLabs/ultrafinance-kit/logger"
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
@@ -53,6 +54,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/apilog"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/application"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/businesscheck"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/config"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/copytrading"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/credential"
@@ -167,6 +169,7 @@ func modules(sync *marketsync.Syncer, policy *marketpolicy.Worker, up upstreams,
 	return []httpapi.Module{
 		identity.Register,
 		organization.Register,
+		businesscheck.Register,
 		application.Register,
 		application.RegisterClose(up.walletRead),
 		credential.Register(up.routing, eventsample.New(up.walletRead)),
@@ -441,6 +444,11 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, log *zap.Log
 	copier := newCopyEngine(cfg, db, tokens, log)
 	signIn := oauth.NewService(db.DB, sealer, credential.NewService(db.DB, sealer, cfg.Secrets.WebhookSecretGrace), cfg.MCP, log)
 	deps := httpapi.Deps{DB: db, Log: log, Sealer: sealer, Cfg: cfg, Errors: httpapi.NewErrorMapper(), IDP: provider, APIHooks: []gin.HandlerFunc{recorder.Middleware()}, Degraded: []func(context.Context) bool{syncer.Degraded, policy.Degraded}, MCPTokens: signIn}
+	if cfg.Documents.Enabled() {
+		if deps.Documents, err = filestore.NewS3PrivateStore(ctx, cfg.Documents.Kit()); err != nil {
+			return fmt.Errorf("documents store: %w", err)
+		}
+	}
 	if tokens != nil {
 		deps.JWKS = tokens.JWKSHandler()
 	}

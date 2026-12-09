@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/businesscheck"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/credential"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 )
@@ -43,7 +44,12 @@ const (
 	targetProduct      = "app_product"
 	targetMarket       = "market"
 	targetGrant        = "platform_access_grant"
+	targetCheck        = "business_check"
+	targetDocument     = "business_check_document"
 )
+
+// reasonCheckApproved is the reason written when an approved business check activates its organization.
+const reasonCheckApproved = "business check approved"
 
 // These are the messages queued for an app when staff change it.
 const (
@@ -91,6 +97,24 @@ type OrgKYBRequest struct {
 	KYBStatus  string  `json:"kyb_status" binding:"required,oneof=not_started in_review approved rejected"`
 	KYBCaseRef *string `json:"kyb_case_ref" binding:"omitempty,min=1,max=200"`
 	Reason     string  `json:"reason" binding:"max=1000"`
+}
+
+// RequestDocumentsRequest is the body for asking a business for more documents: what is needed, in words the business reads, and optionally the day to upload by (YYYY-MM-DD).
+type RequestDocumentsRequest struct {
+	Needed   string `json:"needed" binding:"required,max=1000"`
+	UploadBy string `json:"upload_by" binding:"omitempty,datetime=2006-01-02" example:"2026-12-31"`
+}
+
+// CheckView is an organization's business check as shown to staff, with the organization it belongs to.
+type CheckView struct {
+	Organization OrgView `json:"organization"`
+	businesscheck.Response
+}
+
+// DocumentLinkView is a short-lived link that downloads one business check document without a staff token.
+type DocumentLinkView struct {
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // OrgView is an organization as shown to staff.

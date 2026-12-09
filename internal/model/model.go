@@ -35,6 +35,49 @@ type Organization struct {
 	UpdatedAt             time.Time `bun:"updated_at,nullzero,default:now()"`
 }
 
+// BusinessPerson is one owner or director a business names in its business check.
+type BusinessPerson struct {
+	FullName string `json:"full_name"`
+	Role     string `json:"role"`
+}
+
+// BusinessCheck is one row of the business_check table: what an organization sent to be verified and where its review stands.
+type BusinessCheck struct {
+	bun.BaseModel `bun:"table:business_check,alias:business_check"`
+
+	OrganizationID        int              `bun:"organization_id,pk"`
+	Status                string           `bun:"status,nullzero,default:'in_progress'"`
+	LegalName             string           `bun:"legal_name"`
+	CountryOfRegistration string           `bun:"country_of_registration"`
+	People                []BusinessPerson `bun:"people,type:jsonb"`
+	DocumentsNeeded       *string          `bun:"documents_needed"`
+	UploadBy              *time.Time       `bun:"upload_by,type:date"`
+	RejectionReason       *string          `bun:"rejection_reason"`
+	UpdatedBy             *uuid.UUID       `bun:"updated_by"`
+	SubmittedAt           *time.Time       `bun:"submitted_at"`
+	DecidedAt             *time.Time       `bun:"decided_at"`
+	DecidedBy             *uuid.UUID       `bun:"decided_by"`
+	CreatedAt             time.Time        `bun:"created_at,nullzero,default:now()"`
+	UpdatedAt             time.Time        `bun:"updated_at,nullzero,default:now()"`
+}
+
+// BusinessCheckDocument is one row of the business_check_document table: one file uploaded for a business check.
+type BusinessCheckDocument struct {
+	bun.BaseModel `bun:"table:business_check_document,alias:business_check_document"`
+
+	ID             uuid.UUID  `bun:"id,pk,nullzero,default:uuidv7()"`
+	OrganizationID int        `bun:"organization_id"`
+	Kind           string     `bun:"kind"`
+	FileName       string     `bun:"file_name"`
+	ContentType    string     `bun:"content_type"`
+	SizeBytes      int        `bun:"size_bytes"`
+	SHA256         string     `bun:"sha256"`
+	ObjectKey      string     `bun:"object_key"`
+	UploadedBy     uuid.UUID  `bun:"uploaded_by"`
+	CreatedAt      time.Time  `bun:"created_at,nullzero,default:now()"`
+	RemovedAt      *time.Time `bun:"removed_at"`
+}
+
 // ConsoleUser is one row of the console_user table.
 type ConsoleUser struct {
 	bun.BaseModel `bun:"table:console_user,alias:console_user"`

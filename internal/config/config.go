@@ -17,6 +17,7 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-kit/abuse"
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
+	"github.com/EntrypointLabs/ultrafinance-kit/filestore"
 	"github.com/EntrypointLabs/ultrafinance-kit/logger"
 	"github.com/EntrypointLabs/ultrafinance-kit/postgres"
 	kitredis "github.com/EntrypointLabs/ultrafinance-kit/redis"
@@ -251,6 +252,45 @@ func (w *Wallet) Validate() error {
 	return errors.Join(errs...)
 }
 
+// Documents holds the private S3 bucket that keeps business check documents; without DOCUMENTS_S3_BUCKET uploads and downloads answer 503.
+type Documents struct {
+	Bucket          string `env:"DOCUMENTS_S3_BUCKET"`
+	Region          string `env:"DOCUMENTS_S3_REGION"`
+	Prefix          string `env:"DOCUMENTS_S3_PREFIX" envDefault:"business-checks"`
+	Endpoint        string `env:"DOCUMENTS_S3_ENDPOINT"`
+	PathStyle       bool   `env:"DOCUMENTS_S3_PATH_STYLE" envDefault:"false"`
+	AccessKeyID     string `env:"DOCUMENTS_S3_ACCESS_KEY_ID"`
+	SecretAccessKey string `env:"DOCUMENTS_S3_SECRET_ACCESS_KEY"`
+}
+
+// Enabled reports whether DOCUMENTS_S3_BUCKET is set.
+func (d *Documents) Enabled() bool {
+	return d.Bucket != ""
+}
+
+// Validate checks that a set bucket comes with its region and that the access keys are given together.
+func (d *Documents) Validate() error {
+	if !d.Enabled() {
+		return nil
+	}
+	var errs []error
+	if d.Region == "" {
+		errs = append(errs, errors.New("DOCUMENTS_S3_REGION must be set when DOCUMENTS_S3_BUCKET is"))
+	}
+	if (d.AccessKeyID == "") != (d.SecretAccessKey == "") {
+		errs = append(errs, errors.New("DOCUMENTS_S3_ACCESS_KEY_ID and DOCUMENTS_S3_SECRET_ACCESS_KEY must be set together"))
+	}
+	return errors.Join(errs...)
+}
+
+// Kit returns the settings in the shape the kit's private file store takes.
+func (d *Documents) Kit() filestore.PrivateConfig {
+	return filestore.PrivateConfig{
+		Bucket: d.Bucket, Region: d.Region, Endpoint: d.Endpoint, AccessKeyID: d.AccessKeyID,
+		SecretAccessKey: d.SecretAccessKey, KeyPrefix: d.Prefix, UsePathStyle: d.PathStyle,
+	}
+}
+
 // MCP holds where the MCP server's trading tools reach routing, which they call with the caller's own API key, and the OAuth sign-in MCP clients use: the issuer, the MCP endpoint's public address, the console consent page and how long each step lives.
 type MCP struct {
 	RoutingURL      string        `env:"MCP_ROUTING_URL" envDefault:"http://localhost:8080"`
@@ -353,6 +393,7 @@ type Config struct {
 	Webhooks  Webhooks
 	Sync      MarketSync
 	Wallet    Wallet
+	Documents Documents
 	MCP       MCP
 	Policy    MarketPolicy
 	Copy      CopyEngine
@@ -368,7 +409,7 @@ type validator interface {
 // Load reads all settings from the environment and checks that each section is valid.
 func Load() (Config, error) {
 	var cfg Config
-	if err := load(&cfg.Server, &cfg.Postgres, &cfg.Auth, &cfg.Console, &cfg.Stytch, &cfg.Secrets, &cfg.Bootstrap, &cfg.Webhooks, &cfg.Sync, &cfg.Wallet, &cfg.MCP, &cfg.Policy, &cfg.Copy, &cfg.APILog, &cfg.Abuse); err != nil {
+	if err := load(&cfg.Server, &cfg.Postgres, &cfg.Auth, &cfg.Console, &cfg.Stytch, &cfg.Secrets, &cfg.Bootstrap, &cfg.Webhooks, &cfg.Sync, &cfg.Wallet, &cfg.Documents, &cfg.MCP, &cfg.Policy, &cfg.Copy, &cfg.APILog, &cfg.Abuse); err != nil {
 		return cfg, err
 	}
 	if err := cfg.requireRouting(); err != nil {

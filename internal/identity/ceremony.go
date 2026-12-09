@@ -1,15 +1,13 @@
 // The state kept between the begin and finish steps of a passkey ceremony. Nothing is stored server side: the state is
-// sealed and handed to the client as "key name.sealed bytes" in base64, and openCeremony refuses it when altered,
+// sealed and handed to the client as a token (secret.SealToken), and openCeremony refuses it when altered,
 // expired or made for another kind of ceremony. Also holds the adapter that shows a user to the passkey library and the
 // JSON seal helpers.
 
 package identity
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
@@ -72,31 +70,13 @@ func (u passkeyUser) WebAuthnCredentials() []webauthn.Credential {
 func (s *Service) sealCeremony(state ceremony) (string, error) {
 	state.IssuedAt = store.Now()
 	state.ExpiresAt = state.IssuedAt.Add(s.cfg.CeremonyTTL)
-	sealed, keyRef, err := sealJSON(s.sealer, state)
-	if err != nil {
-		return "", err
-	}
-	enc := base64.RawURLEncoding
-	return enc.EncodeToString([]byte(keyRef)) + "." + enc.EncodeToString(sealed), nil
+	return secret.SealToken(s.sealer, state)
 }
 
 // openCeremony decrypts state handed back by the client and refuses it if altered, expired or of another kind.
 func (s *Service) openCeremony(token, kind string) (ceremony, error) {
 	var state ceremony
-	refPart, sealedPart, ok := strings.Cut(token, ".")
-	if !ok {
-		return state, errCeremony
-	}
-	enc := base64.RawURLEncoding
-	keyRef, err := enc.DecodeString(refPart)
-	if err != nil {
-		return state, errCeremony.Wrap(err)
-	}
-	sealed, err := enc.DecodeString(sealedPart)
-	if err != nil {
-		return state, errCeremony.Wrap(err)
-	}
-	if err := openJSON(s.sealer, sealed, string(keyRef), &state); err != nil {
+	if err := secret.OpenToken(s.sealer, token, &state); err != nil {
 		return state, errCeremony.Wrap(err)
 	}
 	if state.Kind != kind || !state.ExpiresAt.After(store.Now()) {

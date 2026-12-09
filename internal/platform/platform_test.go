@@ -15,6 +15,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
 	"github.com/EntrypointLabs/ultrafinance-kit/email"
+	"github.com/EntrypointLabs/ultrafinance-kit/filestore"
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
 	"github.com/EntrypointLabs/ultrafinance-kit/postgres"
 	"github.com/gin-gonic/gin"
@@ -32,11 +34,13 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/businesscheck"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/config"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/credential"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/notice"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/testdb"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/webhook"
@@ -58,6 +62,7 @@ type api struct {
 	ctx    context.Context
 	engine *gin.Engine
 	signer *auth.Signer
+	files  *filestore.MemoryPrivateStore
 }
 
 // reply is a recorded HTTP answer.
@@ -87,10 +92,13 @@ func newAPI(t *testing.T) api {
 	limits := authn.Config{Audience: testAudience, StaffIssuer: testIssuer, RateLimitRPS: 10000, RateLimitBurst: 10000, IdempotencyTTL: time.Hour, KeyStore: middleware.NewMemoryIdempotencyStore(1000)}
 	guards := authn.NewGuards(db.DB, auth.NewVerifier(fetcher), limits)
 	cfg := config.Config{Server: config.Server{RequestTimeout: 30 * time.Second, MaxBodyBytes: 1 << 20}}
-	deps := httpapi.Deps{DB: db, Log: zap.NewNop(), Cfg: cfg, Errors: httpapi.NewErrorMapper()}
+	sealer, err := secret.NewLocalSealer(base64.StdEncoding.EncodeToString(seed))
+	require.NoError(t, err)
+	files := filestore.NewMemoryPrivateStore()
+	deps := httpapi.Deps{DB: db, Log: zap.NewNop(), Cfg: cfg, Errors: httpapi.NewErrorMapper(), Sealer: sealer, Documents: files}
 	engine := gin.New()
 	httpapi.Register(engine, deps, guards, "{}", Register)
-	return api{db: db, ctx: ctx, engine: engine, signer: signer}
+	return api{db: db, ctx: ctx, engine: engine, signer: signer, files: files}
 }
 
 // staff inserts an active staff member with the given role and returns them with a token of theirs.
@@ -722,6 +730,123 @@ func TestStaffActionsEmail(t *testing.T) {
 	}
 }
 
+// sentCheck has an owner of the organization fill in a business check with both required documents and send it, and returns the check.
+func (a api) sentCheck(t *testing.T, org model.Organization) businesscheck.Response {
+	t.Helper()
+	owner := testdb.ConsoleUser(t, a.db)
+	testdb.Member(t, a.db, org, owner, authn.RoleOwner)
+	by := businesscheck.Caller{UserID: owner.ID, Organization: org, Actor: audit.Actor{Type: audit.ActorConsoleUser, ID: owner.ID.String()}}
+	svc := businesscheck.NewService(a.db.DB, a.files, zap.NewNop())
+	people := []businesscheck.Person{{FullName: "Ada Obi", Role: "owner"}}
+	_, err := svc.Save(a.ctx, by, businesscheck.SaveRequest{LegalName: "Kora Markets Ltd", CountryOfRegistration: "PT", People: people})
+	require.NoError(t, err)
+	for kind, file := range map[string]string{businesscheck.KindCertificate: "%PDF-1.7 certificate", businesscheck.KindProofOfAddress: "%PDF-1.7 address"} {
+		_, _, err = svc.AddDocument(a.ctx, by, businesscheck.UploadRequest{Kind: kind, FileName: kind + ".pdf", ContentBase64: base64.StdEncoding.EncodeToString([]byte(file))})
+		require.NoError(t, err)
+	}
+	out, err := svc.Submit(a.ctx, by)
+	require.NoError(t, err)
+	return out
+}
+
+// download follows a document link and returns the recorded answer.
+func (a api) download(t *testing.T, link string) *httptest.ResponseRecorder {
+	t.Helper()
+	parsed, err := url.Parse(link)
+	require.NoError(t, err)
+	rec := httptest.NewRecorder()
+	a.engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, parsed.Path, nil))
+	return rec
+}
+
+// TestBusinessCheckReview walks staff through a sent business check: the queue, a document link, asking for more documents, a rejection, and an approval that verifies the organization and takes its apps live, each refused from the wrong state and unchanged when repeated.
+func TestBusinessCheckReview(t *testing.T) {
+	a := newAPI(t)
+	_, compliance := a.staff(t, authn.StaffCompliance)
+	_, support := a.staff(t, authn.StaffSupport)
+	org := a.org(t, statusPending, "not_started")
+	app, second := testdb.App(t, a.db, org), testdb.App(t, a.db, org)
+	path := "/organizations/" + org.PublicID.String() + "/business-check"
+
+	unstarted := get[CheckView](t, a, support, path)
+	require.Equal(t, businesscheck.StatusNotStarted, unstarted.Status)
+	a.post(t, compliance, path+"/approve", nil, http.StatusNotFound)
+	sent := a.sentCheck(t, org)
+	require.Len(t, sent.Documents, 2)
+
+	queue := get[httpapi.List[CheckView]](t, a, support, "/business-checks?status=submitted")
+	require.Len(t, queue.Items, 1)
+	require.Equal(t, org.PublicID, queue.Items[0].Organization.ID)
+	require.Equal(t, "Kora Markets Ltd", queue.Items[0].LegalName)
+	require.Len(t, queue.Items[0].Documents, 2)
+	require.Empty(t, get[httpapi.List[CheckView]](t, a, support, "/business-checks?status=approved").Items)
+	require.Equal(t, http.StatusBadRequest, a.call(t, support, http.MethodGet, "/business-checks?status=nope", nil).Status)
+
+	linkPath := path + "/documents/" + sent.Documents[0].ID.String() + "/link"
+	a.post(t, support, linkPath, nil, http.StatusForbidden)
+	a.post(t, compliance, path+"/documents/"+uuid.NewString()+"/link", nil, http.StatusNotFound)
+	link := want[DocumentLinkView](t, a.post(t, compliance, linkPath, nil, http.StatusOK), http.StatusOK)
+	require.WithinDuration(t, time.Now().Add(documentLinkTTL), link.ExpiresAt, time.Minute)
+	file := a.download(t, link.URL)
+	require.Equal(t, http.StatusOK, file.Code)
+	require.Equal(t, "application/pdf", file.Header().Get("Content-Type"))
+	require.Contains(t, file.Header().Get(headerDisposition), "attachment")
+	require.Equal(t, "nosniff", file.Header().Get(headerNoSniff))
+	require.True(t, bytes.HasPrefix(file.Body.Bytes(), []byte("%PDF-1.7")))
+	require.Equal(t, http.StatusNotFound, a.download(t, link.URL+"x").Code)
+	a.exec(t, "update business_check_document set removed_at = now() where id = ?", sent.Documents[0].ID)
+	require.Equal(t, http.StatusNotFound, a.download(t, link.URL).Code)
+	a.exec(t, "update business_check_document set removed_at = null where id = ?", sent.Documents[0].ID)
+
+	a.post(t, compliance, path+"/request-documents", RequestDocumentsRequest{Needed: " "}, http.StatusUnprocessableEntity)
+	a.post(t, compliance, path+"/request-documents", RequestDocumentsRequest{Needed: "x", UploadBy: "soon"}, http.StatusBadRequest)
+	ask := RequestDocumentsRequest{Needed: "A bank statement from the last three months", UploadBy: "2026-12-31"}
+	for range 2 {
+		asked := want[CheckView](t, a.post(t, compliance, path+"/request-documents", ask, http.StatusOK), http.StatusOK)
+		require.Equal(t, businesscheck.StatusDocumentsNeeded, asked.Status)
+		require.Equal(t, ask.Needed, *asked.DocumentsNeeded)
+		require.Equal(t, ask.UploadBy, *asked.UploadBy)
+	}
+	a.post(t, compliance, path+"/approve", nil, http.StatusConflict)
+	a.post(t, compliance, path+"/reject", ReasonRequest{}, http.StatusBadRequest)
+	for range 2 {
+		rejected := want[CheckView](t, a.post(t, compliance, path+"/reject", ReasonRequest{Reason: "the certificate is unreadable"}, http.StatusOK), http.StatusOK)
+		require.Equal(t, businesscheck.StatusRejected, rejected.Status)
+		require.Equal(t, "the certificate is unreadable", *rejected.RejectionReason)
+		require.Equal(t, kybRejected, rejected.Organization.KYBStatus)
+	}
+	a.post(t, compliance, path+"/request-documents", ask, http.StatusConflict)
+	a.post(t, compliance, path+"/approve", nil, http.StatusConflict)
+
+	require.Equal(t, businesscheck.StatusSubmitted, a.sentCheck(t, org).Status)
+	a.post(t, support, path+"/approve", nil, http.StatusForbidden)
+	for range 2 {
+		approved := want[CheckView](t, a.post(t, compliance, path+"/approve", nil, http.StatusOK), http.StatusOK)
+		require.Equal(t, businesscheck.StatusApproved, approved.Status)
+		require.False(t, approved.Editable)
+		require.Equal(t, kybApproved, approved.Organization.KYBStatus)
+		require.Equal(t, statusActive, approved.Organization.Status)
+	}
+	a.post(t, compliance, path+"/reject", ReasonRequest{Reason: "changed our mind"}, http.StatusConflict)
+	for _, live := range []model.App{app, second} {
+		got := get[AppView](t, a, support, "/apps/"+live.PublicID.String())
+		require.Equal(t, statusLive, got.Status)
+		require.NotNil(t, got.LiveAt)
+		require.Equal(t, []string{"app.went_live"}, a.actions(t, audit.ScopeApp, live.AppID))
+		checkChanged := credential.EventBusinessCheckChanged
+		require.Equal(t, []string{checkChanged, checkChanged, checkChanged, checkChanged, topicStatusChanged}, a.queued(t, live.AppID))
+	}
+	orgTrail := []string{
+		"business_check.updated", "business_check.document_added", "business_check.document_added", "business_check.submitted",
+		"business_check.document_opened", "business_check.documents_requested", "organization.kyb_updated",
+		"business_check.submitted", "organization.kyb_updated", "organization.status_changed",
+	}
+	require.Equal(t, orgTrail, a.actions(t, audit.ScopeOrg, org.ID))
+	var names []string
+	require.NoError(t, a.db.NewRaw("select name from console_email where organization_id = ? order by created_at, name", org.ID).Scan(a.ctx, &names))
+	require.ElementsMatch(t, []string{email.BusinessSubmitted, email.BusinessDocumentsNeeded, email.BusinessRejected, email.BusinessSubmitted, email.BusinessVerified}, names)
+}
+
 // TestAuditChains checks that each trail holds only its own events and verifies clean, and that a changed, removed or re-headed chain is reported at the right place.
 func TestAuditChains(t *testing.T) {
 	a := newAPI(t)
@@ -787,6 +912,9 @@ func TestWhoMayCall(t *testing.T) {
 	appPath := "/apps/" + app.PublicID.String()
 	orgPath := "/organizations/" + org.PublicID.String()
 	reason := ReasonRequest{Reason: "role matrix"}
+	checked := a.org(t, statusPending, "not_started")
+	check := a.sentCheck(t, checked)
+	checkPath := "/organizations/" + checked.PublicID.String() + "/business-check"
 	review := []string{authn.StaffCompliance, authn.StaffRisk}
 	killSwitch := []string{authn.StaffRisk, authn.StaffEngineer}
 
@@ -799,6 +927,9 @@ func TestWhoMayCall(t *testing.T) {
 		{"update staff", http.MethodPatch, "/platform-users/" + target.ID.String(), UpdateStaffRequest{FullName: ptr("Renamed")}, nil},
 		{"organization status", http.MethodPost, orgPath + "/status", OrgStatusRequest{Status: statusActive, Reason: "check"}, []string{authn.StaffCompliance}},
 		{"organization kyb", http.MethodPost, orgPath + "/kyb", OrgKYBRequest{KYBStatus: kybApproved}, []string{authn.StaffCompliance}},
+		{"ask for documents", http.MethodPost, checkPath + "/request-documents", RequestDocumentsRequest{Needed: "a bank statement"}, []string{authn.StaffCompliance}},
+		{"open a document", http.MethodPost, checkPath + "/documents/" + check.Documents[0].ID.String() + "/link", nil, []string{authn.StaffCompliance}},
+		{"reject business check", http.MethodPost, checkPath + "/reject", reason, []string{authn.StaffCompliance}},
 		{"go live", http.MethodPost, appPath + "/go-live", nil, review},
 		{"suspend", http.MethodPost, appPath + "/suspend", reason, review},
 		{"unsuspend", http.MethodPost, appPath + "/unsuspend", nil, review},
@@ -825,7 +956,7 @@ func TestWhoMayCall(t *testing.T) {
 			}
 		})
 	}
-	reads := []string{"/me", "/platform-users", "/organizations", orgPath, "/apps", appPath, appPath + "/usage", appPath + "/capabilities", "/capabilities", "/markets", "/access-grants", "/audit-events?scope_type=platform", "/audit/verify?scope_type=platform"}
+	reads := []string{"/me", "/platform-users", "/organizations", orgPath, "/business-checks", checkPath, "/apps", appPath, appPath + "/usage", appPath + "/capabilities", "/capabilities", "/markets", "/access-grants", "/audit-events?scope_type=platform", "/audit/verify?scope_type=platform"}
 	for _, path := range reads {
 		require.Equal(t, http.StatusUnauthorized, a.call(t, "", http.MethodGet, path, nil).Status, path)
 		require.Equal(t, http.StatusOK, a.call(t, tokens[authn.StaffSupport], http.MethodGet, path, nil).Status, path)

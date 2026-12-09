@@ -1,6 +1,7 @@
 // Package secret holds tools for secret values. LocalSealer encrypts with one AES-256-GCM key, a fresh nonce in front,
 // and names the key so Open refuses another key's value. Token draws unbiased random letters and digits. Hash is
 // SHA-256 for long random tokens, MAC is HMAC-SHA-256 for guessable values, and Equal compares in constant time.
+// SealToken and OpenToken turn a small value into text a client can hold and hand back: "key name.sealed bytes" in base64.
 package secret
 
 import (
@@ -11,8 +12,10 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // localKeyRef names the key used by the built-in sealer in stored rows.
@@ -22,6 +25,8 @@ const localKeyRef = "local:v1"
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
 var ErrUnknownKey = errors.New("secret: unknown key reference")
+
+var ErrBadToken = errors.New("secret: token is not one this service sealed")
 
 // Sealer encrypts small secrets before they are stored and decrypts them when they are needed.
 type Sealer interface {
@@ -118,4 +123,43 @@ func MAC(key []byte, value string) []byte {
 	h := hmac.New(sha256.New, key)
 	h.Write([]byte(value))
 	return h.Sum(nil)
+}
+
+// SealToken encodes a value as JSON, encrypts it and returns it as text safe to put in a reply or a link.
+func SealToken(sealer Sealer, v any) (string, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return "", fmt.Errorf("secret: encode token: %w", err)
+	}
+	sealed, keyRef, err := sealer.Seal(raw)
+	if err != nil {
+		return "", fmt.Errorf("secret: seal token: %w", err)
+	}
+	enc := base64.RawURLEncoding
+	return enc.EncodeToString([]byte(keyRef)) + "." + enc.EncodeToString(sealed), nil
+}
+
+// OpenToken decrypts text made by SealToken into v and returns ErrBadToken when it was altered or is not such text.
+func OpenToken(sealer Sealer, token string, v any) error {
+	refPart, sealedPart, ok := strings.Cut(token, ".")
+	if !ok {
+		return ErrBadToken
+	}
+	enc := base64.RawURLEncoding
+	keyRef, err := enc.DecodeString(refPart)
+	if err != nil {
+		return errors.Join(ErrBadToken, err)
+	}
+	sealed, err := enc.DecodeString(sealedPart)
+	if err != nil {
+		return errors.Join(ErrBadToken, err)
+	}
+	raw, err := sealer.Open(sealed, string(keyRef))
+	if err != nil {
+		return errors.Join(ErrBadToken, err)
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		return errors.Join(ErrBadToken, err)
+	}
+	return nil
 }

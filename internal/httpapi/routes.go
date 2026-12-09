@@ -13,6 +13,7 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-kit/apidocs"
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
+	"github.com/EntrypointLabs/ultrafinance-kit/filestore"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
 	"github.com/EntrypointLabs/ultrafinance-kit/postgres"
@@ -31,7 +32,7 @@ const ScopeInternalRead = "vendoring:read"
 // ResourceMetadataPath is where the MCP endpoint's OAuth protected resource metadata is served.
 const ResourceMetadataPath = "/.well-known/oauth-protected-resource"
 
-// Deps holds what every part of the service needs, including its own token public keys, the checks that degrade health and what turns MCP access tokens into API keys.
+// Deps holds what every part of the service needs, including its own token public keys, the checks that degrade health, what turns MCP access tokens into API keys and the private store for business check documents, nil when none is configured.
 type Deps struct {
 	DB        *postgres.DB
 	Log       *zap.Logger
@@ -43,6 +44,7 @@ type Deps struct {
 	JWKS      http.Handler
 	Degraded  []func(context.Context) bool
 	MCPTokens authn.TokenResolver
+	Documents filestore.PrivateStore
 }
 
 // Fail logs the error and sends the matching error reply.

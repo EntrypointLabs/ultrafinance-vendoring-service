@@ -132,6 +132,24 @@ func TestWalletValidate(t *testing.T) {
 	require.ErrorContains(t, w.Validate(), "WALLET_AUDIENCE")
 }
 
+// TestDocumentsValidate checks the document bucket is off by default, needs a region once set and takes its access keys only as a pair.
+func TestDocumentsValidate(t *testing.T) {
+	var d Documents
+	require.NoError(t, env.Parse(&d))
+	require.NoError(t, d.Validate())
+	require.False(t, d.Enabled())
+	require.Equal(t, "business-checks", d.Prefix)
+	d.Bucket = "documents"
+	require.ErrorContains(t, d.Validate(), "DOCUMENTS_S3_REGION")
+	d.Region, d.AccessKeyID = "us-east-1", "key"
+	require.ErrorContains(t, d.Validate(), "DOCUMENTS_S3_SECRET_ACCESS_KEY")
+	d.SecretAccessKey = "secret"
+	require.NoError(t, d.Validate())
+	require.True(t, d.Enabled())
+	require.Equal(t, "documents", d.Kit().Bucket)
+	require.Equal(t, "business-checks", d.Kit().KeyPrefix)
+}
+
 // TestMCPValidate checks the MCP settings default to local addresses, refuse an empty, plain http or query-carrying routing address, an issuer with a path and a lifetime that is not positive.
 func TestMCPValidate(t *testing.T) {
 	var m MCP

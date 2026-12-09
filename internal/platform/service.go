@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/email"
@@ -20,6 +21,7 @@ import (
 	"github.com/uptrace/bun"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/businesscheck"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/credential"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/notice"
@@ -307,7 +309,7 @@ func checkOrgMove(org model.Organization, to string) error {
 	return httperror.Conflict("an organization cannot move from " + org.Status + " to " + to)
 }
 
-// setOrgKYB records the outcome of an organization's business check, tells its apps by webhook when the status changed and has a new approval or rejection emailed to its owners; a repeat of the same values changes nothing.
+// setOrgKYB records the outcome of an organization's business check, tells its apps by webhook when the status changed and has a new approval or rejection emailed to its owners; an approval also opens the organization for business, and a repeat of the same values changes nothing.
 func (s *service) setOrgKYB(ctx context.Context, by caller, publicID uuid.UUID, req OrgKYBRequest) (model.Organization, error) {
 	reason := strings.TrimSpace(req.Reason)
 	if req.KYBStatus == kybRejected && reason == "" {
@@ -319,7 +321,6 @@ func (s *service) setOrgKYB(ctx context.Context, by caller, publicID uuid.UUID, 
 		if err != nil {
 			return err
 		}
-		out = org
 		caseRef := org.KYBCaseRef
 		if req.KYBCaseRef != nil {
 			ref, err := requiredText("kyb_case_ref", *req.KYBCaseRef)
@@ -328,26 +329,73 @@ func (s *service) setOrgKYB(ctx context.Context, by caller, publicID uuid.UUID, 
 			}
 			caseRef = &ref
 		}
-		if org.KYBStatus == req.KYBStatus && sameText(org.KYBCaseRef, caseRef) {
-			return nil
-		}
-		now := store.Now()
-		if err := s.repo.setOrgKYB(ctx, tx, org.ID, req.KYBStatus, caseRef, now); err != nil {
-			return err
-		}
-		out.KYBStatus, out.KYBCaseRef, out.UpdatedAt = req.KYBStatus, caseRef, now
-		event := audit.Org(org.ID, by.Actor, "organization.kyb_updated", targetOrganization, org.PublicID.String()).
-			With(kybState(org), kybState(out)).
-			Because(reason)
-		if err := record(ctx, tx, withPlatform(event)...); err != nil {
-			return err
-		}
-		if err := credential.QueueBusinessCheckEvent(ctx, tx, out, org.KYBStatus); err != nil {
-			return err
-		}
-		return queueKYBEmail(ctx, tx, org, out, reason)
+		out, err = s.applyKYB(ctx, tx, by, org, req.KYBStatus, caseRef, reason)
+		return err
 	})
 	return out, err
+}
+
+// applyKYB saves a new business check outcome on a locked organization with its audit events and email, brings the organization's own check in line and, on an approval, opens the organization for business; the same outcome again changes nothing.
+func (s *service) applyKYB(ctx context.Context, tx bun.Tx, by caller, org model.Organization, status string, caseRef *string, reason string) (model.Organization, error) {
+	out := org
+	if org.KYBStatus == status && sameText(org.KYBCaseRef, caseRef) {
+		return out, nil
+	}
+	now := store.Now()
+	if err := s.repo.setOrgKYB(ctx, tx, org.ID, status, caseRef, now); err != nil {
+		return out, err
+	}
+	out.KYBStatus, out.KYBCaseRef, out.UpdatedAt = status, caseRef, now
+	event := audit.Org(org.ID, by.Actor, "organization.kyb_updated", targetOrganization, org.PublicID.String()).
+		With(kybState(org), kybState(out)).
+		Because(reason)
+	if err := record(ctx, tx, withPlatform(event)...); err != nil {
+		return out, err
+	}
+	if err := credential.QueueBusinessCheckEvent(ctx, tx, out, org.KYBStatus); err != nil {
+		return out, err
+	}
+	if org.KYBStatus != status {
+		if err := businesscheck.RecordOutcome(ctx, tx, org.ID, status, reason, by.User.ID, now); err != nil {
+			return out, err
+		}
+	}
+	if err := queueKYBEmail(ctx, tx, org, out, reason); err != nil || status != kybApproved {
+		return out, err
+	}
+	return s.openForBusiness(ctx, tx, by, out, now)
+}
+
+// openForBusiness activates a pending organization whose business check was approved and takes each of its draft apps live, so its live keys start working.
+func (s *service) openForBusiness(ctx context.Context, tx bun.Tx, by caller, org model.Organization, now time.Time) (model.Organization, error) {
+	if org.Status == statusPending {
+		if err := s.repo.setOrgStatus(ctx, tx, org.ID, statusPending, statusActive, now); err != nil {
+			return org, err
+		}
+		event := audit.Org(org.ID, by.Actor, "organization.status_changed", targetOrganization, org.PublicID.String()).
+			With(map[string]string{"status": statusPending}, map[string]string{"status": statusActive}).
+			Because(reasonCheckApproved)
+		if err := record(ctx, tx, withPlatform(event)...); err != nil {
+			return org, err
+		}
+		org.Status = statusActive
+	}
+	if org.Status != statusActive {
+		return org, nil
+	}
+	apps, err := s.repo.appsOfOrg(ctx, tx, org.ID)
+	if err != nil {
+		return org, err
+	}
+	for _, app := range apps {
+		if app.Status != statusDraft {
+			continue
+		}
+		if _, err := s.changeAppIn(ctx, tx, by, app.AppID, s.takeLive); err != nil {
+			return org, err
+		}
+	}
+	return org, nil
 }
 
 // queueKYBEmail queues the email telling an organization's owners that its business check was newly approved or rejected, once per outcome.

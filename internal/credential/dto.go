@@ -29,10 +29,12 @@ const (
 	WebhookDeleted  = "deleted"
 )
 
-// These are the two modes an API key can be made for.
+// These are the two modes an API key can be made for, the app status that takes only test keys and the code answered when a live key is asked for too early.
 const (
-	ModeLive = authn.ModeLive
-	ModeTest = authn.ModeTest
+	ModeLive                = authn.ModeLive
+	ModeTest                = authn.ModeTest
+	appStatusDraft          = "draft"
+	CodeBusinessNotVerified = "business_not_verified"
 )
 
 // Caller is whoever makes a change and the app the change is about; UserID is nil when an API key makes it.

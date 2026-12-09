@@ -8,10 +8,12 @@ package credential
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
+	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 
@@ -48,6 +50,8 @@ func (s *Service) CreateAPIKey(ctx context.Context, by Caller, req CreateAPIKeyR
 	return row, token, nil
 }
 
+var errAppNotLive = httperror.New(http.StatusConflict, CodeBusinessNotVerified, "live keys can be created once your business is verified and the app is live; use a test key until then")
+
 // CreateAPIKeyIn makes a new key for the caller's app inside the given transaction and returns it with its full token, which is never stored.
 func CreateAPIKeyIn(ctx context.Context, tx bun.IDB, by Caller, req CreateAPIKeyRequest) (model.APIKey, string, error) {
 	spec, err := newKeySpec(req, store.Now())
@@ -79,13 +83,15 @@ func CreateAPIKeyIn(ctx context.Context, tx bun.IDB, by Caller, req CreateAPIKey
 	return row, token, nil
 }
 
-// checkWithinApp refuses a new key whose own networks or websites reach beyond the app's lists, reading the app
-// under a share lock so a change to the app's lists waits for the key, or the key for the change.
+// checkWithinApp refuses a live key for an app that is not live yet, and a new key whose own networks or websites reach beyond the app's lists, reading the app under a share lock so a change to the app waits for the key, or the key for the change.
 func checkWithinApp(ctx context.Context, tx bun.IDB, appID int, spec keySpec) error {
 	var app model.App
-	err := tx.NewSelect().Model(&app).Column("allowed_ips", "allowed_origins").Where("app_id = ?", appID).For("SHARE").Scan(ctx)
+	err := tx.NewSelect().Model(&app).Column("status", "allowed_ips", "allowed_origins").Where("app_id = ?", appID).For("SHARE").Scan(ctx)
 	if err != nil {
 		return fmt.Errorf("credential: reading app access lists: %w", err)
+	}
+	if spec.mode == ModeLive && app.Status == appStatusDraft {
+		return errAppNotLive
 	}
 	for _, network := range spec.ips {
 		if !apikey.NetworkWithin(network, app.AllowedIPs) {

@@ -288,6 +288,12 @@ func TestAppLifecycle(t *testing.T) {
 	second := w.must(t, http.StatusOK, http.MethodGet, w.orgPath+"/apps?limit=1&after="+first["next"].(string), viewer, "", nil)
 	require.Len(t, items(second), 1)
 	require.Equal(t, w.app.PublicID.String(), items(second)[0]["id"])
+
+	_, err := w.db.NewUpdate().Model((*model.Organization)(nil)).Set("kyb_status = ?", kybApproved).Where("id = ?", w.org.ID).Exec(context.Background())
+	require.NoError(t, err)
+	verified := w.must(t, http.StatusCreated, http.MethodPost, w.orgPath+"/apps", admin, "k4", map[string]any{"name": "Verified", "slug": "verified-app"})
+	require.Equal(t, appStatusLive, verified["status"])
+	require.NotNil(t, appRow(t, w.db, verified["id"]).LiveAt)
 }
 
 // TestSigningKillSwitch pauses and resumes signing with repeats, checks the queue messages, and shows a staff pause cannot be lifted.

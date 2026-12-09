@@ -355,12 +355,36 @@ outside; these are the rules the code relies on.
   `app_market_decision` per app, market and reason under a per-app lock. Auto-enabling reuses the app market
   `PUT` code path, so its rules exist once.
 
+### Business check (`internal/businesscheck`)
+
+- One `business_check` row per organization, made on the first write, and one `business_check_document` row
+  per file. The organization row is locked first in every write, so a save, an upload, a send and a staff
+  decision on the same organization run one after another.
+- The upload is JSON with the file as base64 because the console's typed client only sends JSON; the route
+  swaps the group's body limit for 8 MiB (`httpapi.LargeBody`) and the service refuses a decoded file over
+  5 MB. The content type is `http.DetectContentType` on the bytes and must be PDF, PNG or JPEG.
+- The object key is `<organization public id>/<kind>/<sha256>`, so the same file lands on the same object and
+  a retry after a failed commit overwrites it with the same bytes. The object is written before the row is
+  inserted; a removed document's object is deleted after the commit, and a failure there only logs.
+- `organization.kyb_status` stays the four coarse values other code reads (SSO, go-live); the check holds the
+  finer status. Staff outcomes reach the check through `RecordOutcome`, called from the platform package in
+  the same transaction that changes the organization, so the two never disagree.
+- An organization staff decided before any check existed has no row: reads derive the status from
+  `kyb_status`, and an approved one is locked like any other.
+
 ### Staff admin (`internal/platform`)
 
 - The staff role always comes from `platform_user`, never the token. Each write names its roles; admin passes
   all. Nobody changes their own role, and the last active admin stays.
 - Data access needs a grant approved by another staff member, for at most eight hours. Tenant changes are
   written to the tenant's trail and copied to the platform trail. Replies use public ids only.
+- Business check decisions (`service_check.go`) lock the organization, read its check and refuse a state the
+  decision does not fit. Approve and reject go through `applyKYB`, the same code as the older
+  `POST .../kyb`, which on an approval activates a pending organization and takes its draft apps live with
+  `changeAppIn`, the transaction-bound half of `changeApp`.
+- A document link is `secret.SealToken` over the document id and an expiry five minutes out. The download
+  route is public on purpose, so a browser can open it without a staff token; the token cannot be forged or
+  extended, and a removed document stops being served at once.
 
 ### Request logs (`internal/apilog`)
 

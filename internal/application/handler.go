@@ -55,9 +55,9 @@ func appID(a model.App) uuid.UUID {
 	return a.PublicID
 }
 
-// createApp adds a draft app to the organization.
+// createApp adds an app to the organization.
 // @Summary Create an app
-// @Description Creates a draft app in the organization. Needs the admin role and an Idempotency-Key header. Sending the same name and slug again returns the existing app; a slug used by another app answers 409.
+// @Description Creates an app in the organization. It starts as a draft, which serves only test keys, and goes live when the organization's business check is approved; in an organization that is already verified it starts live. Needs the admin role and an Idempotency-Key header. Sending the same name and slug again returns the existing app; a slug used by another app answers 409.
 // @Tags apps
 // @Accept json
 // @Produce json

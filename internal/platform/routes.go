@@ -1,5 +1,5 @@
 // Wires the staff routes onto the admin routers and says which staff roles may use each write: admins manage
-// staff, compliance changes organizations, compliance or risk review apps and capabilities, risk or engineers
+// staff, compliance changes organizations and reviews business checks, compliance or risk review apps and capabilities, risk or engineers
 // work the signing kill switch, engineers add markets. Creating routes also carry a retry key check. An app's
 // audit detail sits on the router that needs a live access grant.
 
@@ -28,6 +28,14 @@ func Register(d httpapi.Deps, r httpapi.Routes) {
 	r.Admin.GET("/organizations/:"+authn.OrgParam, h.showOrg)
 	r.Admin.POST("/organizations/:"+authn.OrgParam+"/status", compliance, h.setOrgStatus)
 	r.Admin.POST("/organizations/:"+authn.OrgParam+"/kyb", compliance, h.setOrgKYB)
+
+	r.Admin.GET("/business-checks", h.listChecks)
+	r.Admin.GET("/organizations/:"+authn.OrgParam+"/business-check", h.showCheck)
+	r.Admin.POST("/organizations/:"+authn.OrgParam+"/business-check/request-documents", compliance, h.requestDocuments)
+	r.Admin.POST("/organizations/:"+authn.OrgParam+"/business-check/approve", compliance, h.approveCheck)
+	r.Admin.POST("/organizations/:"+authn.OrgParam+"/business-check/reject", compliance, h.rejectCheck)
+	r.Admin.POST("/organizations/:"+authn.OrgParam+"/business-check/documents/:"+documentParam+"/link", compliance, h.documentLink)
+	r.Public.GET(documentPath+":"+tokenParam, h.downloadDocument)
 
 	r.Admin.GET("/apps", h.listApps)
 	r.AdminApp.GET("", h.showApp)

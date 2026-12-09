@@ -400,11 +400,18 @@ func TestKeyLimitsHoldAtTheRealGuard(t *testing.T) {
 	keysPath := base(s.a) + "/api-keys"
 	req := secretKey()
 	req.Mode = ModeLive
-	live := s.mint(t, admin, req)
-	require.Equal(t, http.StatusForbidden, s.probeStatus(t, live.Token, ""))
+	early := s.do(t, call{method: http.MethodPost, path: keysPath, token: admin, retry: uuid.NewString(), body: req})
+	require.Equal(t, http.StatusConflict, early.Code, early.Body.String())
+	require.Contains(t, early.Body.String(), CodeBusinessNotVerified)
 	_, err := s.db.NewUpdate().Model((*model.App)(nil)).Set("status = ?", "live").Set("live_at = now()").Where("app_id = ?", s.a.app.AppID).Exec(context.Background())
 	require.NoError(t, err)
+	live := s.mint(t, admin, req)
 	require.Equal(t, http.StatusOK, s.probeStatus(t, live.Token, ""))
+	_, err = s.db.NewUpdate().Model((*model.App)(nil)).Set("status = ?", appStatusDraft).Where("app_id = ?", s.a.app.AppID).Exec(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, s.probeStatus(t, live.Token, ""))
+	_, err = s.db.NewUpdate().Model((*model.App)(nil)).Set("status = ?", "live").Where("app_id = ?", s.a.app.AppID).Exec(context.Background())
+	require.NoError(t, err)
 
 	req = secretKey()
 	req.AllowedIPs = []string{"192.0.2.0/24"}

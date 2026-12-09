@@ -1,13 +1,14 @@
 // Package httpapi builds the gin web server with the steps every request passes through: request id, crash recovery,
 // request logging, compression of large replies and browser origin rules. Also defines the two per-request limits:
 // Timeout puts a deadline on the request and answers with a JSON 504 if nothing was sent by then, and
-// BodyLimit caps how many bytes of the request body may be read.
+// BodyLimit caps how many bytes of the request body may be read, and LargeBody widens that cap for one route that takes a file.
 package httpapi
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"reflect"
 	"strings"
@@ -27,6 +28,9 @@ const (
 	ReadyPath  = "/readyz"
 	LivePath   = "/livez"
 )
+
+// rawBodyKey names where BodyLimit keeps the request body before it is capped.
+const rawBodyKey = "httpapi.raw_body"
 
 // DocsTitle is the heading shown on the API reference page.
 const DocsTitle = "UltraFinance Vendoring Service API"
@@ -81,10 +85,23 @@ func Timeout(d time.Duration) gin.HandlerFunc {
 	}
 }
 
-// BodyLimit rejects request bodies larger than the given number of bytes.
+// BodyLimit rejects request bodies larger than the given number of bytes, and keeps the body as it arrived so LargeBody can widen the limit for one route.
 func BodyLimit(maxBytes int64) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		c.Set(rawBodyKey, c.Request.Body)
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
+		c.Next()
+	}
+}
+
+// LargeBody replaces the group's body limit with a larger one on a single route that takes a file.
+func LargeBody(maxBytes int64) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if raw, ok := c.Get(rawBodyKey); ok {
+			if body, ok := raw.(io.ReadCloser); ok {
+				c.Request.Body = http.MaxBytesReader(c.Writer, body, maxBytes)
+			}
+		}
 		c.Next()
 	}
 }

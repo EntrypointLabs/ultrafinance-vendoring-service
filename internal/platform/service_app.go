@@ -141,45 +141,52 @@ func (s *service) showApp(ctx context.Context, app model.App) (AppView, error) {
 	return appView(app, org.PublicID), nil
 }
 
-// changeApp locks an app, applies one change unless it is already in place, and writes its audit events and queue message in the same transaction.
+// changeApp runs changeAppIn in a transaction of its own.
 func (s *service) changeApp(ctx context.Context, by caller, appID int, apply applyAppChange) (model.App, error) {
 	var out model.App
 	err := store.InTx(ctx, s.db, func(ctx context.Context, tx bun.Tx) error {
-		app, err := s.repo.appByID(ctx, tx, appID, true)
-		if err != nil {
-			return err
-		}
-		out = app
-		now := store.Now()
-		change, err := apply(ctx, tx, app, now)
-		if err != nil || change == nil {
-			return err
-		}
-		if out, err = s.repo.appByID(ctx, tx, appID, false); err != nil {
-			return err
-		}
-		event := audit.App(app.AppID, by.Actor, change.Action, targetApp, app.PublicID.String()).
-			With(change.Before, change.After).
-			Because(change.Reason)
-		if err := record(ctx, tx, withPlatform(event)...); err != nil {
-			return err
-		}
-		message, key := change.Message, change.Key
-		if message == nil {
-			message = appMessage{AppID: app.PublicID, Action: change.Action, Reason: change.Reason, Before: change.Before, After: change.After, OccurredAt: now}
-			key = fmt.Sprintf("%s:%s:%d", app.PublicID, change.Action, now.UnixMicro())
-		}
-		if change.Topic == topicStatusChanged {
-			message = appStatusEvent{AppID: app.PublicID, Status: out.Status, PreviousStatus: app.Status, Reason: change.Reason, ChangedAt: now}
-		}
-		if err := outbox.Enqueue(ctx, tx, app.AppID, change.Topic, key, message); err != nil || change.EmailTopic == "" {
-			return err
-		}
-		return outbox.Enqueue(ctx, tx, app.AppID, change.EmailTopic, key, credential.AppChangeEmail{
-			ActorType: by.Actor.Type, ActorID: by.Actor.ID, Reason: change.Reason, PausedAt: app.SigningPausedAt, At: now,
-		})
+		var err error
+		out, err = s.changeAppIn(ctx, tx, by, appID, apply)
+		return err
 	})
 	return out, err
+}
+
+// changeAppIn locks an app, applies one change unless it is already in place, and writes its audit events and queue message in the caller's transaction.
+func (s *service) changeAppIn(ctx context.Context, tx bun.Tx, by caller, appID int, apply applyAppChange) (model.App, error) {
+	app, err := s.repo.appByID(ctx, tx, appID, true)
+	if err != nil {
+		return app, err
+	}
+	now := store.Now()
+	change, err := apply(ctx, tx, app, now)
+	if err != nil || change == nil {
+		return app, err
+	}
+	out, err := s.repo.appByID(ctx, tx, appID, false)
+	if err != nil {
+		return out, err
+	}
+	event := audit.App(app.AppID, by.Actor, change.Action, targetApp, app.PublicID.String()).
+		With(change.Before, change.After).
+		Because(change.Reason)
+	if err := record(ctx, tx, withPlatform(event)...); err != nil {
+		return out, err
+	}
+	message, key := change.Message, change.Key
+	if message == nil {
+		message = appMessage{AppID: app.PublicID, Action: change.Action, Reason: change.Reason, Before: change.Before, After: change.After, OccurredAt: now}
+		key = fmt.Sprintf("%s:%s:%d", app.PublicID, change.Action, now.UnixMicro())
+	}
+	if change.Topic == topicStatusChanged {
+		message = appStatusEvent{AppID: app.PublicID, Status: out.Status, PreviousStatus: app.Status, Reason: change.Reason, ChangedAt: now}
+	}
+	if err := outbox.Enqueue(ctx, tx, app.AppID, change.Topic, key, message); err != nil || change.EmailTopic == "" {
+		return out, err
+	}
+	return out, outbox.Enqueue(ctx, tx, app.AppID, change.EmailTopic, key, credential.AppChangeEmail{
+		ActorType: by.Actor.Type, ActorID: by.Actor.ID, Reason: change.Reason, PausedAt: app.SigningPausedAt, At: now,
+	})
 }
 
 // moveApp moves an app to a new status when it is in one of the allowed statuses; an app already there is left alone.
@@ -215,25 +222,28 @@ func statusChange(action, reason, from, to string) *appChange {
 
 // goLive moves a draft app to live when its organization is active and has passed its business check.
 func (s *service) goLive(ctx context.Context, by caller, appID int) (model.App, error) {
-	return s.changeApp(ctx, by, appID, func(ctx context.Context, tx bun.Tx, app model.App, now time.Time) (*appChange, error) {
-		if app.Status == statusLive {
-			return nil, nil
-		}
-		if app.Status != statusDraft {
-			return nil, httperror.Conflict("only a draft app can go live")
-		}
-		org, err := s.repo.orgByID(ctx, tx, app.OrganizationID)
-		if err != nil {
-			return nil, err
-		}
-		if org.Status != statusActive || org.KYBStatus != kybApproved {
-			return nil, httperror.Conflict("the organization must be active with an approved business check before an app can go live")
-		}
-		if err := s.repo.setAppLive(ctx, tx, app.AppID, now); err != nil {
-			return nil, err
-		}
-		return statusChange("app.went_live", "", app.Status, statusLive), nil
-	})
+	return s.changeApp(ctx, by, appID, s.takeLive)
+}
+
+// takeLive is the change that moves a locked draft app to live; an app already live is left alone and any other status, or an organization that is not active and approved, is refused.
+func (s *service) takeLive(ctx context.Context, tx bun.Tx, app model.App, now time.Time) (*appChange, error) {
+	if app.Status == statusLive {
+		return nil, nil
+	}
+	if app.Status != statusDraft {
+		return nil, httperror.Conflict("only a draft app can go live")
+	}
+	org, err := s.repo.orgByID(ctx, tx, app.OrganizationID)
+	if err != nil {
+		return nil, err
+	}
+	if org.Status != statusActive || org.KYBStatus != kybApproved {
+		return nil, httperror.Conflict("the organization must be active with an approved business check before an app can go live")
+	}
+	if err := s.repo.setAppLive(ctx, tx, app.AppID, now); err != nil {
+		return nil, err
+	}
+	return statusChange("app.went_live", "", app.Status, statusLive), nil
 }
 
 // suspendApp moves a live app to suspended.

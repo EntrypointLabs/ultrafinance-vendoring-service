@@ -2116,6 +2116,70 @@ const docTemplate = `{
                 }
             }
         },
+        "/admin/v1/business-checks": {
+            "get": {
+                "security": [
+                    {
+                        "StaffAuth": []
+                    }
+                ],
+                "description": "Lists the business checks organizations have started, newest organization first, each with its organization, business details, owners and directors and documents. Filter by status to work the review queue (status=submitted). Any staff member may read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin-business-checks"
+                ],
+                "summary": "List business checks",
+                "parameters": [
+                    {
+                        "enum": [
+                            "in_progress",
+                            "submitted",
+                            "documents_needed",
+                            "approved",
+                            "rejected"
+                        ],
+                        "type": "string",
+                        "description": "Only this status",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 200",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Cursor returned as next",
+                        "name": "after",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-platform_CheckView"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid filter or page",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid staff token",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/v1/capabilities": {
             "get": {
                 "security": [
@@ -2731,6 +2795,327 @@ const docTemplate = `{
                 }
             }
         },
+        "/admin/v1/organizations/{org_id}/business-check": {
+            "get": {
+                "security": [
+                    {
+                        "StaffAuth": []
+                    }
+                ],
+                "description": "Returns one organization's business check with its business details, owners and directors and documents. An organization that never started one shows status not_started, or the outcome staff recorded on it. Any staff member may read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin-business-checks"
+                ],
+                "summary": "Show a business check",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/platform.CheckView"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid staff token",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Organization not found",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/organizations/{org_id}/business-check/approve": {
+            "post": {
+                "security": [
+                    {
+                        "StaffAuth": []
+                    }
+                ],
+                "description": "Compliance or admin. Approves a business check that is in review (submitted). In one step it marks the organization verified (kyb_status approved), activates a pending organization and moves each of its draft apps to live, so its live keys start working; its owners are emailed (business_verified) and its apps get the organization.business_check_changed and app.status_changed webhooks. Every step is written to the audit trails. Approving an approved check changes nothing; any other state answers 409.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin-business-checks"
+                ],
+                "summary": "Approve a business check",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/platform.CheckView"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid staff token",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Caller lacks the compliance role",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Organization not found, or it has not started a business check",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "The check is not in review",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/organizations/{org_id}/business-check/documents/{document_id}/link": {
+            "post": {
+                "security": [
+                    {
+                        "StaffAuth": []
+                    }
+                ],
+                "description": "Compliance or admin. Returns a link that downloads one document of an organization's business check for five minutes, without a staff token, so it can be opened in a browser. The files have no other address. Each call is written to the audit trails (business_check.document_opened) and makes a new link.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin-business-checks"
+                ],
+                "summary": "Make a download link for a document",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Document id",
+                        "name": "document_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/platform.DocumentLinkView"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid staff token",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Caller lacks the compliance role",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Organization or document not found",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "Document storage is not set up",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/organizations/{org_id}/business-check/reject": {
+            "post": {
+                "security": [
+                    {
+                        "StaffAuth": []
+                    }
+                ],
+                "description": "Compliance or admin. Rejects a business check that is in review or waiting for documents, with a reason the business sees in its console and in the email to its owners (business_rejected), and its apps get the organization.business_check_changed webhook. The business may then change the check and send it again. Rejecting a rejected check changes nothing; any other state answers 409.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin-business-checks"
+                ],
+                "summary": "Reject a business check",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Why the check is rejected",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/platform.ReasonRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/platform.CheckView"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid body",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid staff token",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Caller lacks the compliance role",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Organization not found, or it has not started a business check",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "The check is not in review or waiting for documents",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/organizations/{org_id}/business-check/request-documents": {
+            "post": {
+                "security": [
+                    {
+                        "StaffAuth": []
+                    }
+                ],
+                "description": "Compliance or admin. Moves a business check that is in review (submitted) to documents_needed, shows the business what is needed in its console, lets it change the check again and emails its owners (business_documents_needed). The business sends the check again when it has uploaded them. Asking again with other wording replaces the ask and emails again; the same ask again changes nothing.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin-business-checks"
+                ],
+                "summary": "Ask a business for more documents",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "What is needed",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/platform.RequestDocumentsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/platform.CheckView"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid body",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid staff token",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Caller lacks the compliance role",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Organization not found, or it has not started a business check",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "The check is not in review",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/v1/organizations/{org_id}/kyb": {
             "post": {
                 "security": [
@@ -3106,6 +3491,49 @@ const docTemplate = `{
                     },
                     "422": {
                         "description": "Changing your own role or disabling yourself",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/business-check-documents/{token}": {
+            "get": {
+                "description": "Sends the file a staff download link names, as an attachment with the file type the service detected at upload. The link carries its own sealed token and works for five minutes; an altered, expired or unknown link answers 404, as does a document removed since. No sign-in.",
+                "produces": [
+                    "application/pdf",
+                    "image/png",
+                    "image/jpeg"
+                ],
+                "tags": [
+                    "admin-business-checks"
+                ],
+                "summary": "Download a business check document",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The token of a download link",
+                        "name": "token",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "404": {
+                        "description": "The link is not valid or has expired",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "Document storage is not set up",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -4679,7 +5107,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Creates a draft app in the organization. Needs the admin role and an Idempotency-Key header. Sending the same name and slug again returns the existing app; a slug used by another app answers 409.",
+                "description": "Creates an app in the organization. It starts as a draft, which serves only test keys, and goes live when the organization's business check is approved; in an organization that is already verified it starts live. Needs the admin role and an Idempotency-Key header. Sending the same name and slug again returns the existing app; a slug used by another app answers 409.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5940,7 +6368,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Makes a secret, publishable or agent key. A publishable key may hold markets:read alone; any other scope answers 422. The token in the response (\"key_id.secret\", or just the key id for a publishable key) is shown only this once. Needs the admin role and a recent second factor check. Retry safely with the same Idempotency-Key.",
+                "description": "Makes a secret, publishable or agent key. A publishable key may hold markets:read alone; any other scope answers 422. The token in the response (\"key_id.secret\", or just the key id for a publishable key) is shown only this once. A live key can only be made for a live app: a draft app, whose business is not verified yet, answers 409 business_not_verified and takes test keys only. Needs the admin role and a recent second factor check. Retry safely with the same Idempotency-Key.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6010,6 +6438,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "A live key for an app that is not live yet",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -14753,6 +15187,385 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Unknown organization or not a member",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/organizations/{org_id}/business-check": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Returns the organization's business check: its status (not_started, in_progress, submitted, documents_needed, approved or rejected), the business details, the owners and directors, the uploaded documents, what is still missing before it can be sent, what staff asked for and the reason of a rejection. An organization that has not started shows its own legal name and country. Live keys work only once the status is approved. Any member may call it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "business-check"
+                ],
+                "summary": "Get the business check",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/businesscheck.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Not signed in",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown organization or not a member",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Saves the legal name, the country of registration (two-letter code) and the full list of owners and directors, each with a full name and the role owner or director. The first save starts the check (in_progress). Allowed until the check is sent, again when staff ask for more documents and after a rejection; otherwise it answers 409. Needs the admin role. Sending the same values again changes nothing.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "business-check"
+                ],
+                "summary": "Save the business details",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The business details",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/businesscheck.SaveRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/businesscheck.Response"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid body",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Not signed in",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Admin role needed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown organization or not a member",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "The check is in review or already decided",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/organizations/{org_id}/business-check/documents": {
+            "post": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Adds one document to the business check. kind is certificate_of_incorporation, proof_of_address (both required before sending) or other. The file travels as standard base64 in content_base64 and may be at most 5 MB. The service works out the file type from the bytes and accepts only PDF, PNG and JPEG. The file is kept in a private store and is never given a public link. Allowed while the check can be changed; otherwise it answers 409. Needs the admin role. Uploading the same file of the same kind again adds nothing and answers 200 instead of 201. A check holds at most 20 documents.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "business-check"
+                ],
+                "summary": "Upload a document",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The document",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/businesscheck.UploadRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The same file was already uploaded",
+                        "schema": {
+                            "$ref": "#/definitions/businesscheck.Response"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/businesscheck.Response"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid body",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Not signed in",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Admin role needed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown organization or not a member",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "The check is in review or already decided",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "413": {
+                        "description": "The document is larger than 5 MB",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "415": {
+                        "description": "The document is not a PDF, PNG or JPEG file",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "The check already holds 20 documents",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "Document storage is not set up",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/organizations/{org_id}/business-check/documents/{document_id}/remove": {
+            "post": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Takes a document off the business check and deletes its file. Allowed while the check can be changed; otherwise it answers 409. Needs the admin role. Removing a document that is already removed changes nothing.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "business-check"
+                ],
+                "summary": "Remove a document",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Document id",
+                        "name": "document_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/businesscheck.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Not signed in",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Admin role needed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown organization, document, or not a member",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "The check is in review or already decided",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/organizations/{org_id}/business-check/submit": {
+            "post": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Sends the business check to UltraFinance. It needs at least one owner or director, a certificate of incorporation and a proof of address; otherwise it answers 422 naming what is missing. The check is then locked while in review, the organization's kyb_status becomes in_review and its owners are emailed and its apps get the organization.business_check_changed webhook. Needs the admin role. Sending a check that is already in review or approved changes nothing.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "business-check"
+                ],
+                "summary": "Send the business check for review",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/businesscheck.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Not signed in",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Admin role needed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown organization or not a member",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "Details or documents are missing",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -24855,6 +25668,158 @@ const docTemplate = `{
                 }
             }
         },
+        "businesscheck.DocumentResponse": {
+            "type": "object",
+            "properties": {
+                "content_type": {
+                    "type": "string"
+                },
+                "file_name": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "size_bytes": {
+                    "type": "integer"
+                },
+                "uploaded_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "businesscheck.Person": {
+            "type": "object",
+            "required": [
+                "full_name",
+                "role"
+            ],
+            "properties": {
+                "full_name": {
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "owner",
+                        "director"
+                    ]
+                }
+            }
+        },
+        "businesscheck.Response": {
+            "type": "object",
+            "properties": {
+                "country_of_registration": {
+                    "type": "string"
+                },
+                "decided_at": {
+                    "type": "string"
+                },
+                "documents": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/businesscheck.DocumentResponse"
+                    }
+                },
+                "documents_needed": {
+                    "type": "string"
+                },
+                "editable": {
+                    "type": "boolean"
+                },
+                "legal_name": {
+                    "type": "string"
+                },
+                "missing": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "people": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/businesscheck.Person"
+                    }
+                },
+                "rejection_reason": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "not_started",
+                        "in_progress",
+                        "submitted",
+                        "documents_needed",
+                        "approved",
+                        "rejected"
+                    ]
+                },
+                "submitted_at": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "upload_by": {
+                    "type": "string"
+                }
+            }
+        },
+        "businesscheck.SaveRequest": {
+            "type": "object",
+            "required": [
+                "country_of_registration",
+                "legal_name"
+            ],
+            "properties": {
+                "country_of_registration": {
+                    "type": "string"
+                },
+                "legal_name": {
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "people": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                        "$ref": "#/definitions/businesscheck.Person"
+                    }
+                }
+            }
+        },
+        "businesscheck.UploadRequest": {
+            "type": "object",
+            "required": [
+                "content_base64",
+                "file_name",
+                "kind"
+            ],
+            "properties": {
+                "content_base64": {
+                    "type": "string"
+                },
+                "file_name": {
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "certificate_of_incorporation",
+                        "proof_of_address",
+                        "other"
+                    ]
+                }
+            }
+        },
         "copytrading.followRequest": {
             "type": "object",
             "required": [
@@ -27006,6 +27971,20 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/platform.CapabilityView"
+                    }
+                },
+                "next": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpapi.List-platform_CheckView": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/platform.CheckView"
                     }
                 },
                 "next": {
@@ -29188,6 +30167,70 @@ const docTemplate = `{
                 }
             }
         },
+        "platform.CheckView": {
+            "type": "object",
+            "properties": {
+                "country_of_registration": {
+                    "type": "string"
+                },
+                "decided_at": {
+                    "type": "string"
+                },
+                "documents": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/businesscheck.DocumentResponse"
+                    }
+                },
+                "documents_needed": {
+                    "type": "string"
+                },
+                "editable": {
+                    "type": "boolean"
+                },
+                "legal_name": {
+                    "type": "string"
+                },
+                "missing": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "organization": {
+                    "$ref": "#/definitions/platform.OrgView"
+                },
+                "people": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/businesscheck.Person"
+                    }
+                },
+                "rejection_reason": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "not_started",
+                        "in_progress",
+                        "submitted",
+                        "documents_needed",
+                        "approved",
+                        "rejected"
+                    ]
+                },
+                "submitted_at": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "upload_by": {
+                    "type": "string"
+                }
+            }
+        },
         "platform.CreateGrantRequest": {
             "type": "object",
             "required": [
@@ -29322,6 +30365,17 @@ const docTemplate = `{
                     "type": "string",
                     "maxLength": 1000,
                     "minLength": 1
+                }
+            }
+        },
+        "platform.DocumentLinkView": {
+            "type": "object",
+            "properties": {
+                "expires_at": {
+                    "type": "string"
+                },
+                "url": {
+                    "type": "string"
                 }
             }
         },
@@ -29557,6 +30611,22 @@ const docTemplate = `{
                 "reason": {
                     "type": "string",
                     "maxLength": 1000
+                }
+            }
+        },
+        "platform.RequestDocumentsRequest": {
+            "type": "object",
+            "required": [
+                "needed"
+            ],
+            "properties": {
+                "needed": {
+                    "type": "string",
+                    "maxLength": 1000
+                },
+                "upload_by": {
+                    "type": "string",
+                    "example": "2026-12-31"
                 }
             }
         },

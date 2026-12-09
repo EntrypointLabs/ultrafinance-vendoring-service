@@ -17,7 +17,7 @@ import (
 
 // createAPIKey makes a new API key.
 // @Summary Create an API key
-// @Description Makes a secret, publishable or agent key. A publishable key may hold markets:read alone; any other scope answers 422. The token in the response ("key_id.secret", or just the key id for a publishable key) is shown only this once. Needs the admin role and a recent second factor check. Retry safely with the same Idempotency-Key.
+// @Description Makes a secret, publishable or agent key. A publishable key may hold markets:read alone; any other scope answers 422. The token in the response ("key_id.secret", or just the key id for a publishable key) is shown only this once. A live key can only be made for a live app: a draft app, whose business is not verified yet, answers 409 business_not_verified and takes test keys only. Needs the admin role and a recent second factor check. Retry safely with the same Idempotency-Key.
 // @Tags api-keys
 // @Accept json
 // @Produce json
@@ -30,6 +30,7 @@ import (
 // @Failure 401 {object} httperror.Response
 // @Failure 403 {object} httperror.Response
 // @Failure 404 {object} httperror.Response
+// @Failure 409 {object} httperror.Response "A live key for an app that is not live yet"
 // @Failure 422 {object} httperror.Response
 // @Security SessionAuth
 // @Router /console/v1/organizations/{org_id}/apps/{app_id}/api-keys [post]

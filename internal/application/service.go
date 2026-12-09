@@ -23,11 +23,13 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 )
 
-// These are the queue topics announced when the kill switch changes, and the status a new app starts in.
+// These are the statuses a new app starts in, the organization statuses that matter when one is created and the business check outcome that lets an app start live.
 const (
 	appStatusDraft  = "draft"
+	appStatusLive   = "live"
 	statusClosed    = "closed"
 	statusSuspended = "suspended"
+	kybApproved     = "approved"
 )
 
 // slugPattern is the shape an app slug must have, the same as the database rule.
@@ -39,7 +41,7 @@ type service struct {
 	repo repository
 }
 
-// createApp adds a draft app to an organization, or returns the same app again when the request is a repeat.
+// createApp adds an app to an organization, live when the organization is active with an approved business check and a draft otherwise, or returns the same app again when the request is a repeat.
 func (s *service) createApp(ctx context.Context, org model.Organization, by caller, req createAppRequest) (model.App, bool, error) {
 	if org.Status == statusSuspended || org.Status == statusClosed {
 		return model.App{}, false, httperror.Conflict("this organization is " + org.Status + " and cannot create apps")
@@ -60,6 +62,9 @@ func (s *service) createApp(ctx context.Context, org model.Organization, by call
 		Status:         appStatusDraft,
 		CreatedAt:      now,
 		UpdatedAt:      now,
+	}
+	if org.Status == statusActive && org.KYBStatus == kybApproved {
+		row.Status, row.LiveAt = appStatusLive, &now
 	}
 	var app model.App
 	var created bool
