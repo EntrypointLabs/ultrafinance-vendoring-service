@@ -79,6 +79,11 @@ func (f *fakeRouting) count() int {
 // creds are the caller credentials every test call carries.
 var creds = mcp.Credentials{Authorization: "Bearer uf_sk_live_abc.secret", Origin: "https://app.example", BundleID: "com.example.app", IP: "203.0.113.7"}
 
+// channelToken stands in for this service's signer and returns the token every tool call carries to routing.
+func channelToken() (string, error) {
+	return "channel-token", nil
+}
+
 // newTools starts a fake routing that answers 200 with reply and returns it with the tools calling it.
 func newTools(t *testing.T, reply string) (*fakeRouting, map[string]mcp.Tool) {
 	t.Helper()
@@ -86,7 +91,7 @@ func newTools(t *testing.T, reply string) (*fakeRouting, map[string]mcp.Tool) {
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
 	byName := map[string]mcp.Tool{}
-	for _, tool := range Tools(upstream.Forwarding("routing", srv.URL, srv.Client()))(httpapi.Deps{}) {
+	for _, tool := range Tools(upstream.Forwarding("routing", srv.URL, srv.Client()), channelToken)(httpapi.Deps{}) {
 		byName[tool.Name] = tool
 	}
 	return fake, byName
@@ -155,6 +160,7 @@ func TestReadsForwardTheCaller(t *testing.T) {
 	require.Equal(t, creds.Origin, got.header.Get("Origin"))
 	require.Equal(t, creds.BundleID, got.header.Get(apikey.BundleIDHeader))
 	require.Equal(t, creds.IP, got.header.Get("X-Forwarded-For"))
+	require.Equal(t, "channel-token", got.header.Get(ChannelHeader))
 
 	_, err = run(t, tools["get_candles"], mcp.Args{"venue": "jupiter", "symbol": "SOL", "interval": "1m", "from": "1700000000", "ignored": "x"})
 	require.NoError(t, err)
@@ -169,6 +175,28 @@ func TestReadsForwardTheCaller(t *testing.T) {
 	_, err = run(t, tools["list_venues"], mcp.Args{})
 	require.NoError(t, err)
 	require.Equal(t, "/v1/venues", fake.last(t).path)
+}
+
+// TestChannelToken checks a write carries the channel token, that no signer sends no header, and that a signer that fails stops the call before routing.
+func TestChannelToken(t *testing.T) {
+	fake, tools := newTools(t, `{"orderId":"9"}`)
+	args := mcp.Args{"venue": "hyperliquid", "account": "0xabc", "symbol": "BTC", "side": "buy", "type": "market", "size": "1", "idempotency_key": "k1"}
+	_, err := run(t, tools["place_order"], args)
+	require.NoError(t, err)
+	require.Equal(t, "channel-token", fake.last(t).header.Get(ChannelHeader))
+
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	client := upstream.Forwarding("routing", srv.URL, srv.Client())
+	ctx := mcp.WithCredentials(context.Background(), creds)
+	_, err = caller{routing: client}.do(ctx, upstream.Request{Method: http.MethodGet, Path: "/v1/venues"})
+	require.NoError(t, err)
+	require.NotContains(t, fake.last(t).header, ChannelHeader)
+	before := fake.count()
+	broken := func() (string, error) { return "", errors.New("no key") }
+	_, err = caller{routing: client, channel: broken}.do(ctx, upstream.Request{Method: http.MethodGet, Path: "/v1/venues"})
+	require.Error(t, err)
+	require.Equal(t, before, fake.count())
 }
 
 // TestListMarketsPages checks list_markets asks for 100 markets by default and hands back routing's next cursor.

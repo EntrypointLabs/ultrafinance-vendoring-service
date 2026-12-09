@@ -1,13 +1,15 @@
 // Handlers for the console and for platform staff. The console reads and saves the app's copy trading settings,
-// pages through saved versions by version number, lists traders and follows, and approves, pauses, resumes and
-// delists traders. Staff get read-only lists of an app's traders and follows.
+// pages through saved versions by version number, reads the app's copy volume from routing, lists traders and
+// follows, and approves, pauses, resumes and delists traders. Staff get read-only lists of an app's traders and follows.
 
 package copytrading
 
 import (
 	"context"
 	"net/http"
+	"strconv"
 
+	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
@@ -41,6 +43,45 @@ func (h *handler) getSettings(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, toSettingsResponse(settings))
+}
+
+// getVolume replies with how much of the app's copy trading was placed or skipped over the last days.
+// @Summary Get copy trading volume
+// @Description Returns the USD volume and count of copy orders routing placed for the app over the last days, the count it skipped, and copied_share_pct: the share of copy orders that were placed, with one decimal, null when there were none. Any member of the organization may read it.
+// @Tags copy trading
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param days query int false "Days to look back, 1 to 90, default 30"
+// @Success 200 {object} volumeResponse
+// @Failure 400 {object} httperror.Response "days is not a number from 1 to 90"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Failure 502 {object} httperror.Response "Routing failed (upstream_error)"
+// @Failure 503 {object} httperror.Response "Routing is not configured (routing_not_configured)"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/copy/volume [get]
+func (h *handler) getVolume(c *gin.Context) {
+	who, err := h.who(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	days := defaultVolumeDays
+	if raw := c.Query(daysQuery); raw != "" {
+		if days, err = strconv.Atoi(raw); err != nil || days < 1 || days > maxVolumeDays {
+			h.d.Fail(c, httperror.BadRequest("days must be a number from 1 to "+strconv.Itoa(maxVolumeDays)))
+			return
+		}
+	}
+	out, err := h.svc.volume(c.Request.Context(), who.appID, days)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
 }
 
 // listSettingsVersions replies with one page of the app's saved settings versions, newest first.
@@ -363,6 +404,26 @@ func (h *handler) adminListFollows(c *gin.Context) {
 // @Router /v1/copy/settings [get]
 func (h *handler) keyGetSettings(c *gin.Context) {
 	h.getSettings(c)
+}
+
+// keyGetVolume answers GET /v1/copy/volume for an API key with the same rules as the console route.
+// @Summary Get copy trading volume
+// @Description Returns the USD volume and count of copy orders routing placed for the app over the last days, the count it skipped, and copied_share_pct: the share of copy orders that were placed, with one decimal, null when there were none. With an API key it needs a secret key with the copy:read scope.
+// @Tags copy trading
+// @Produce json
+// @Security APIKeyAuth
+// @Param days query int false "Days to look back, 1 to 90, default 30"
+// @Success 200 {object} volumeResponse
+// @Failure 400 {object} httperror.Response "days is not a number from 1 to 90"
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the copy:read scope"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Failure 502 {object} httperror.Response "Routing failed (upstream_error)"
+// @Failure 503 {object} httperror.Response "Routing is not configured (routing_not_configured)"
+// @Router /v1/copy/volume [get]
+func (h *handler) keyGetVolume(c *gin.Context) {
+	h.getVolume(c)
 }
 
 // keyListSettingsVersions answers GET /v1/copy/settings/versions for an API key with the same rules as the console route.

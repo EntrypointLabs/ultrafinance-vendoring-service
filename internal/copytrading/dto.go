@@ -13,6 +13,22 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 )
 
+// volumeResponse is how much of the app's copy trading was placed and how many copy orders were skipped over the last days; copied_share_pct is the share of copy orders that were placed, null when there were none.
+type volumeResponse struct {
+	Days            int     `json:"days" example:"30"`
+	CopiedVolumeUSD string  `json:"copied_volume_usd" example:"1250.00"`
+	CopiedOrders    int64   `json:"copied_orders" example:"42"`
+	SkippedOrders   int64   `json:"skipped_orders" example:"6"`
+	CopiedSharePct  *string `json:"copied_share_pct" example:"87.5"`
+}
+
+// routingVolume is routing's count of an app's copy orders over the last days.
+type routingVolume struct {
+	CopiedVolumeUSD string `json:"copied_volume_usd"`
+	CopiedOrders    int64  `json:"copied_orders"`
+	SkippedOrders   int64  `json:"skipped_orders"`
+}
+
 // settingsRequest is the full set of copy trading rules a business saves as one new version.
 type settingsRequest struct {
 	EffectiveAt       *time.Time       `json:"effective_at"`

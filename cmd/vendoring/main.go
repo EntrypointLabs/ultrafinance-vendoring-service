@@ -162,7 +162,7 @@ func applyMigrations(ctx context.Context, db *postgres.DB, log *zap.Logger) erro
 
 // modules returns every part of the service that adds routes, with the market sync and market policy routes working through sync and policy, the console's wallet and routing routes through up and the MCP sign-in through signIn.
 func modules(sync *marketsync.Syncer, policy *marketpolicy.Worker, up upstreams, signIn *oauth.Service) []httpapi.Module {
-	tools := []func(httpapi.Deps) []mcp.Tool{application.Tools, credential.Tools, customer.Tools(up.walletRead), referral.Tools, copytrading.Tools, trading.Tools(up.trading)}
+	tools := []func(httpapi.Deps) []mcp.Tool{application.Tools, credential.Tools, customer.Tools(up.walletRead), referral.Tools, copytrading.Tools, trading.Tools(up.trading, up.channel)}
 	return []httpapi.Module{
 		identity.Register,
 		organization.Register,
@@ -170,7 +170,7 @@ func modules(sync *marketsync.Syncer, policy *marketpolicy.Worker, up upstreams,
 		application.RegisterClose(up.walletRead),
 		credential.Register(up.routing),
 		customer.Register(up.walletRead),
-		copytrading.Register,
+		copytrading.Register(up.routing),
 		referral.Register,
 		apilog.Register,
 		platform.Register,
@@ -222,15 +222,16 @@ func newMarketSync(cfg config.Config, db *postgres.DB, log *zap.Logger) (*auth.S
 	return tokens, syncer, nil
 }
 
-// upstreams holds the clients the console routes call the wallet and routing services with, and the one the MCP trading tools call routing with.
+// upstreams holds the clients the console routes call the wallet and routing services with, the one the MCP trading tools call routing with and the token those calls carry to say they came through MCP.
 type upstreams struct {
 	walletRead  *upstream.Client
 	walletWrite *upstream.Client
 	routing     *upstream.Client
 	trading     *upstream.Client
+	channel     func() (string, error)
 }
 
-// newUpstreams builds the wallet and routing clients, each carrying this service's own service token, plus the MCP trading client, which carries the caller's own key instead; a service without an address gets a client that answers 503.
+// newUpstreams builds the wallet and routing clients, each carrying this service's own service token, plus the MCP trading client, which carries the caller's own key instead and, when this service can sign tokens, a routing token marking the call as MCP; a service without an address gets a client that answers 503.
 func newUpstreams(cfg config.Config, tokens *auth.Signer) upstreams {
 	client := func(name, baseURL, audience string, scopes ...string) *upstream.Client {
 		if baseURL == "" {
@@ -238,11 +239,16 @@ func newUpstreams(cfg config.Config, tokens *auth.Signer) upstreams {
 		}
 		return upstream.New(name, baseURL, &http.Client{Transport: auth.Transport(tokens, audience, nil, scopes...)})
 	}
+	var channel func() (string, error)
+	if tokens != nil {
+		channel = func() (string, error) { return tokens.ServiceToken(cfg.Sync.RoutingAudience) }
+	}
 	return upstreams{
 		walletRead:  client("wallet", cfg.Wallet.URL, cfg.Wallet.Audience, walletScopeRead),
 		walletWrite: client("wallet", cfg.Wallet.URL, cfg.Wallet.Audience, walletScopeRead, walletScopeWrite),
 		routing:     client("routing", cfg.Sync.RoutingURL, cfg.Sync.RoutingAudience),
 		trading:     upstream.Forwarding("routing", cfg.MCP.RoutingURL, &http.Client{}),
+		channel:     channel,
 	}
 }
 

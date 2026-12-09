@@ -11,16 +11,19 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
 )
 
-// Register adds this package's routes to the service.
-func Register(d httpapi.Deps, r httpapi.Routes) {
-	h := &handler{d: d, svc: &service{db: d.DB.DB}}
-	g := r.Guards
-	registerConsole(h, r.OrgApp, g)
-	registerAPI(h, r.API, g)
-	r.AdminData.GET("/copy/traders", h.adminListTraders)
-	r.AdminData.GET("/copy/follows", h.adminListFollows)
+// Register returns the module that adds this package's routes, reading copy volume through the routing client.
+func Register(routing *upstream.Client) httpapi.Module {
+	return func(d httpapi.Deps, r httpapi.Routes) {
+		h := &handler{d: d, svc: &service{db: d.DB.DB, routing: routing}}
+		g := r.Guards
+		registerConsole(h, r.OrgApp, g)
+		registerAPI(h, r.API, g)
+		r.AdminData.GET("/copy/traders", h.adminListTraders)
+		r.AdminData.GET("/copy/follows", h.adminListFollows)
+	}
 }
 
 // registerConsole adds the routes the business uses from the console to set rules and manage traders.
@@ -28,6 +31,7 @@ func registerConsole(h *handler, r gin.IRouter, g *authn.Guards) {
 	r.GET("/copy/settings", h.getSettings)
 	r.GET("/copy/settings/versions", h.listSettingsVersions)
 	r.POST("/copy/settings", g.Role(authn.RoleAdmin), g.MFA(), g.Idempotency(), h.saveSettings)
+	r.GET("/copy/volume", h.getVolume)
 	r.GET("/copy/traders", h.consoleListTraders)
 	r.GET("/copy/traders/:"+traderParam, h.consoleGetTrader)
 	r.GET("/copy/follows", h.consoleListFollows)
@@ -59,6 +63,7 @@ func registerAPI(h *handler, r gin.IRouter, g *authn.Guards) {
 	settings.GET("", h.keyGetSettings)
 	settings.GET("/versions", h.keyListSettingsVersions)
 	r.POST("/copy/settings", append(g.KeyWrite(apikey.ScopeCopyWrite), h.keySaveSettings)...)
+	r.GET("/copy/volume", append(g.KeyRead(apikey.ScopeCopyRead), h.keyGetVolume)...)
 	decide := r.Group("/copy/traders/:"+traderParam, g.KeyWrite(apikey.ScopeCopyWrite)...)
 	decide.POST("/approve", h.keyApproveTrader)
 	decide.POST("/reject", h.keyRejectTrader)

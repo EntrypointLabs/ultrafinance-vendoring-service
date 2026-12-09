@@ -752,6 +752,24 @@ definitions:
       public_name:
         type: string
     type: object
+  copytrading.volumeResponse:
+    properties:
+      copied_orders:
+        example: 42
+        type: integer
+      copied_share_pct:
+        example: "87.5"
+        type: string
+      copied_volume_usd:
+        example: "1250.00"
+        type: string
+      days:
+        example: 30
+        type: integer
+      skipped_orders:
+        example: 6
+        type: integer
+    type: object
   credential.APIKeyResponse:
     properties:
       agent_id:
@@ -9252,6 +9270,67 @@ paths:
       summary: Resume a trader
       tags:
       - copy trading
+  /console/v1/organizations/{org_id}/apps/{app_id}/copy/volume:
+    get:
+      description: 'Returns the USD volume and count of copy orders routing placed
+        for the app over the last days, the count it skipped, and copied_share_pct:
+        the share of copy orders that were placed, with one decimal, null when there
+        were none. Any member of the organization may read it.'
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      - description: Days to look back, 1 to 90, default 30
+        in: query
+        name: days
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/copytrading.volumeResponse'
+        "400":
+          description: days is not a number from 1 to 90
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "502":
+          description: Routing failed (upstream_error)
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "503":
+          description: Routing is not configured (routing_not_configured)
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: Get copy trading volume
+      tags:
+      - copy trading
   /console/v1/organizations/{org_id}/apps/{app_id}/customers:
     get:
       description: Pages through the app's customers, newest first, for console users.
@@ -17320,6 +17399,57 @@ paths:
       security:
       - APIKeyAuth: []
       summary: Withdraw a trader
+      tags:
+      - copy trading
+  /v1/copy/volume:
+    get:
+      description: 'Returns the USD volume and count of copy orders routing placed
+        for the app over the last days, the count it skipped, and copied_share_pct:
+        the share of copy orders that were placed, with one decimal, null when there
+        were none. With an API key it needs a secret key with the copy:read scope.'
+      parameters:
+      - description: Days to look back, 1 to 90, default 30
+        in: query
+        name: days
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/copytrading.volumeResponse'
+        "400":
+          description: days is not a number from 1 to 90
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid API key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not a secret key, or the key lacks the copy:read scope
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "502":
+          description: Routing failed (upstream_error)
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "503":
+          description: Routing is not configured (routing_not_configured)
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: Get copy trading volume
       tags:
       - copy trading
   /v1/customers:

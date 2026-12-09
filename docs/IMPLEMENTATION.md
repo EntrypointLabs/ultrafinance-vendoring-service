@@ -196,6 +196,15 @@ outside; these are the rules the code relies on.
   move state check the current state first, so a repeat writes no second audit event.
 - Changing the app (rename), switching a product and listing a market now also need a
   recent second factor in the console, like limits and fees.
+- The trading policy (`app_trading_policy`) is one versioned row per save, written under the app lock. A save
+  is compared with the newest version (country lists as sorted sets) and adds nothing when the terms match, so
+  a repeat writes no version and no audit event. A pin is checked against the `market` table for a row of that
+  venue and product. Reading with no version answers an empty policy at version 0 instead of 404, so the
+  console needs no special case. The response lists countries blocked from everything first, then those
+  blocked from perps, each sorted. The wallet and routing read the table themselves; this service only checks
+  `blocked_countries` when a customer's country is set.
+- Tier limits have no "same terms" check: every save is a new version, as before. `spot_enabled` and
+  `perps_enabled` default to true when left out.
 
 ### Settings with an API key (group (a))
 
@@ -220,7 +229,8 @@ outside; these are the rules the code relies on.
   /v1/tier-limits/{tier}/versions`, `POST /v1/tier-limits/{tier}`, `GET /v1/trading-fee[/versions]`, `POST
   /v1/trading-fee`, `GET /v1/usage`, `GET /v1/access-grants`, `GET /v1/logs`, `GET /v1/analytics`, `GET
   /v1/audit-events`, `GET/PUT /v1/market-policy`, `GET /v1/markets/new`, `GET /v1/prediction-venues`, `PUT
-  /v1/prediction-venues/{venue}`, `PUT /v1/customers/{id}/risk-state`, `GET /v1/copy/settings[/versions]`,
+  /v1/prediction-venues/{venue}`, `GET/PUT /v1/trading-policy`, `PUT /v1/customers/{id}/risk-state`, `PUT
+  /v1/customers/{id}/country`, `GET /v1/copy/volume`, `GET /v1/copy/settings[/versions]`,
   `POST /v1/copy/settings`, `POST /v1/copy/traders/{id}/{approve,reject,pause,resume,delist}`, `GET
   /v1/referral-settings/versions`, `POST /v1/referral-settings`, `POST /v1/referrals/{id}/approve`, `GET
   /v1/webhooks`, `GET /v1/webhooks/event-types`, `GET /v1/webhooks/{id}[/deliveries]`, `PATCH
@@ -263,6 +273,20 @@ outside; these are the rules the code relies on.
   lock routing out of every internal route. Routing caches answers and runs its own limits per client.
 - Routing must be listed in `AUTH_SERVICE_ISSUERS`. Its requests share the internal rate limit (by address,
   then by service), `RATE_LIMIT_RPS`/`RATE_LIMIT_BURST`; a busy routing with many cold keys may need more.
+- Agent limits (`order_limit_usd`, `max_leverage`, `allowed_markets`, `access`, `expires_at`) are stored on
+  the agent and only enforced where the order is: the key check returns them (left out when unset, `agent_access`
+  always for an agent key) and routing applies them. `allowed_markets` is kept as given, trimmed, repeats
+  dropped, 1 to 200 symbols; null means every market and an empty list is refused. A new `expires_at` must be
+  ahead; sending the stored time again is not a change. The kit's verifier answers `ErrAgentExpired` (401
+  `agent_expired`) on `/v1`, `/v1/mcp` and the key check alike.
+- The channel check lives in `Guards.admitKey`, shared by the `/v1` and MCP guards: `apikey.Row.AllowsChannel`
+  refuses an `api` agent on MCP and an `mcp` agent on REST with 403 `agent_access_denied`. The key check does
+  not apply it, because routing knows its own channel: the MCP trading tools add `X-UF-Channel-Token`, a
+  service token from this service's signer for `ROUTING_AUDIENCE`, and send nothing when no signing key is set.
+- `spent_usd_today` is read from routing's `GET /v1/internal/agent-spend` for the agents on the page (at most
+  200) with a 3 second limit, only on `GET` of one agent or the list. A failure is logged and leaves the field
+  null, so the list never fails because routing is down; an agent routing leaves out shows `"0.00"`. Write
+  replies, bulk pause replies and MCP tools leave it null.
 
 ### Customers (`internal/customer`)
 
@@ -273,11 +297,19 @@ outside; these are the rules the code relies on.
 - The console changes a tier with `PATCH .../customers/{customer_id}` (admin, second factor, a reason, which
   the audit event keeps); API keys may send a reason too. The wallet reads `customer.tier` on every order, so
   the tier's limits apply at once. There is no customer updated webhook event, so none is sent.
+- `country` is optional jurisdiction data, upper-cased on input and checked against the newest trading
+  policy's `blocked_countries` before the write (403 `region_blocked`); countries blocked from perps alone may
+  still be customers. `PATCH /v1/customers/{id}` and the console's `PATCH` take `tier`, `country` or both (the console
+  still needs its reason), and the `country` routes reuse the same update, so a repeat changes nothing. A create for a reference that already has an open
+  customer returns it unchanged, country included. Erasing clears the country.
 
 ### Copy trading (`internal/copytrading`)
 
 - Settings are versions. One trader row per customer and one live follow per trader and copier; inserts skip
   existing rows and status changes save only from the status read.
+- `GET .../copy/volume` reads routing's `GET /v1/internal/copy-volume?app_id=&days=` with this service's
+  token and adds `copied_share_pct`: placed orders over placed plus skipped, one decimal, null when there were
+  none. Without `ROUTING_URL` it answers `503 routing_not_configured`.
 - Delisting a trader stops all its follows in the same transaction. Pausing, stopping and delisting still
   work after copy trading is switched off, so an app can always wind down. The trader's public name stays out
   of the audit trail.

@@ -1,6 +1,7 @@
-// Lists every route for apps and what an app offers: signing pause and resume, trusted networks and websites, capabilities,
-// products, markets, tier limits, the trading fee, the trading policy, usage and staff access grants. The everyday ones are also open to API keys:
-// reads to a secret key with the scope, changes to a live secret server key with the scope and a retry key. Fees and limits use apps:*.
+// Lists every route for apps and what an app offers: signing pause and resume, trusted networks and websites,
+// capabilities, products, markets, tier limits, the trading fee, the trading policy, usage and staff access grants.
+// The everyday ones are also open to API keys: reads to a secret key with the scope, changes to a live secret server
+// key with the scope and a retry key. Fees, limits and the policy use apps:*.
 
 package application
 

@@ -1,6 +1,7 @@
 // The trading and market data tools the MCP server offers. Each calls routing's /v1 REST API with the caller's own
 // Authorization header, website, mobile app and address, so routing checks the key's scopes, test-key limits and
-// account ownership itself. Writes need an idempotency_key, sent as Idempotency-Key. Replies are routing's own JSON.
+// account ownership itself, plus this service's own token in X-UF-Channel-Token so routing knows the call came through MCP.
+// Writes need an idempotency_key, sent as Idempotency-Key. Replies are routing's own JSON.
 
 package trading
 
@@ -8,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -54,15 +56,19 @@ var orderFields = []struct{ arg, field string }{
 	{argClientID, "clientId"},
 }
 
-// caller calls routing for one tool call with the caller's own credentials.
+// ChannelHeader carries this service's own token on every routing call a tool makes, so routing can tell an MCP call from a direct one.
+const ChannelHeader = "X-UF-Channel-Token"
+
+// caller calls routing for one tool call with the caller's own credentials and, when channel is set, the token it returns as proof the call came through MCP.
 type caller struct {
 	routing *upstream.Client
+	channel func() (string, error)
 }
 
-// Tools returns the module source that hands the MCP server the trading tools, calling routing through the given forwarding client.
-func Tools(routing *upstream.Client) func(httpapi.Deps) []mcp.Tool {
+// Tools returns the module source that hands the MCP server the trading tools, calling routing through the given forwarding client and marking each call with the token channel returns; a nil channel sends no mark.
+func Tools(routing *upstream.Client, channel func() (string, error)) func(httpapi.Deps) []mcp.Tool {
 	return func(httpapi.Deps) []mcp.Tool {
-		return tools(caller{routing: routing})
+		return tools(caller{routing: routing, channel: channel})
 	}
 }
 
@@ -311,7 +317,7 @@ func (c caller) get(ctx context.Context, path string, query url.Values) (any, er
 	return json.RawMessage(reply.Body), nil
 }
 
-// do sends one request to routing with the caller's credentials; without them the call is refused.
+// do sends one request to routing with the caller's credentials and the channel token; without credentials the call is refused.
 func (c caller) do(ctx context.Context, req upstream.Request) (upstream.Reply, error) {
 	creds, ok := mcp.CredentialsFrom(ctx)
 	if !ok || creds.Authorization == "" {
@@ -326,6 +332,13 @@ func (c caller) do(ctx context.Context, req upstream.Request) (upstream.Reply, e
 	}
 	if creds.IP != "" {
 		req.Header.Set("X-Forwarded-For", creds.IP)
+	}
+	if c.channel != nil {
+		token, err := c.channel()
+		if err != nil {
+			return upstream.Reply{}, fmt.Errorf("trading: signing the channel token: %w", err)
+		}
+		req.Header.Set(ChannelHeader, token)
 	}
 	reply, err := c.routing.Do(ctx, req)
 	if he, ok := errors.AsType[*httperror.Error](err); ok && he.Code == middleware.CodeOutcomeUnknown {

@@ -7514,6 +7514,95 @@ const docTemplate = `{
                 }
             }
         },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/copy/volume": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Returns the USD volume and count of copy orders routing placed for the app over the last days, the count it skipped, and copied_share_pct: the share of copy orders that were placed, with one decimal, null when there were none. Any member of the organization may read it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "copy trading"
+                ],
+                "summary": "Get copy trading volume",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Days to look back, 1 to 90, default 30",
+                        "name": "days",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/copytrading.volumeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "days is not a number from 1 to 90",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "Routing failed (upstream_error)",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "Routing is not configured (routing_not_configured)",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/console/v1/organizations/{org_id}/apps/{app_id}/customers": {
             "get": {
                 "security": [
@@ -18936,6 +19025,81 @@ const docTemplate = `{
                 }
             }
         },
+        "/v1/copy/volume": {
+            "get": {
+                "security": [
+                    {
+                        "APIKeyAuth": []
+                    }
+                ],
+                "description": "Returns the USD volume and count of copy orders routing placed for the app over the last days, the count it skipped, and copied_share_pct: the share of copy orders that were placed, with one decimal, null when there were none. With an API key it needs a secret key with the copy:read scope.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "copy trading"
+                ],
+                "summary": "Get copy trading volume",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Days to look back, 1 to 90, default 30",
+                        "name": "days",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/copytrading.volumeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "days is not a number from 1 to 90",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Not a secret key, or the key lacks the copy:read scope",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "Routing failed (upstream_error)",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "Routing is not configured (routing_not_configured)",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/v1/customers": {
             "get": {
                 "security": [
@@ -24202,6 +24366,31 @@ const docTemplate = `{
                 },
                 "public_name": {
                     "type": "string"
+                }
+            }
+        },
+        "copytrading.volumeResponse": {
+            "type": "object",
+            "properties": {
+                "copied_orders": {
+                    "type": "integer",
+                    "example": 42
+                },
+                "copied_share_pct": {
+                    "type": "string",
+                    "example": "87.5"
+                },
+                "copied_volume_usd": {
+                    "type": "string",
+                    "example": "1250.00"
+                },
+                "days": {
+                    "type": "integer",
+                    "example": 30
+                },
+                "skipped_orders": {
+                    "type": "integer",
+                    "example": 6
                 }
             }
         },

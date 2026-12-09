@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -34,6 +36,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/testdb"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
 )
 
 // These are the browser origin the publishable test key may be used from and the API paths the tests call.
@@ -59,8 +62,14 @@ type attempt struct {
 	body                      any
 }
 
-// newWorld creates a fresh database, the real router on top of it and one app that has copy trading, perps and spot switched on.
+// newWorld creates a fresh database, the real router on top of it and one app that has copy trading, perps and spot switched on, with no routing service configured.
 func newWorld(t *testing.T) world {
+	t.Helper()
+	return newWorldWith(t, upstream.New("routing", "", nil))
+}
+
+// newWorldWith creates a world whose copy volume route reads from the given routing client.
+func newWorldWith(t *testing.T, routing *upstream.Client) world {
 	t.Helper()
 	db := testdb.New(t)
 	fetcher, err := auth.NewJWKSFetcher(auth.Issuer{Name: "staff", JWKSURL: "https://staff.example/jwks.json", Kind: auth.User})
@@ -76,7 +85,7 @@ func newWorld(t *testing.T) world {
 	cfg.Server.MaxBodyBytes = 1 << 20
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	httpapi.Register(engine, httpapi.Deps{DB: db, Log: zap.NewNop(), Cfg: cfg, Errors: httpapi.NewErrorMapper()}, guards, "{}", Register)
+	httpapi.Register(engine, httpapi.Deps{DB: db, Log: zap.NewNop(), Cfg: cfg, Errors: httpapi.NewErrorMapper()}, guards, "{}", Register(routing))
 	return addWorld(t, db, engine)
 }
 
@@ -275,6 +284,50 @@ func countOutbox(t *testing.T, w world, topic string) int {
 	n, err := w.db.NewSelect().Model((*model.Outbox)(nil)).Where("app_id = ?", w.app.AppID).Where("topic = ?", topic).Count(context.Background())
 	require.NoError(t, err)
 	return int(n)
+}
+
+// TestCopyVolume checks the volume route passes the app and days to routing, works out the copied share, refuses bad days and wrong callers, and answers 503 without routing and 502 when routing fails.
+func TestCopyVolume(t *testing.T) {
+	var asked url.Values
+	reply := `{"days":7,"copied_volume_usd":"1250.50","copied_orders":7,"skipped_orders":1}`
+	status := http.StatusOK
+	routing := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != copyVolumePath {
+			http.NotFound(rw, r)
+			return
+		}
+		asked = r.URL.Query()
+		rw.Header().Set("Content-Type", "application/json")
+		rw.WriteHeader(status)
+		_, _ = rw.Write([]byte(reply))
+	}))
+	t.Cleanup(routing.Close)
+	w := newWorldWith(t, upstream.New("routing", routing.URL, routing.Client()))
+	viewer := signIn(t, w, authn.RoleViewer, false)
+
+	got := ask[map[string]any](t, w, http.MethodGet, w.console("/copy/volume?days=7"), viewer, nil, http.StatusOK)
+	require.Equal(t, map[string]any{"days": 7.0, "copied_volume_usd": "1250.50", "copied_orders": 7.0, "skipped_orders": 1.0, "copied_share_pct": "87.5"}, got)
+	require.Equal(t, url.Values{"app_id": {strconv.Itoa(w.app.AppID)}, "days": {"7"}}, asked)
+
+	reply = `{"days":30,"copied_volume_usd":"0.00","copied_orders":0,"skipped_orders":0}`
+	none := ask[map[string]any](t, w, http.MethodGet, "/v1/copy/volume", w.key, nil, http.StatusOK)
+	require.Equal(t, map[string]any{"days": 30.0, "copied_volume_usd": "0.00", "copied_orders": 0.0, "skipped_orders": 0.0, "copied_share_pct": nil}, none)
+	require.Equal(t, "30", asked.Get("days"))
+	reply = `{"days":90,"copied_volume_usd":"10.00","copied_orders":1,"skipped_orders":2}`
+	require.Equal(t, "33.3", ask[map[string]any](t, w, http.MethodGet, "/v1/copy/volume?days=90", w.key, nil, http.StatusOK)["copied_share_pct"])
+
+	for _, days := range []string{"0", "91", "-1", "week"} {
+		expect(t, w, http.MethodGet, w.console("/copy/volume?days="+days), viewer, nil, http.StatusBadRequest)
+	}
+	expect(t, w, http.MethodGet, "/v1/copy/volume", addKey(t, w, apikey.KindSecret, apikey.ScopeCustomersRead), nil, http.StatusForbidden)
+	expect(t, w, http.MethodGet, "/v1/copy/volume", addKey(t, w, apikey.KindPublishable, apikey.ScopeCopyRead), nil, http.StatusForbidden)
+	expect(t, w, http.MethodGet, w.console("/copy/volume"), "", nil, http.StatusUnauthorized)
+	status = http.StatusInternalServerError
+	expect(t, w, http.MethodGet, w.console("/copy/volume"), viewer, nil, http.StatusBadGateway)
+
+	off := newWorld(t)
+	rec := expect(t, off, http.MethodGet, off.console("/copy/volume"), off.admin, nil, http.StatusServiceUnavailable)
+	require.Contains(t, rec.Body.String(), "routing_not_configured")
 }
 
 // TestSettingsVersions walks saving settings: one version per real change, none for a repeat, which version is in force and the app's own limits.
