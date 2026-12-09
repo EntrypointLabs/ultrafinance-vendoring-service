@@ -104,7 +104,7 @@ func (h handler) putPolicy(c *gin.Context) {
 
 // listNew lists the markets the sync listed recently with what the app's policy did.
 // @Summary List new markets
-// @Description Markets the catalog sync listed in the last days (default MARKET_POLICY_WATCH_DAYS, at most 30), highest 24h volume first, then liquidity, then newest; a missing figure ranks last. Each shows the venue's figures, every decision the app's policy made (reason listed or trending; outcome enabled, notified or skipped with detail; notice none, sent, digest or digested), the app's own setting, and enable: the existing PUT on the app market, ready to send, while the market is not listed for the app. Any member may read.
+// @Description Markets the catalog sync listed in the last days (default MARKET_POLICY_WATCH_DAYS, at most 30), highest 24h volume first, then liquidity, then newest; a missing figure ranks last. Each shows the venue's figures, every decision the app's policy made (reason listed or trending; outcome enabled, notified or skipped with detail; notice none, sent, digest or digested), the app's own setting, and enable: the existing PUT on the app market, ready to send, while the market is not listed for the app. total counts every market that matches the filters, and listed_7d and listed_24h those listed in the last seven days and the last day, however few items the limit returns. Any member may read.
 // @Tags markets
 // @Produce json
 // @Param org_id path string true "Organization id"
@@ -114,7 +114,7 @@ func (h handler) putPolicy(c *gin.Context) {
 // @Param product query string false "Only this product" Enums(perps, spot, predictions)
 // @Param min_volume_24h_usd query string false "Only markets with at least this 24h volume in US dollars"
 // @Param limit query int false "How many, 1 to 200 (default 50)"
-// @Success 200 {object} httpapi.List[marketpolicy.NewMarketView]
+// @Success 200 {object} marketpolicy.NewMarketList
 // @Failure 400 {object} httperror.Response
 // @Failure 401 {object} httperror.Response
 // @Failure 404 {object} httperror.Response
@@ -131,12 +131,12 @@ func (h handler) listNew(c *gin.Context) {
 		h.d.Fail(c, err)
 		return
 	}
-	items, err := h.w.listNew(c.Request.Context(), app, q)
+	list, err := h.w.listNew(c.Request.Context(), app, q)
 	if err != nil {
 		h.d.Fail(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, httpapi.List[NewMarketView]{Items: items})
+	c.JSON(http.StatusOK, list)
 }
 
 // newQuery checks the new markets list's query string.
@@ -249,7 +249,7 @@ func (h handler) keyPutPolicy(c *gin.Context) {
 
 // keyListNew answers GET /v1/markets/new for an API key with the same rules as the console route.
 // @Summary List new markets
-// @Description Markets the catalog sync listed in the last days (default MARKET_POLICY_WATCH_DAYS, at most 30), highest 24h volume first, then liquidity, then newest; a missing figure ranks last. Each shows the venue's figures, every decision the app's policy made (reason listed or trending; outcome enabled, notified or skipped with detail; notice none, sent, digest or digested), the app's own setting, and enable: the existing PUT on the app market, ready to send, while the market is not listed for the app. With an API key it needs a secret key with the markets:read scope.
+// @Description Markets the catalog sync listed in the last days (default MARKET_POLICY_WATCH_DAYS, at most 30), highest 24h volume first, then liquidity, then newest; a missing figure ranks last. Each shows the venue's figures, every decision the app's policy made (reason listed or trending; outcome enabled, notified or skipped with detail; notice none, sent, digest or digested), the app's own setting, and enable: the existing PUT on the app market, ready to send, while the market is not listed for the app. total counts every market that matches the filters, and listed_7d and listed_24h those listed in the last seven days and the last day, however few items the limit returns. With an API key it needs a secret key with the markets:read scope.
 // @Tags markets
 // @Produce json
 // @Param days query int false "Days back, 1 to 30"
@@ -257,7 +257,7 @@ func (h handler) keyPutPolicy(c *gin.Context) {
 // @Param product query string false "Only this product" Enums(perps, spot, predictions)
 // @Param min_volume_24h_usd query string false "Only markets with at least this 24h volume in US dollars"
 // @Param limit query int false "How many, 1 to 200 (default 50)"
-// @Success 200 {object} httpapi.List[marketpolicy.NewMarketView]
+// @Success 200 {object} marketpolicy.NewMarketList
 // @Failure 400 {object} httperror.Response
 // @Failure 401 {object} httperror.Response "Missing or invalid API key"
 // @Failure 403 {object} httperror.Response "Not a secret key, or the key lacks the markets:read scope"

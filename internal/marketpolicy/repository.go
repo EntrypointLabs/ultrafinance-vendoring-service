@@ -364,8 +364,19 @@ func newMarkets(ctx context.Context, db bun.IDB, f newFilter) ([]newMarket, erro
 	var rows []newMarket
 	q := db.NewSelect().Model(&rows).
 		ColumnExpr("market.*").
-		ColumnExpr("e.created_at as listed_at").
-		Join("join market_listed_event as e on e.market_id = market.id").
+		ColumnExpr("e.created_at as listed_at")
+	return rows, wrap("new markets", listedSince(q, f).Order("e.created_at desc").Limit(maxNewMarkets).Scan(ctx))
+}
+
+// countNewMarkets returns how many markets the filter matches, however many newMarkets would return.
+func countNewMarkets(ctx context.Context, db bun.IDB, f newFilter) (int, error) {
+	n, err := listedSince(db.NewSelect().Model((*model.Market)(nil)), f).Count(ctx)
+	return int(n), wrap("count new markets", err)
+}
+
+// listedSince narrows a market query to the markets the sync listed since the filter's time that pass the filter.
+func listedSince(q *bun.SelectQuery, f newFilter) *bun.SelectQuery {
+	q = q.Join("join market_listed_event as e on e.market_id = market.id").
 		Where("e.created_at >= ?", f.Since)
 	if f.Venue != "" {
 		q = q.Where("market.venue = ?", f.Venue)
@@ -379,5 +390,5 @@ func newMarkets(ctx context.Context, db bun.IDB, f newFilter) ([]newMarket, erro
 	if f.Handled {
 		q = q.Where("e.done_at is not null").Where("market.status <> ?", model.MarketDelisted)
 	}
-	return rows, wrap("new markets", q.Order("e.created_at desc").Limit(maxNewMarkets).Scan(ctx))
+	return q
 }

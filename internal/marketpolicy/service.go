@@ -79,8 +79,38 @@ type newList struct {
 	App    string
 }
 
-// listNew returns the markets the sync listed recently, ranked, each with the app's decisions, its own setting and the request that lists it.
-func (w *Worker) listNew(ctx context.Context, app model.App, q newList) ([]NewMarketView, error) {
+// listNew returns the markets the sync listed recently, ranked, each with the app's decisions, its own setting and the request that lists it, and how many match in all.
+func (w *Worker) listNew(ctx context.Context, app model.App, q newList) (NewMarketList, error) {
+	items, err := w.newViews(ctx, app, q)
+	if err != nil {
+		return NewMarketList{}, err
+	}
+	list := NewMarketList{Items: items}
+	if list.Total, err = countNewMarkets(ctx, w.db, q.Filter); err != nil {
+		return NewMarketList{}, err
+	}
+	if list.Listed7d, err = w.countSince(ctx, q.Filter, weekDays); err != nil {
+		return NewMarketList{}, err
+	}
+	if list.Listed24h, err = w.countSince(ctx, q.Filter, 1); err != nil {
+		return NewMarketList{}, err
+	}
+	return list, nil
+}
+
+// weekDays is how many days back the new markets reply counts as this week.
+const weekDays = 7
+
+// countSince returns how many markets match the filter within the last days, never reaching back past the filter's own time.
+func (w *Worker) countSince(ctx context.Context, f newFilter, days int) (int, error) {
+	if since := w.since(days); since.After(f.Since) {
+		f.Since = since
+	}
+	return countNewMarkets(ctx, w.db, f)
+}
+
+// newViews returns the top ranked markets the sync listed recently, each with the app's decisions, its own setting and the request that lists it.
+func (w *Worker) newViews(ctx context.Context, app model.App, q newList) ([]NewMarketView, error) {
 	rows, err := newMarkets(ctx, w.db, q.Filter)
 	if err != nil {
 		return nil, err

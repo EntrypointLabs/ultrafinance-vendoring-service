@@ -8390,7 +8390,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Markets the catalog sync listed in the last days (default MARKET_POLICY_WATCH_DAYS, at most 30), highest 24h volume first, then liquidity, then newest; a missing figure ranks last. Each shows the venue's figures, every decision the app's policy made (reason listed or trending; outcome enabled, notified or skipped with detail; notice none, sent, digest or digested), the app's own setting, and enable: the existing PUT on the app market, ready to send, while the market is not listed for the app. Any member may read.",
+                "description": "Markets the catalog sync listed in the last days (default MARKET_POLICY_WATCH_DAYS, at most 30), highest 24h volume first, then liquidity, then newest; a missing figure ranks last. Each shows the venue's figures, every decision the app's policy made (reason listed or trending; outcome enabled, notified or skipped with detail; notice none, sent, digest or digested), the app's own setting, and enable: the existing PUT on the app market, ready to send, while the market is not listed for the app. total counts every market that matches the filters, and listed_7d and listed_24h those listed in the last seven days and the last day, however few items the limit returns. Any member may read.",
                 "produces": [
                     "application/json"
                 ],
@@ -8453,7 +8453,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/httpapi.List-marketpolicy_NewMarketView"
+                            "$ref": "#/definitions/marketpolicy.NewMarketList"
                         }
                     },
                     "400": {
@@ -19194,7 +19194,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Markets the catalog sync listed in the last days (default MARKET_POLICY_WATCH_DAYS, at most 30), highest 24h volume first, then liquidity, then newest; a missing figure ranks last. Each shows the venue's figures, every decision the app's policy made (reason listed or trending; outcome enabled, notified or skipped with detail; notice none, sent, digest or digested), the app's own setting, and enable: the existing PUT on the app market, ready to send, while the market is not listed for the app. With an API key it needs a secret key with the markets:read scope.",
+                "description": "Markets the catalog sync listed in the last days (default MARKET_POLICY_WATCH_DAYS, at most 30), highest 24h volume first, then liquidity, then newest; a missing figure ranks last. Each shows the venue's figures, every decision the app's policy made (reason listed or trending; outcome enabled, notified or skipped with detail; notice none, sent, digest or digested), the app's own setting, and enable: the existing PUT on the app market, ready to send, while the market is not listed for the app. total counts every market that matches the filters, and listed_7d and listed_24h those listed in the last seven days and the last day, however few items the limit returns. With an API key it needs a secret key with the markets:read scope.",
                 "produces": [
                     "application/json"
                 ],
@@ -19243,7 +19243,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/httpapi.List-marketpolicy_NewMarketView"
+                            "$ref": "#/definitions/marketpolicy.NewMarketList"
                         }
                     },
                     "400": {
@@ -24035,20 +24035,6 @@ const docTemplate = `{
                 }
             }
         },
-        "httpapi.List-marketpolicy_NewMarketView": {
-            "type": "object",
-            "properties": {
-                "items": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/marketpolicy.NewMarketView"
-                    }
-                },
-                "next": {
-                    "type": "string"
-                }
-            }
-        },
         "httpapi.List-marketpolicy_PolicyView": {
             "type": "object",
             "properties": {
@@ -24931,6 +24917,26 @@ const docTemplate = `{
                 },
                 "volume_24h_usd": {
                     "type": "string"
+                }
+            }
+        },
+        "marketpolicy.NewMarketList": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/marketpolicy.NewMarketView"
+                    }
+                },
+                "listed_24h": {
+                    "type": "integer"
+                },
+                "listed_7d": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
                 }
             }
         },

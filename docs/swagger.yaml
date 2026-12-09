@@ -1410,15 +1410,6 @@ definitions:
       next:
         type: string
     type: object
-  httpapi.List-marketpolicy_NewMarketView:
-    properties:
-      items:
-        items:
-          $ref: '#/definitions/marketpolicy.NewMarketView'
-        type: array
-      next:
-        type: string
-    type: object
   httpapi.List-marketpolicy_PolicyView:
     properties:
       items:
@@ -1995,6 +1986,19 @@ definitions:
         type: string
       volume_24h_usd:
         type: string
+    type: object
+  marketpolicy.NewMarketList:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/marketpolicy.NewMarketView'
+        type: array
+      listed_7d:
+        type: integer
+      listed_24h:
+        type: integer
+      total:
+        type: integer
     type: object
   marketpolicy.NewMarketView:
     properties:
@@ -9613,7 +9617,9 @@ paths:
         policy made (reason listed or trending; outcome enabled, notified or skipped
         with detail; notice none, sent, digest or digested), the app''s own setting,
         and enable: the existing PUT on the app market, ready to send, while the market
-        is not listed for the app. Any member may read.'
+        is not listed for the app. total counts every market that matches the filters,
+        and listed_7d and listed_24h those listed in the last seven days and the last
+        day, however few items the limit returns. Any member may read.'
       parameters:
       - description: Organization id
         in: path
@@ -9655,7 +9661,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/httpapi.List-marketpolicy_NewMarketView'
+            $ref: '#/definitions/marketpolicy.NewMarketList'
         "400":
           description: Bad Request
           schema:
@@ -17207,8 +17213,10 @@ paths:
         policy made (reason listed or trending; outcome enabled, notified or skipped
         with detail; notice none, sent, digest or digested), the app''s own setting,
         and enable: the existing PUT on the app market, ready to send, while the market
-        is not listed for the app. With an API key it needs a secret key with the
-        markets:read scope.'
+        is not listed for the app. total counts every market that matches the filters,
+        and listed_7d and listed_24h those listed in the last seven days and the last
+        day, however few items the limit returns. With an API key it needs a secret
+        key with the markets:read scope.'
       parameters:
       - description: Days back, 1 to 30
         in: query
@@ -17240,7 +17248,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/httpapi.List-marketpolicy_NewMarketView'
+            $ref: '#/definitions/marketpolicy.NewMarketList'
         "400":
           description: Bad Request
           schema:

@@ -189,6 +189,14 @@ type NewMarketView struct {
 	Enable    *EnableAction  `json:"enable,omitempty"`
 }
 
+// NewMarketList is the new markets reply: the top ranked markets, and how many match the filters in all, in the last seven days and in the last day, however few are listed.
+type NewMarketList struct {
+	Items     []NewMarketView `json:"items"`
+	Total     int             `json:"total"`
+	Listed7d  int             `json:"listed_7d"`
+	Listed24h int             `json:"listed_24h"`
+}
+
 // EventView is one market_listed_event row as staff see it.
 type EventView struct {
 	ID          uuid.UUID  `json:"id"`

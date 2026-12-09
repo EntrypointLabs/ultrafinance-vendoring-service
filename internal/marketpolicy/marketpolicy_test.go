@@ -659,7 +659,7 @@ func TestPolicyRoutes(t *testing.T) {
 	require.Empty(t, p.Venues)
 }
 
-// TestNewMarketsRanking checks the list ranks by volume, then liquidity, then recency, filters, shows decisions and offers PUT until the market is listed.
+// TestNewMarketsRanking checks the list ranks by volume, then liquidity, then recency, filters, shows decisions, offers PUT until the market is listed and counts every match past the limit.
 func TestNewMarketsRanking(t *testing.T) {
 	s := newServer(t, newFixture(t))
 	viewer := s.session(t, authn.RoleViewer)
@@ -697,6 +697,23 @@ func TestNewMarketsRanking(t *testing.T) {
 	require.Equal(t, "40", items[0].Enable.Body.MaxLeverage.String())
 
 	require.Equal(t, []uuid.UUID{deep.ID, thin.ID}, ids(list("?min_volume_24h_usd=200")))
+
+	counts := func(query string) NewMarketList {
+		status, body := s.call(t, viewer, http.MethodGet, s.path+"/markets/new"+query, "", "")
+		require.Equal(t, http.StatusOK, status, string(body))
+		var out NewMarketList
+		require.NoError(t, json.Unmarshal(body, &out))
+		return out
+	}
+	capped := counts("?limit=2")
+	require.Len(t, capped.Items, 2, "the limit cuts the items")
+	require.Equal(t, 4, capped.Total, "the total counts every match, not only the items returned")
+	require.Equal(t, 4, capped.Listed7d)
+	require.Equal(t, 4, capped.Listed24h)
+	wide := counts("?days=30&limit=1")
+	require.Equal(t, 5, wide.Total, "thirty days back reaches the older listing")
+	require.Equal(t, 4, wide.Listed7d, "the week count leaves out a listing ten days old")
+	require.Equal(t, 1, counts("?venue=phoenix").Total, "the counts follow the filters")
 	require.Equal(t, []uuid.UUID{thin.ID}, ids(list("?venue=phoenix")))
 	require.Equal(t, []uuid.UUID{spot.ID}, ids(list("?product=spot&days=30")))
 	require.Len(t, list("?limit=2"), 2)
