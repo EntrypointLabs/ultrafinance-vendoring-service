@@ -86,7 +86,7 @@ outside; these are the rules the code relies on.
   sealer and the first platform admin, the identity provider (Stytch, or the disabled stand-in so email,
   Google and SSO answer 503), the retry key, sign-in limit and rate limit stores, the guards and every module,
   this service's token signer when `AUTH_SIGNING_KEY` is set, and the background workers (outbox dispatcher,
-  API log writer and pruner, invite mailer, market sync, market policy worker).
+  API log writer and pruner, invite mailer, market sync, World market purge, market policy worker).
 - On interrupt it stops taking requests, gives running ones the shutdown timeout and waits for the workers.
 - The swag `// @...` general-info lines above the package clause in `main.go` must stay where they are.
 
@@ -269,6 +269,8 @@ outside; these are the rules the code relies on.
 - The wallet signs only markets this catalog lists, so the sync must follow routing. One replica (advisory
   lock) syncs; each venue applies in its own transaction and a bad venue is rolled back whole.
 - Staff-owned markets are never relisted or re-statused by the sync.
+- The purge of ended World markets takes the sync's lock, so it never deletes a row a running sync holds, and
+  deletes each batch in one transaction, children first; a rerun or a second replica finds nothing to delete.
 - The policy worker claims `market_listed_event` rows with `SKIP LOCKED` and a lease and writes one
   `app_market_decision` per app, market and reason under a per-app lock. Auto-enabling reuses the app market
   `PUT` code path, so its rules exist once.

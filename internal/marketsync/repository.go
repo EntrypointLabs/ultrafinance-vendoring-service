@@ -1,6 +1,7 @@
 // Database queries for the market catalog sync, each a plain statement. Markets are added with insert ... on conflict
 // do nothing, saved by id one row at a time, and an app's leverage cap above a market's new venue limit is lowered to it. The
-// first add of a market writes its market_listed_event row once. Venue state rows are upserted by venue.
+// first add of a market writes its market_listed_event row once. Venue state rows are upserted by venue. Ended markets
+// are deleted by id, after the app and event rows that point at them.
 
 package marketsync
 
@@ -128,4 +129,38 @@ func staleVenues(ctx context.Context, db bun.IDB, venues []string, cutoff time.T
 		Where("failing_since < ?", cutoff).
 		Count(ctx)
 	return n, wrap("stale venues", err)
+}
+
+// endedMarkets returns up to limit ids of a venue's markets the sync delisted before the cutoff.
+func endedMarkets(ctx context.Context, db bun.IDB, venue string, cutoff time.Time, limit int) ([]uuid.UUID, error) {
+	var ids []uuid.UUID
+	err := db.NewSelect().Model((*model.Market)(nil)).Column("id").
+		Where("venue = ?", venue).
+		Where("status = ?", model.MarketDelisted).
+		Where("status_source = ?", model.MarketSourceSync).
+		Where("updated_at < ?", cutoff).
+		Order("id").
+		Limit(int64(limit)).
+		Scan(ctx, &ids)
+	return ids, wrap("ended markets", err)
+}
+
+// deleteMarkets deletes the given markets after the policy decisions, listed events and app rows that point at them.
+func deleteMarkets(ctx context.Context, db bun.IDB, ids []uuid.UUID) error {
+	steps := []struct {
+		name  string
+		model any
+		where string
+	}{
+		{"delete market decisions", (*model.AppMarketDecision)(nil), "market_id IN (?)"},
+		{"delete market listed events", (*model.MarketListedEvent)(nil), "market_id IN (?)"},
+		{"delete app markets", (*model.AppMarket)(nil), "market_id IN (?)"},
+		{"delete markets", (*model.Market)(nil), "id IN (?)"},
+	}
+	for _, step := range steps {
+		if _, err := db.NewDelete().Model(step.model).Where(step.where, bun.In(ids)).Exec(ctx); err != nil {
+			return wrap(step.name, err)
+		}
+	}
+	return nil
 }

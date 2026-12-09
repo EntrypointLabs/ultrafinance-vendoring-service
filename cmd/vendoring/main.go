@@ -434,6 +434,7 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, log *zap.Log
 	workers := make(chan struct{})
 	logWriter := make(chan struct{})
 	marketSync := make(chan struct{})
+	marketPurge := make(chan struct{})
 	marketPolicy := make(chan struct{})
 	logRetention := make(chan struct{})
 	inviteEmails := make(chan struct{})
@@ -448,6 +449,10 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, log *zap.Log
 	go func() {
 		defer close(marketSync)
 		syncer.Run(workerCtx)
+	}()
+	go func() {
+		defer close(marketPurge)
+		syncer.RunPurge(workerCtx)
 	}()
 	go func() {
 		defer close(marketPolicy)
@@ -466,6 +471,7 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, log *zap.Log
 		<-workers
 		<-logWriter
 		<-marketSync
+		<-marketPurge
 		<-marketPolicy
 		<-logRetention
 		<-inviteEmails

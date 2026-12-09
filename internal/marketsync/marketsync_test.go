@@ -1,7 +1,7 @@
 // Tests the market sync on a real Postgres against a fake routing server: one add per market and idle reruns, one run
 // across replicas, bad venues left untouched, delisting after N misses, the mass delist guard and force, every prediction
 // venue, World resolution, staff rows left alone, app caps lowered with a fallen limit, backoff and recovery, no partial
-// venue on a stop, the admin routes, health, bulk marks, the estimated mark and the venue check.
+// venue on a stop, the admin routes, health, bulk marks, the estimated mark, the venue check and the World purge.
 
 package marketsync
 
@@ -22,6 +22,7 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
+	"github.com/EntrypointLabs/ultrafinance-kit/lock"
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
 	"github.com/EntrypointLabs/ultrafinance-kit/postgres"
 	"github.com/caarlos0/env/v11"
@@ -899,4 +900,71 @@ func TestMetricsEstimatedFollowsRouting(t *testing.T) {
 	require.False(t, w["text:YES"].MetricsEstimated, "a refresh without the mark clears it")
 	require.True(t, w["text:NO"].MetricsEstimated)
 	require.True(t, w["plain:YES"].MetricsEstimated, "a refresh with the mark sets it")
+}
+
+// TestEndedWorldMarketsPurged checks World markets the sync delisted go a week later with their app rows, while open, staff and other venues' rows stay, a rerun deletes nothing and a running sync blocks the purge.
+func TestEndedWorldMarketsPurged(t *testing.T) {
+	f := newFixture(t, func(c *Config) { c.Venues = []string{"world", "phoenix"} })
+	list := append(outcomes("world", "hourly", "active"), outcomes("world", "daily", "active")...)
+	f.routing.set("world", list...)
+	f.routing.set("phoenix", market("phoenix", "perp", "SOL", "maxLeverage", "20"))
+	f.run(t, RunOptions{})
+	hourly := f.markets(t, "world")["hourly:YES"]
+	org := testdb.Organization(t, f.db)
+	app := testdb.App(t, f.db, org)
+	decider := testdb.PlatformUser(t, f.db, authn.StaffRisk)
+	_, err := f.db.NewInsert().Model(&model.AppCapability{AppID: app.AppID, Capability: productPredictions, PlatformStatus: "active", DecidedAt: &f.clock, DecidedBy: &decider.ID}).Exec(f.ctx)
+	require.NoError(t, err)
+	_, err = f.db.NewInsert().Model(&model.AppProduct{AppID: app.AppID, Product: productPredictions}).Exec(f.ctx)
+	require.NoError(t, err)
+	_, err = f.db.NewInsert().Model(&model.AppMarket{AppID: app.AppID, MarketID: hourly.ID, Product: productPredictions, Enabled: true}).Exec(f.ctx)
+	require.NoError(t, err)
+	_, err = f.db.NewInsert().Model(&model.AppMarketDecision{AppID: app.AppID, MarketID: hourly.ID, Reason: "listed", Outcome: "enabled", Notice: "none"}).Exec(f.ctx)
+	require.NoError(t, err)
+
+	list[0]["status"], list[1]["status"] = "resolved", "resolved"
+	f.routing.set("world", list...)
+	f.run(t, RunOptions{Force: true})
+	require.Equal(t, model.MarketDelisted, f.markets(t, "world")["hourly:NO"].Status)
+	f.exec(t, "UPDATE market SET status = 'delisted', status_source = 'staff' WHERE symbol = 'daily:NO'")
+	f.exec(t, "UPDATE market SET status = 'delisted' WHERE venue = 'phoenix'")
+	f.exec(t, "UPDATE market SET updated_at = ? WHERE symbol IN ('daily:NO', 'SOL')", f.clock.Add(-30*24*time.Hour))
+
+	f.clock = f.clock.Add(6 * 24 * time.Hour)
+	purged, ran, err := f.syncer.PurgeOnce(f.ctx)
+	require.NoError(t, err)
+	require.True(t, ran)
+	require.Zero(t, purged, "a market delisted less than a week ago stays")
+
+	f.clock = f.clock.Add(2 * 24 * time.Hour)
+	held, err := lock.TryAdvisory(f.ctx, f.db.DB, lockName, func(ctx context.Context) error {
+		purged, ran, err := f.syncer.PurgeOnce(ctx)
+		require.NoError(t, err)
+		require.False(t, ran)
+		require.Zero(t, purged)
+		return nil
+	})
+	require.NoError(t, err)
+	require.True(t, held)
+
+	purged, ran, err = f.syncer.PurgeOnce(f.ctx)
+	require.NoError(t, err)
+	require.True(t, ran)
+	require.Equal(t, 2, purged)
+	w := f.markets(t, "world")
+	require.NotContains(t, w, "hourly:YES")
+	require.NotContains(t, w, "hourly:NO")
+	require.Contains(t, w, "daily:YES")
+	require.Contains(t, w, "daily:NO", "a staff decision is kept")
+	require.Contains(t, f.markets(t, "phoenix"), "SOL", "only World markets are purged")
+	require.Zero(t, f.count(t, (*model.AppMarket)(nil)))
+	require.Zero(t, f.count(t, (*model.AppMarketDecision)(nil)))
+	n, err := f.db.NewSelect().Model((*model.MarketListedEvent)(nil)).Where("market_id = ?", hourly.ID).Count(f.ctx)
+	require.NoError(t, err)
+	require.Zero(t, n)
+
+	purged, ran, err = f.syncer.PurgeOnce(f.ctx)
+	require.NoError(t, err)
+	require.True(t, ran)
+	require.Zero(t, purged, "a rerun finds nothing left to delete")
 }
