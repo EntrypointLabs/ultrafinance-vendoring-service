@@ -316,6 +316,7 @@ func TestOrganizationAndAppLifecycle(t *testing.T) {
 
 	live := want[AppView](t, a.post(t, riskToken, appPath+"/go-live", nil, http.StatusOK), http.StatusOK)
 	require.Equal(t, statusLive, live.Status)
+	require.Equal(t, app.AppID, live.WalletAppID)
 	again := want[AppView](t, a.post(t, compliance, appPath+"/go-live", nil, http.StatusOK), http.StatusOK)
 	require.Equal(t, live.LiveAt, again.LiveAt)
 	for range 2 {
@@ -381,7 +382,9 @@ func TestOrganizationAndAppLifecycle(t *testing.T) {
 	require.Equal(t, signing[0].DedupeKey, signing[1].DedupeKey)
 	require.Empty(t, a.actions(t, audit.ScopeApp, other.AppID))
 	require.Empty(t, a.queued(t, other.AppID))
-	require.Equal(t, statusDraft, get[AppView](t, a, compliance, "/apps/"+other.PublicID.String()).Status)
+	shown := get[AppView](t, a, compliance, "/apps/"+other.PublicID.String())
+	require.Equal(t, statusDraft, shown.Status)
+	require.Equal(t, other.AppID, shown.WalletAppID)
 
 	detail := get[OrgDetailView](t, a, compliance, orgPath)
 	require.Equal(t, statusClosed, detail.Status)

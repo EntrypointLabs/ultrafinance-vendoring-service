@@ -119,9 +119,10 @@ type ReasonRequest struct {
 	Reason string `json:"reason" binding:"required,max=1000"`
 }
 
-// AppView is an app as shown to staff.
+// AppView is an app as shown to staff; wallet_app_id is the app's number in the wallet service's staff routes.
 type AppView struct {
 	ID                     uuid.UUID  `json:"id"`
+	WalletAppID            int        `json:"wallet_app_id"`
 	OrganizationID         uuid.UUID  `json:"organization_id"`
 	Name                   string     `json:"name"`
 	Slug                   string     `json:"slug"`
@@ -313,6 +314,7 @@ func orgView(o model.Organization) OrgView {
 func appView(a model.App, orgPublicID uuid.UUID) AppView {
 	return AppView{
 		ID:                     a.PublicID,
+		WalletAppID:            a.AppID,
 		OrganizationID:         orgPublicID,
 		Name:                   a.Name,
 		Slug:                   a.Slug,

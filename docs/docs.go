@@ -27831,6 +27831,9 @@ const docTemplate = `{
                 },
                 "updated_at": {
                     "type": "string"
+                },
+                "wallet_app_id": {
+                    "type": "integer"
                 }
             }
         },
