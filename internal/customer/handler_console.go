@@ -102,7 +102,7 @@ func (h handler) consoleUnfreeze(c *gin.Context) {
 
 // consoleUpdate changes a customer's tier, country or both on behalf of console users.
 // @Summary Change a customer's tier or country
-// @Description Changes the customer's KYC tier (0 to 9), country or both (send at least one) and records the reason in the audit trail as customer.updated, and sends the customer.updated webhook. The new tier applies from the customer's next order: the wallet service reads it each time it checks the tier's limits. country is a two-letter ISO code (stored in upper case) and null clears it; a country the app's trading policy blocks from everything answers 403 region_blocked. Sending the current values changes nothing; a closed customer answers 409. Needs the admin role or higher and a recent second factor check.
+// @Description Changes the customer's KYC tier (0 to 9), country or both (send at least one) and records the reason in the audit trail as customer.updated, and sends the customer.updated webhook. The new tier applies from the customer's next order: the wallet service reads it each time it checks the tier's limits. country is a two-letter ISO code (stored in upper case) and null clears it; a country the app's trading policy blocks from everything answers 403 region_blocked. Sending the current values changes nothing; a closed customer answers 409. Needs the admin role or higher, a recent second factor check and an Idempotency-Key; a retry with the same key replays the first answer, and the key with a different body answers 422.
 // @Tags console customers
 // @Accept json
 // @Produce json
@@ -110,13 +110,15 @@ func (h handler) consoleUnfreeze(c *gin.Context) {
 // @Param org_id path string true "Organization id"
 // @Param app_id path string true "App id"
 // @Param customer_id path string true "Customer id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
 // @Param request body UpdateRequest true "New tier, country or both and the reason, which is required here"
 // @Success 200 {object} CustomerView
-// @Failure 400 {object} httperror.Response "Invalid input or no reason"
+// @Failure 400 {object} httperror.Response "Invalid input, no reason or missing Idempotency-Key"
 // @Failure 401 {object} httperror.Response "Missing or invalid credentials"
 // @Failure 403 {object} httperror.Response "Admin role or second factor needed, or the country is blocked (region_blocked)"
 // @Failure 404 {object} httperror.Response "Not found, or it belongs to another app"
-// @Failure 409 {object} httperror.Response "The customer is closed"
+// @Failure 409 {object} httperror.Response "The customer is closed, or the Idempotency-Key is still running"
+// @Failure 422 {object} httperror.Response "The Idempotency-Key was used with a different body"
 // @Failure 429 {object} httperror.Response "Rate limit exceeded"
 // @Failure 500 {object} httperror.Response "Internal error"
 // @Router /console/v1/organizations/{org_id}/apps/{app_id}/customers/{customer_id} [patch]

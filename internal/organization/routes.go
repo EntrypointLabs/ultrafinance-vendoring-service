@@ -54,7 +54,7 @@ func Register(d httpapi.Deps, r httpapi.Routes) {
 	r.Org.PUT("/signin-rules", owner, mfa, h.saveSignInRules)
 
 	r.Org.GET("/session-limits", h.getSessionLimits)
-	r.Org.PUT("/session-limits", owner, mfa, h.saveSessionLimits)
+	r.Org.PUT("/session-limits", owner, mfa, g.Idempotency(), h.saveSessionLimits)
 
 	r.Org.GET("/legal-acceptances", h.listLegalAcceptances)
 	r.Org.POST("/legal-acceptances", admin, h.acceptLegal)

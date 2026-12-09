@@ -1278,6 +1278,7 @@ func TestSessionLimits(t *testing.T) {
 	require.Equal(t, http.StatusUnprocessableEntity, s.do(t, http.MethodPut, limitsPath, owner.mfa, limits(3, 8)).Code)
 	require.Equal(t, http.StatusUnprocessableEntity, s.do(t, http.MethodPut, limitsPath, owner.mfa, limits(15, 169)).Code)
 	require.Equal(t, http.StatusBadRequest, s.do(t, http.MethodPut, limitsPath, owner.mfa, map[string]any{"max_hours": 8}).Code)
+	require.Equal(t, http.StatusBadRequest, s.call(t, http.MethodPut, limitsPath, owner.mfa, "", limits(15, 8)).Code)
 
 	old, unused := aged(viewer.user, 9*time.Hour, 0), aged(viewer.user, time.Hour, 20*time.Minute)
 	away := aged(viewer.user, time.Hour, 20*time.Minute)
@@ -1304,6 +1305,9 @@ func TestSessionLimits(t *testing.T) {
 	require.Contains(t, s.details(t, org), authn.ReasonMaxLimit)
 	require.Contains(t, s.details(t, org), authn.ReasonIdleLimit)
 	require.Equal(t, http.StatusOK, s.do(t, http.MethodGet, orgPath(org), viewer.token, nil).Code)
+	key := uuid.NewString()
+	require.Equal(t, http.StatusOK, s.call(t, http.MethodPut, limitsPath, owner.mfa, key, limits(30, 8)).Code)
+	require.Equal(t, http.StatusUnprocessableEntity, s.call(t, http.MethodPut, limitsPath, owner.mfa, key, limits(15, 8)).Code)
 
 	lifetime, err := authn.SessionLifetime(ctx, s.db, viewer.user.ID, time.Hour)
 	require.NoError(t, err)
@@ -1355,12 +1359,22 @@ func TestSSOConnectionTest(t *testing.T) {
 	drifted := decode[SSOTestResponse](t, s.do(t, http.MethodPost, path, owner.token, nil), http.StatusOK)
 	require.Equal(t, []string{checkInSync}, failing(drifted))
 
+	var providerID string
+	require.NoError(t, s.db.NewSelect().Model((*model.SSOConnection)(nil)).Column("stytch_connection_id").Where("id = ?", conn.ID).Scan(ctx, &providerID))
+	_, err = s.db.NewUpdate().Model((*model.SSOConnection)(nil)).Set("stytch_connection_id = null").Where("id = ?", conn.ID).Exec(ctx)
+	require.NoError(t, err)
+	unsaved := decode[SSOTestResponse](t, s.do(t, http.MethodPost, path, owner.token, nil), http.StatusOK)
+	require.Equal(t, []string{checkSwitchedOn}, failing(unsaved))
+	require.Contains(t, unsaved.Checks[0].Detail, "not saved at the sign-in provider")
+	_, err = s.db.NewUpdate().Model((*model.SSOConnection)(nil)).Set("stytch_connection_id = ?", providerID).Where("id = ?", conn.ID).Exec(ctx)
+	require.NoError(t, err)
+
 	decode[SSOConnectionResponse](t, s.do(t, http.MethodPost, orgPath(org, "/sso-connections/"+conn.ID.String()+"/disable"), owner.mfa, nil), http.StatusOK)
 	off := decode[SSOTestResponse](t, s.do(t, http.MethodPost, path, owner.token, nil), http.StatusOK)
 	require.False(t, off.Passed)
 	require.Equal(t, []string{checkSwitchedOn}, failing(off))
 	require.Len(t, off.Checks, 1)
-	require.Equal(t, []string{actionSSOCreated, actionSSOActivated, actionSSOTested, actionSSOTested, actionSSOTested, actionSSODisabled, actionSSOTested}, s.actions(t, org))
+	require.Equal(t, []string{actionSSOCreated, actionSSOActivated, actionSSOTested, actionSSOTested, actionSSOTested, actionSSOTested, actionSSODisabled, actionSSOTested}, s.actions(t, org))
 
 	old := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
 	require.False(t, certificateCheck(validSSO(t).Certificate, old).Passed)

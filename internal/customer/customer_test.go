@@ -644,7 +644,7 @@ func TestConsoleAndStaffFreezeAndSetRisk(t *testing.T) {
 	require.Equal(t, 1, e.count(t, (*model.AuditEvent)(nil), "scope_id = ? and action = ? and reason = ?", tn.app.AppID, actionRiskStateSet, "sanctions hit"))
 }
 
-// TestConsoleChangesTier checks only an admin with a reason may change a customer's tier or country from the console, once each, and that it is audited with the reason.
+// TestConsoleChangesTier checks only an admin with a reason and an Idempotency-Key may change a customer's tier or country from the console, once each, and that it is audited with the reason.
 func TestConsoleChangesTier(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -655,6 +655,8 @@ func TestConsoleChangesTier(t *testing.T) {
 	e.want(t, http.StatusForbidden, http.MethodPatch, one, operator, change)
 	e.want(t, http.StatusBadRequest, http.MethodPatch, one, admin, map[string]any{"tier": 2, "reason": "  "})
 	e.want(t, http.StatusBadRequest, http.MethodPatch, one, admin, map[string]any{"tier": 12, "reason": "too high"})
+	status, _, _ := e.do(t, http.MethodPatch, one, admin, "", change)
+	require.Equal(t, http.StatusBadRequest, status, "the console route needs an Idempotency-Key")
 	for range 2 {
 		require.EqualValues(t, 2, e.want(t, http.StatusOK, http.MethodPatch, one, admin, change)["tier"])
 	}

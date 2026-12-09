@@ -7797,7 +7797,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Changes the customer's KYC tier (0 to 9), country or both (send at least one) and records the reason in the audit trail as customer.updated, and sends the customer.updated webhook. The new tier applies from the customer's next order: the wallet service reads it each time it checks the tier's limits. country is a two-letter ISO code (stored in upper case) and null clears it; a country the app's trading policy blocks from everything answers 403 region_blocked. Sending the current values changes nothing; a closed customer answers 409. Needs the admin role or higher and a recent second factor check.",
+                "description": "Changes the customer's KYC tier (0 to 9), country or both (send at least one) and records the reason in the audit trail as customer.updated, and sends the customer.updated webhook. The new tier applies from the customer's next order: the wallet service reads it each time it checks the tier's limits. country is a two-letter ISO code (stored in upper case) and null clears it; a country the app's trading policy blocks from everything answers 403 region_blocked. Sending the current values changes nothing; a closed customer answers 409. Needs the admin role or higher, a recent second factor check and an Idempotency-Key; a retry with the same key replays the first answer, and the key with a different body answers 422.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7831,6 +7831,13 @@ const docTemplate = `{
                         "required": true
                     },
                     {
+                        "type": "string",
+                        "description": "Replay key, at most 255 bytes",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
                         "description": "New tier, country or both and the reason, which is required here",
                         "name": "request",
                         "in": "body",
@@ -7848,7 +7855,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Invalid input or no reason",
+                        "description": "Invalid input, no reason or missing Idempotency-Key",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -7872,7 +7879,13 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "The customer is closed",
+                        "description": "The customer is closed, or the Idempotency-Key is still running",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "The Idempotency-Key was used with a different body",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -15243,7 +15256,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Sets how many minutes a console session may sit unused (idle_minutes: 0 for no idle limit, otherwise 5 to 1440) and how many hours it may live (max_hours: 1 to 168). The maximum is checked on every request to the organization, and the idle limit on every console request the person makes, against the shortest idle limit among their organizations. A session that passed either limit is ended for good, the request answers 401 session_expired and the person signs in again; the ending is written to the trail as console_session.ended. A shorter limit applies at once, also to owners. A longer maximum applies to sessions started after it was saved, since a session's own lifetime is fixed when it starts: the longest maximum among the person's organizations. Needs the owner role and a recent second factor check. Sending the same limits again changes nothing.",
+                "description": "Sets how many minutes a console session may sit unused (idle_minutes: 0 for no idle limit, otherwise 5 to 1440) and how many hours it may live (max_hours: 1 to 168). The maximum is checked on every request to the organization, and the idle limit on every console request the person makes, against the shortest idle limit among their organizations. A session that passed either limit is ended for good, the request answers 401 session_expired and the person signs in again; the ending is written to the trail as console_session.ended. A shorter limit applies at once, also to owners. A longer maximum applies to sessions started after it was saved, since a session's own lifetime is fixed when it starts: the longest maximum among the person's organizations. Needs the owner role, a recent second factor check and an Idempotency-Key; a retry with the same key replays the first answer, and the key with a different body answers 422. Sending the same limits again changes nothing.",
                 "consumes": [
                     "application/json"
                 ],
@@ -15260,6 +15273,13 @@ const docTemplate = `{
                         "description": "Organization id",
                         "name": "org_id",
                         "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Unique key that makes the request safe to retry",
+                        "name": "Idempotency-Key",
+                        "in": "header",
                         "required": true
                     },
                     {
@@ -15280,7 +15300,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Invalid body",
+                        "description": "Invalid body or missing Idempotency-Key",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -15303,8 +15323,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/httperror.Response"
                         }
                     },
+                    "409": {
+                        "description": "The same Idempotency-Key is still running",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
                     "422": {
-                        "description": "A limit is out of range",
+                        "description": "A limit is out of range, or the Idempotency-Key was used with a different body",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }

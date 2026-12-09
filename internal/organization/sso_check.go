@@ -94,8 +94,11 @@ func (s *Service) TestSSOConnection(ctx context.Context, caller Caller, id uuid.
 
 // checksOf runs every check on a configuration, stopping at the identity provider when it is switched off.
 func (s *Service) checksOf(ctx context.Context, conn model.SSOConnection, now time.Time) []SSOCheck {
-	if !isLive(conn) {
+	if conn.DisabledAt != nil {
 		return []SSOCheck{failedCheck(checkSwitchedOn, "Single sign-on is switched off, so nobody can sign in through it.")}
+	}
+	if !isLive(conn) {
+		return []SSOCheck{failedCheck(checkSwitchedOn, "This connection is not saved at the sign-in provider yet, so nobody can sign in through it. Save it again.")}
 	}
 	checks := []SSOCheck{passed(checkSwitchedOn, "Single sign-on is switched on."), certificateCheck(conn.Certificate, now)}
 	providerOrg, err := s.providerOrganization(ctx, s.db, conn.OrganizationID)

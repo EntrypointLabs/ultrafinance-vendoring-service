@@ -9617,7 +9617,9 @@ paths:
         country is a two-letter ISO code (stored in upper case) and null clears it;
         a country the app''s trading policy blocks from everything answers 403 region_blocked.
         Sending the current values changes nothing; a closed customer answers 409.
-        Needs the admin role or higher and a recent second factor check.'
+        Needs the admin role or higher, a recent second factor check and an Idempotency-Key;
+        a retry with the same key replays the first answer, and the key with a different
+        body answers 422.'
       parameters:
       - description: Organization id
         in: path
@@ -9634,6 +9636,11 @@ paths:
         name: customer_id
         required: true
         type: string
+      - description: Replay key, at most 255 bytes
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
       - description: New tier, country or both and the reason, which is required here
         in: body
         name: request
@@ -9648,7 +9655,7 @@ paths:
           schema:
             $ref: '#/definitions/customer.CustomerView'
         "400":
-          description: Invalid input or no reason
+          description: Invalid input, no reason or missing Idempotency-Key
           schema:
             $ref: '#/definitions/httperror.Response'
         "401":
@@ -9665,7 +9672,11 @@ paths:
           schema:
             $ref: '#/definitions/httperror.Response'
         "409":
-          description: The customer is closed
+          description: The customer is closed, or the Idempotency-Key is still running
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "422":
+          description: The Idempotency-Key was used with a different body
           schema:
             $ref: '#/definitions/httperror.Response'
         "429":
@@ -14851,12 +14862,18 @@ paths:
         limit applies at once, also to owners. A longer maximum applies to sessions
         started after it was saved, since a session''s own lifetime is fixed when
         it starts: the longest maximum among the person''s organizations. Needs the
-        owner role and a recent second factor check. Sending the same limits again
-        changes nothing.'
+        owner role, a recent second factor check and an Idempotency-Key; a retry with
+        the same key replays the first answer, and the key with a different body answers
+        422. Sending the same limits again changes nothing.'
       parameters:
       - description: Organization id
         in: path
         name: org_id
+        required: true
+        type: string
+      - description: Unique key that makes the request safe to retry
+        in: header
+        name: Idempotency-Key
         required: true
         type: string
       - description: The limits to apply
@@ -14873,7 +14890,7 @@ paths:
           schema:
             $ref: '#/definitions/organization.SessionLimitsResponse'
         "400":
-          description: Invalid body
+          description: Invalid body or missing Idempotency-Key
           schema:
             $ref: '#/definitions/httperror.Response'
         "401":
@@ -14888,8 +14905,13 @@ paths:
           description: Unknown organization or not a member
           schema:
             $ref: '#/definitions/httperror.Response'
+        "409":
+          description: The same Idempotency-Key is still running
+          schema:
+            $ref: '#/definitions/httperror.Response'
         "422":
-          description: A limit is out of range
+          description: A limit is out of range, or the Idempotency-Key was used with
+            a different body
           schema:
             $ref: '#/definitions/httperror.Response'
         "429":
