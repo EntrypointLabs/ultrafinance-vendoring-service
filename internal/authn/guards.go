@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/abuse"
@@ -80,6 +81,7 @@ type Guards struct {
 	verifier *auth.Verifier
 	keys     *apikey.Verifier
 	shield   *abuse.Shield
+	known    *tokenSet
 	cfg      Config
 }
 
@@ -89,7 +91,7 @@ func NewGuards(db *bun.DB, verifier *auth.Verifier, cfg Config) *Guards {
 		cfg.AttemptStore = middleware.NewMemoryIdempotencyStore(DefaultAttemptEntries)
 	}
 	shield := abuse.New(abuse.Config{Settings: cfg.Abuse, DB: db, Log: cfg.Log, Failures: cfg.FailureStore, Rates: cfg.RateStore})
-	return &Guards{db: db, verifier: verifier, keys: apikey.NewVerifier(db, cfg.LastUsedEvery), shield: shield, cfg: cfg}
+	return &Guards{db: db, verifier: verifier, keys: apikey.NewVerifier(db, cfg.LastUsedEvery), shield: shield, known: newTokenSet(DefaultKnownTokens), cfg: cfg}
 }
 
 // RateLimit limits how fast one caller, or one address when nobody is signed in yet, may send requests, shared by every replica through the rate store.
@@ -97,24 +99,63 @@ func (g *Guards) RateLimit() gin.HandlerFunc {
 	return g.shield.Limit("api", g.cfg.RateLimitRPS, g.cfg.RateLimitBurst, callerKey)
 }
 
-// MCPRateLimit limits MCP requests before sign-in: one without a bearer token by its address, and one with a token by
-// that token's API key id, or the token itself for an MCP access token, so connector users who share an address do not
-// throttle each other. Signed-in requests are then limited per caller by RateLimit.
+// MCPRateLimit limits MCP requests before sign-in: by address, except that a token the MCP guard has let in on this replica has its own allowance, so connector users who share an address do not throttle each other and a made-up token cannot get a fresh allowance.
 func (g *Guards) MCPRateLimit() gin.HandlerFunc {
-	return g.shield.Limit("mcp", g.cfg.RateLimitRPS, g.cfg.RateLimitBurst, mcpCallerKey)
+	return g.shield.Limit("mcp", g.cfg.RateLimitRPS, g.cfg.RateLimitBurst, g.mcpCallerKey)
 }
 
-// mcpCallerKey names an MCP request before sign-in: its API key id, a digest of its access token, or its address when it has no token.
-func mcpCallerKey(c *gin.Context) string {
-	token, ok := auth.ExtractBearer(c.Request)
-	if !ok {
-		return "ip:" + c.ClientIP()
+// mcpCallerKey names an MCP request before sign-in: a digest of its token when that token has signed in here before, otherwise its address.
+func (g *Guards) mcpCallerKey(c *gin.Context) string {
+	if token, ok := auth.ExtractBearer(c.Request); ok && g.known.has(tokenDigest(token)) {
+		return "token:" + tokenDigest(token)
 	}
-	if keyID, ok := apikey.KeyIDOf(token); ok {
-		return "key:" + keyID
-	}
+	return "ip:" + c.ClientIP()
+}
+
+// tokenDigest returns a short digest of a bearer token, so the token itself is never kept or used as a key.
+func tokenDigest(token string) string {
 	sum := sha256.Sum256([]byte(token))
-	return "token:" + hex.EncodeToString(sum[:16])
+	return hex.EncodeToString(sum[:16])
+}
+
+// DefaultKnownTokens is how many signed-in MCP tokens one replica remembers for the rate limit before it starts over.
+const DefaultKnownTokens = 100_000
+
+// tokenSet remembers the digests of tokens that signed in, up to a fixed number, after which it starts over.
+type tokenSet struct {
+	mu   sync.Mutex
+	max  int
+	seen map[string]struct{}
+}
+
+// newTokenSet returns an empty set that holds at most max digests.
+func newTokenSet(max int) *tokenSet {
+	return &tokenSet{max: max, seen: map[string]struct{}{}}
+}
+
+// has reports whether the digest is in the set.
+func (s *tokenSet) has(digest string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.seen[digest]
+	return ok
+}
+
+// add puts the digest in the set, emptying the set first when it is full.
+func (s *tokenSet) add(digest string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.seen[digest]; !ok && len(s.seen) >= s.max {
+		clear(s.seen)
+	}
+	s.seen[digest] = struct{}{}
+}
+
+// drop takes the digest out of the set.
+func (s *tokenSet) drop(digest string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.seen, digest)
 }
 
 // Lockout refuses addresses and API keys with too many recent failed sign-ins and counts every 401 against them.
@@ -410,7 +451,7 @@ func (g *Guards) APIKey() gin.HandlerFunc {
 			deny(c, errDenied)
 			return
 		}
-		g.admitKey(c, req, deny)
+		g.admitKey(c, req, (*gin.Context).Next, deny)
 	}
 }
 
@@ -420,12 +461,14 @@ type TokenResolver interface {
 	KeyToken(ctx context.Context, token string) (keyToken string, ok bool, err error)
 }
 
-// MCP lets a request through with a live API key, or with a token the resolver owns and turns into one, and adds a WWW-Authenticate challenge naming the resource metadata to every 401.
+// MCP lets a request through with a live API key, or with a token the resolver owns and turns into one, adds a WWW-Authenticate challenge naming the resource metadata to every 401, and remembers each token it let in for MCPRateLimit.
 func (g *Guards) MCP(tokens TokenResolver, metadataURL string) gin.HandlerFunc {
 	challenge := `Bearer resource_metadata="` + metadataURL + `"`
 	return func(c *gin.Context) {
 		req, ok := apikey.FromHTTP(c.Request, c.ClientIP())
+		digest := tokenDigest(req.Token)
 		refuse := func(c *gin.Context, he *httperror.Error) {
+			g.known.drop(digest)
 			if he.Status == http.StatusUnauthorized {
 				value := challenge
 				if ok {
@@ -451,12 +494,15 @@ func (g *Guards) MCP(tokens TokenResolver, metadataURL string) gin.HandlerFunc {
 			}
 			req.Token = keyToken
 		}
-		g.admitKey(c, req, refuse)
+		g.admitKey(c, req, func(c *gin.Context) {
+			g.known.add(digest)
+			c.Next()
+		}, refuse)
 	}
 }
 
-// admitKey checks the API key of a request, answers a refusal with refuse, and otherwise saves the key's caller and app on the request.
-func (g *Guards) admitKey(c *gin.Context, req apikey.Request, refuse func(*gin.Context, *httperror.Error)) {
+// admitKey checks the API key of a request, answers a refusal with refuse, and otherwise saves the key's caller and app on the request and carries on with next.
+func (g *Guards) admitKey(c *gin.Context, req apikey.Request, next func(*gin.Context), refuse func(*gin.Context, *httperror.Error)) {
 	app, key, err := g.VerifyKey(c.Request.Context(), req)
 	if he := apikey.Refusal(err); he != nil {
 		refuse(c, he)
@@ -469,7 +515,7 @@ func (g *Guards) admitKey(c *gin.Context, req apikey.Request, refuse func(*gin.C
 	caller := KeyCaller{App: app, Key: key, Token: req.Token, Method: c.Request.Method, Path: c.FullPath()}
 	c.Request = c.Request.WithContext(WithKey(c.Request.Context(), caller))
 	c.Set(appKey{}, app)
-	c.Next()
+	next(c)
 }
 
 // VerifyKey checks an API key the way the APIKey guard does, records a refusal for where the request came from, and returns the key's app and the key.

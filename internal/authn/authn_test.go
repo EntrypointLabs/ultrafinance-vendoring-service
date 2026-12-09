@@ -468,25 +468,52 @@ func TestStaffGrantAndService(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, call(t, r, http.MethodGet, "/admin/me", write).Code)
 }
 
-// TestMCPRateLimitByToken checks MCP requests without a token share their address's limit while each key and access token has its own, so connector users behind one address do not throttle each other.
+// TestMCPRateLimitByToken checks MCP requests are limited by address before sign-in, made-up tokens included, while a token that has signed in gets its own allowance until it is refused.
 func TestMCPRateLimitByToken(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	guards := authn.NewGuards(testdb.New(t).DB, nil, authn.Config{RateLimitRPS: 0.001, RateLimitBurst: 2})
+	tdb := testdb.New(t)
+	db := tdb.DB
+	guards := authn.NewGuards(db, nil, authn.Config{RateLimitRPS: 0.001, RateLimitBurst: 2})
+	org := testdb.Organization(t, tdb)
+	user := testdb.ConsoleUser(t, tdb)
+	app := testdb.App(t, tdb, org)
+	newKey := func() (model.APIKey, string) {
+		raw := secret.Token(48)
+		key := model.APIKey{AppID: app.AppID, ID: store.NewID(), Kind: apikey.KindSecret, KeyID: "uf_sk_test_" + secret.Token(24), Label: "k", CreatedBy: user.ID, SecretHash: secret.Hash(raw)}
+		_, err := db.NewInsert().Model(&key).Exec(context.Background())
+		require.NoError(t, err)
+		return key, key.KeyID + "." + raw
+	}
+	first, firstToken := newKey()
+	_, secondToken := newKey()
 	r := gin.New()
-	r.POST("/v1/mcp", guards.MCPRateLimit(), ok)
+	r.POST("/v1/mcp", guards.MCPRateLimit(), guards.MCP(nil, "https://mcp.example/meta"), ok)
+	post := func(token, address string) int {
+		return call(t, r, http.MethodPost, "/v1/mcp", token, "X-Forwarded-For", address).Code
+	}
 
+	require.Equal(t, http.StatusOK, post(firstToken, "10.0.0.1"), "the first call of a key is counted against its address")
 	for range 2 {
-		require.Equal(t, http.StatusOK, call(t, r, http.MethodPost, "/v1/mcp", "").Code)
+		require.Equal(t, http.StatusOK, post(firstToken, "10.0.0.1"), "a key that signed in has its own allowance")
 	}
-	require.Equal(t, http.StatusTooManyRequests, call(t, r, http.MethodPost, "/v1/mcp", "").Code, "requests without a token share the address limit")
+	require.Equal(t, http.StatusTooManyRequests, post(firstToken, "10.0.0.1"))
+	require.Equal(t, http.StatusOK, post(secondToken, "10.0.0.1"), "another key at the same address is not throttled by the first")
 
-	for i := range 5 {
-		key := fmt.Sprintf("uf_key_%d.secret", i)
-		require.Equal(t, http.StatusOK, call(t, r, http.MethodPost, "/v1/mcp", key).Code, "each key has its own limit")
+	for i := range 2 {
+		require.Equal(t, http.StatusUnauthorized, post(fmt.Sprintf("uf_sk_live_made_up_%d.secret", i), "10.0.0.2"))
 	}
-	for range 2 {
-		require.Equal(t, http.StatusOK, call(t, r, http.MethodPost, "/v1/mcp", "ufmcp_access_token_a").Code)
-	}
-	require.Equal(t, http.StatusTooManyRequests, call(t, r, http.MethodPost, "/v1/mcp", "ufmcp_access_token_a").Code)
-	require.Equal(t, http.StatusOK, call(t, r, http.MethodPost, "/v1/mcp", "ufmcp_access_token_b").Code)
+	require.Equal(t, http.StatusTooManyRequests, post("uf_sk_live_made_up_9.secret", "10.0.0.2"), "made-up tokens share their address's allowance")
+	require.Equal(t, http.StatusTooManyRequests, post("ufoa_made_up", "10.0.0.2"))
+	require.Equal(t, http.StatusTooManyRequests, post("", "10.0.0.2"), "no token counts against the address too")
+
+	_, err := db.NewUpdate().Model((*model.APIKey)(nil)).Set("revoked_at = now()").Where("id = ?", first.ID).Exec(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, http.StatusTooManyRequests, post(firstToken, "10.0.0.3"), "the revoked key still spends its own used-up allowance")
+	other, otherToken := newKey()
+	require.Equal(t, http.StatusOK, post(otherToken, "10.0.0.4"))
+	_, err = db.NewUpdate().Model((*model.APIKey)(nil)).Set("revoked_at = now()").Where("id = ?", other.ID).Exec(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, http.StatusUnauthorized, post(otherToken, "10.0.0.4"), "a refused key is forgotten")
+	require.Equal(t, http.StatusUnauthorized, post(otherToken, "10.0.0.4"), "and counts against its address from then on")
+	require.Equal(t, http.StatusTooManyRequests, post(otherToken, "10.0.0.4"))
 }

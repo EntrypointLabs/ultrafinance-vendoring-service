@@ -1,5 +1,5 @@
-// One router per kind of caller, handed to each module. Every group runs a rate limit by address (MCP limits by token
-// instead, and by address only without one), the lockout (not KeyCheck or MCP, whose 401s are a key another service
+// One router per kind of caller, handed to each module. Every group runs a rate limit by address (MCP gives a token
+// its own allowance once it has signed in), the lockout (not KeyCheck or MCP, whose 401s are a key another service
 // passed on or an MCP client's sign-in probe), a timeout and a
 // body limit, then its sign-in guard and a rate limit by caller; narrower groups add seat, app and staff checks, and
 // Deps hooks run first on /v1. Also serves health, probes, the API reference and, when signing tokens, its public keys.

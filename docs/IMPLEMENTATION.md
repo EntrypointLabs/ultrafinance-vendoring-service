@@ -348,6 +348,10 @@ outside; these are the rules the code relies on.
   access token and adds `WWW-Authenticate: Bearer resource_metadata="<MCP_OAUTH_ISSUER>/.well-known/oauth-protected-resource"`
   to every 401 (RFC 9728). It runs no lockout: every OAuth client's first, unauthenticated probe is a 401, and
   clients such as Claude share a few egress addresses, so counting those would lock them all out.
+- Its rate limit before sign-in (`Guards.MCPRateLimit`) is by address, like every other group, with one exception:
+  a token the guard has let in on this replica has its own allowance from then on (a digest in a bounded in-memory
+  set, dropped again when the token is refused). Clients behind a shared egress address so do not throttle each
+  other, and a made-up token never gets an allowance of its own: it is counted against its address before any lookup.
 
 - JSON-RPC 2.0 over Streamable HTTP at `POST /v1/mcp`, behind the `/v1` key checks. Customer, referral and
   copy trading read tools call each package's service in process with the scope the matching REST route needs.
