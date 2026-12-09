@@ -100,6 +100,30 @@ func (h handler) consoleUnfreeze(c *gin.Context) {
 	h.change(c, h.svc.Unfreeze)
 }
 
+// consoleUpdate changes a customer's tier on behalf of console users.
+// @Summary Change a customer's tier
+// @Description Changes the customer's KYC tier (0 to 9) and records the reason in the audit trail as customer.updated. The new tier applies from the customer's next order: the wallet service reads it each time it checks the tier's limits. Sending the current tier changes nothing; a closed customer answers 409. Needs the admin role or higher and a recent second factor check.
+// @Tags console customers
+// @Accept json
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param customer_id path string true "Customer id"
+// @Param request body UpdateRequest true "New tier and the reason, which is required here"
+// @Success 200 {object} CustomerView
+// @Failure 400 {object} httperror.Response "Invalid input or no reason"
+// @Failure 401 {object} httperror.Response "Missing or invalid credentials"
+// @Failure 403 {object} httperror.Response "Admin role or second factor needed"
+// @Failure 404 {object} httperror.Response "Not found, or it belongs to another app"
+// @Failure 409 {object} httperror.Response "The customer is closed"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 500 {object} httperror.Response "Internal error"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/customers/{customer_id} [patch]
+func (h handler) consoleUpdate(c *gin.Context) {
+	h.update(c, true)
+}
+
 // consoleRiskState sets a customer's risk state on behalf of console users.
 // @Summary Set a customer's risk state
 // @Description Sets risk_state to clear, review or blocked and records the reason. Setting the current state changes nothing; a closed customer answers 409. Needs the operator role or higher.

@@ -27,6 +27,12 @@ server-side, for the signed-in member's organization and app only.
   The wallet's `/v1` routes are not used: they take one business's own secret API key, which this service
   never holds (and they check the app's trusted networks). Its `/admin/v1` routes take a staff token this
   service must not mint.
+- Payout approvals: the wallet owns the rule (`payout-approval-policy`) and the decisions. This service adds
+  the checks only it can make: who may save the rule (owners), who may decide (owners, and admins when the
+  rule says so, else `403 approver_role`), and that saving a rule needing N approvals is refused (422) unless
+  the organization has more than N people who may approve, since the wallet refuses a person approving a
+  payout made with their own API key. Each write is audited here with the console user
+  (`payout_approval_policy.updated`, `payout_approval.approved`, `payout_approval.rejected`).
 - The wallet must serve these internal routes, `{app_id}` being the app's number:
   `GET /internal/v1/apps/{app_id}/payouts`, `GET .../payout-destinations`, `GET .../referral-rewards`
   (same filters and replies as its `/v1` routes), `GET .../treasury` (the `/v1/treasury` reply,
@@ -126,6 +132,12 @@ outside; these are the rules the code relies on.
 - `ConsoleUserID` is the signed-in user's id or nil for a key, and `ActorText` writes an actor as `type:id` for
   the settings tables' `*_actor` columns. `KeyMode` reads live or test from a key id.
 - `AttemptLimit` counts tries per hashed subject (email sign-in) and answers for the route instead of 429.
+- Session limits (`org_session_limit`, read with `SessionLimitOf`): `Session` ends a session that sat unused
+  past the shortest `idle_minutes` among its person's organizations, before it moves `last_seen_at` forward, so
+  the first request after the wait is refused whichever route it is. `Member` ends one older than the
+  organization's `max_hours`. Ending sets `revoked_at`, writes `console_session.ended` with the reason and
+  answers `401 session_expired`. An organization with no row counts as `CONSOLE_SESSION_TTL` with no idle limit. A new session's
+  `expires_at` comes from `SessionLifetime`: the longest maximum among the person's organizations.
 
 ### Sign-in and personal credentials (`internal/identity`)
 
@@ -136,6 +148,8 @@ outside; these are the rules the code relies on.
 - Passkey ceremony state is sealed into the begin reply; the server keeps nothing between steps.
 - Changes to a person's factors lock the user row and re-read the session, so an ended session changes
   nothing. The last passkey cannot be revoked; five wrong app codes pause checks for five minutes.
+- `PATCH /passkeys/{passkey_id}` renames a live passkey (second factor needed, audited as
+  `console_passkey.renamed`); the same label again writes nothing.
 
 ### Identity provider (`internal/idp`, `internal/idp/idptest`)
 
@@ -145,6 +159,8 @@ outside; these are the rules the code relies on.
   own ids, so retries never create twins. Stytch's own SSO session is revoked straight away.
 - Every failure is one of five errors (`ErrInvalidCredential`, `ErrRateLimited`, `ErrUnavailable`,
   `ErrRejected`, `ErrNotConfigured`). `idptest` is the in-memory stand-in for tests only.
+- `ReadSSOConnection` lists the organization's connections at Stytch and compares one with the values we
+  hold; it changes nothing. The connection test is built on it.
 
 ### Organizations, members, invites and SSO (`internal/organization`)
 
@@ -160,6 +176,13 @@ outside; these are the rules the code relies on.
   organization's live connection; public mailbox domains never. Enforcing needs a live connection somebody has
   signed in through, and owners are never locked out. Begin answers the same 404 whenever there is no single
   live connection; finish creates no user or seat and every refusal is the same 401.
+- `POST .../sso-connections/{id}/test` (`sso_check.go`, owners) signs nobody in. It reports four checks, each
+  passed or failed with the reason: switched on, certificate in date, held and active at the provider, and
+  the provider's values equal to ours. A provider that cannot be reached fails its check, not the request.
+  Each test is audited (`sso_connection.tested`).
+- Session limits (`session_limit_service.go`): owners save `idle_minutes` (0 for none, else 5 to 1440) and
+  `max_hours` (1 to 168) with `PUT .../session-limits`; the same values again write nothing. Package authn
+  enforces them.
 
 ### Apps (`internal/application`)
 
@@ -246,6 +269,9 @@ outside; these are the rules the code relies on.
   version. One open customer per reference per app, so a repeat create returns it.
 - Closed is final; each change locks the row and checks state. Erasing drops the fingerprint and the public
   trader name. The internal route names the app by its public id.
+- The console changes a tier with `PATCH .../customers/{customer_id}` (admin, second factor, a reason, which
+  the audit event keeps); API keys may send a reason too. The wallet reads `customer.tier` on every order, so
+  the tier's limits apply at once. There is no customer updated webhook event, so none is sent.
 
 ### Copy trading (`internal/copytrading`)
 

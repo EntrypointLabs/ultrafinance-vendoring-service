@@ -7701,6 +7701,106 @@ const docTemplate = `{
                         }
                     }
                 }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Changes the customer's KYC tier (0 to 9) and records the reason in the audit trail as customer.updated. The new tier applies from the customer's next order: the wallet service reads it each time it checks the tier's limits. Sending the current tier changes nothing; a closed customer answers 409. Needs the admin role or higher and a recent second factor check.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "console customers"
+                ],
+                "summary": "Change a customer's tier",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Customer id",
+                        "name": "customer_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "New tier and the reason, which is required here",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/customer.UpdateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/customer.CustomerView"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid input or no reason",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid credentials",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Admin role or second factor needed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not found, or it belongs to another app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "The customer is closed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
             }
         },
         "/console/v1/organizations/{org_id}/apps/{app_id}/customers/{customer_id}/freeze": {
@@ -8873,6 +8973,183 @@ const docTemplate = `{
                 }
             }
         },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/payout-approval-policy": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Returns which payouts wait for the team's approval before they are sent: those of threshold_usd or more need approvals_required members to approve (0 means approvals are off), and admins_may_approve says whether admins may approve as well as owners. updated_by and updated_at are null while no rule was ever saved. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "wallet"
+                ],
+                "summary": "Get the payout approval rule",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/walletapi.ApprovalPolicyView"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet failed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The wallet is not configured",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Sets which payouts wait for the team's approval. A payout of threshold_usd or more (USDC counts one to one) made after the save waits until approvals_required different members approve it; the wallet holds its money meanwhile and sends nothing. approvals_required is 0 to switch approvals off, otherwise 1 to 3. Owners may always approve; admins_may_approve lets admins approve too. Nobody approves a payout made with an API key they created, so the organization must have at least one more person who may approve than approvals_required (422 otherwise). Payouts made before the save keep the rule they were made under. It does not change UltraFinance's reserve signers, who still sign any payout the reserve pays. Needs the owner role, a recent second factor and an Idempotency-Key. Saving the same rule again changes nothing.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "wallet"
+                ],
+                "summary": "Save the payout approval rule",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Replay key, at most 255 bytes",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The rule",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/walletapi.approvalPolicyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/walletapi.ApprovalPolicyView"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid body or missing Idempotency-Key",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Not an owner, or a recent second factor check is required",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "Too few people may approve, or the threshold is not an amount",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet failed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The wallet is not configured",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/console/v1/organizations/{org_id}/apps/{app_id}/payout-approvals": {
             "get": {
                 "security": [
@@ -8880,7 +9157,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Lists the app's payouts still requested, held or sending, newest first, at most 200, with the console user who asked for each. A payout the reserve pays waits for UltraFinance's reserve signers: proposal_status is the state of its reserve transaction, signatures how many signers approved it and threshold how many it needs; they are null and 0 while it has no reserve transaction, or when the till pays it. Signers approve outside the console, so this list has no approve action. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.",
+                "description": "Lists the app's payouts still requested, held or sending, newest first, at most 200, with the console user who asked for each. approvals_required is how many members must approve a payout before it is sent (0 when the app's approval rule did not apply to it), awaiting_approval says whether it still waits for them, decisions lists who approved or rejected it so far and approved_at is set once enough did; approve or reject it with the routes under payouts/{payout_id}. A payout the reserve pays then waits for UltraFinance's reserve signers: proposal_status is the state of its reserve transaction, signatures how many signers approved it and threshold how many it needs; they are null and 0 while it has no reserve transaction, or when the till pays it. Reserve signers approve outside the console. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.",
                 "produces": [
                     "application/json"
                 ],
@@ -9306,6 +9583,223 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet failed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The wallet is not configured",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/payouts/{payout_id}/approve": {
+            "post": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Records the caller's approval of a payout that waits for the team's approval. Once approvals_required different members approved it, the wallet sends it like any other payout. Owners may approve; admins too when the app's approval rule says admins_may_approve (403 approver_role otherwise). Nobody approves a payout made with an API key they created (409 own_request). Approving twice counts once. A payout that is not waiting answers 409 too. Needs the admin role or higher, a recent second factor and an Idempotency-Key.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "wallet"
+                ],
+                "summary": "Approve a payout",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Payout id",
+                        "name": "payout_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Replay key, at most 255 bytes",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/walletapi.ApprovalView"
+                        }
+                    },
+                    "400": {
+                        "description": "Missing Idempotency-Key",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "approver_role, or a recent second factor check is required",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app or payout",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "own_request, or the payout is not waiting for approval",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet failed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The wallet is not configured",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/payouts/{payout_id}/reject": {
+            "post": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Rejects a payout that waits for the team's approval: the wallet cancels it, releases the money it held and sends the payout.failed webhook with failure_code rejected. One rejection is enough, and the person whose API key made the payout may reject it too. Owners may reject; admins too when the app's approval rule says admins_may_approve (403 approver_role otherwise). Rejecting twice changes nothing. A payout that is not waiting answers 409. Needs the admin role or higher, a recent second factor and an Idempotency-Key.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "wallet"
+                ],
+                "summary": "Reject a payout",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Payout id",
+                        "name": "payout_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Replay key, at most 255 bytes",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Why it is rejected",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/walletapi.rejectRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/walletapi.ApprovalView"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid body or missing Idempotency-Key",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "approver_role, or a recent second factor check is required",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app or payout",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "The payout is not waiting for approval",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -13819,6 +14313,138 @@ const docTemplate = `{
                 }
             }
         },
+        "/console/v1/organizations/{org_id}/session-limits": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Returns how many minutes a console session may sit unused (idle_minutes, 0 for no idle limit) and how many hours it may live (max_hours) before it can no longer use the organization. saved is false while the defaults apply: no idle limit and the platform's own session lifetime. Any member may call it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "organizations"
+                ],
+                "summary": "Get the session limits",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/organization.SessionLimitsResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Not signed in",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown organization or not a member",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Sets how many minutes a console session may sit unused (idle_minutes: 0 for no idle limit, otherwise 5 to 1440) and how many hours it may live (max_hours: 1 to 168). The maximum is checked on every request to the organization, and the idle limit on every console request the person makes, against the shortest idle limit among their organizations. A session that passed either limit is ended for good, the request answers 401 session_expired and the person signs in again; the ending is written to the trail as console_session.ended. A shorter limit applies at once, also to owners. A longer maximum applies to sessions started after it was saved, since a session's own lifetime is fixed when it starts: the longest maximum among the person's organizations. Needs the owner role and a recent second factor check. Sending the same limits again changes nothing.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "organizations"
+                ],
+                "summary": "Save the session limits",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The limits to apply",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/organization.SessionLimitsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/organization.SessionLimitsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid body",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Not signed in",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Owner role or second factor needed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown organization or not a member",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "A limit is out of range",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/console/v1/organizations/{org_id}/signin-rules": {
             "get": {
                 "security": [
@@ -14438,6 +15064,71 @@ const docTemplate = `{
                 }
             }
         },
+        "/console/v1/organizations/{org_id}/sso-connections/{id}/test": {
+            "post": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Checks a stored configuration without signing anybody in and changes nothing. passed is true only when every check passed; each check has a name, passed and a detail that says what was found. The checks are switched_on (the configuration is not disabled and exists at the identity provider), certificate (the saved signing certificate can be read and is in date), provider (the identity provider holds the connection and it is active) and in_sync (its entity ID, sign-on URL and certificate there match what is saved here). A switched off configuration reports only switched_on, failed. A provider that is switched off or cannot be reached fails the provider check instead of failing the request. It does not prove a person can sign in; for that, sign in through it from a private window. Each test is written to the trail as sso_connection.tested. Needs the owner role.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sso"
+                ],
+                "summary": "Test an SSO connection",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "SSO connection id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/organization.SSOTestResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Not signed in",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Owner role needed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown organization or connection",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/console/v1/passkeys": {
             "get": {
                 "security": [
@@ -14588,6 +15279,82 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "Passkey already registered to another login",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/passkeys/{passkey_id}": {
+            "patch": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Changes the label of one of the caller's own live passkeys, so they can tell their devices apart. The label is trimmed and must be 1 to 100 characters. Needs a recent second factor check. Sending the current label changes nothing; a revoked passkey answers 409. Written to the trail of each organization the person holds a seat in as console_passkey.renamed.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "identity"
+                ],
+                "summary": "Rename a passkey",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Passkey id",
+                        "name": "passkey_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The new label",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/identity.RenamePasskeyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/identity.PasskeyView"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "mfa_required, or sso_session for a single sign-on session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "The passkey is revoked",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -18117,7 +18884,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Changes the tier. Sending the current tier changes nothing. A closed customer cannot be changed. Needs a secret key with the customers:write scope.",
+                "description": "Changes the tier; an optional reason is kept in the audit trail. Sending the current tier changes nothing. A closed customer cannot be changed. Needs a secret key with the customers:write scope.",
                 "consumes": [
                     "application/json"
                 ],
@@ -23453,6 +24220,10 @@ const docTemplate = `{
                 "tier"
             ],
             "properties": {
+                "reason": {
+                    "type": "string",
+                    "maxLength": 500
+                },
                 "tier": {
                     "type": "integer",
                     "maximum": 9,
@@ -24457,6 +25228,18 @@ const docTemplate = `{
                 "credential": {
                     "type": "object"
                 },
+                "label": {
+                    "type": "string",
+                    "maxLength": 100
+                }
+            }
+        },
+        "identity.RenamePasskeyRequest": {
+            "type": "object",
+            "required": [
+                "label"
+            ],
+            "properties": {
                 "label": {
                     "type": "string",
                     "maxLength": 100
@@ -25768,6 +26551,20 @@ const docTemplate = `{
                 }
             }
         },
+        "organization.SSOCheck": {
+            "type": "object",
+            "properties": {
+                "detail": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "passed": {
+                    "type": "boolean"
+                }
+            }
+        },
         "organization.SSOConnectionResponse": {
             "type": "object",
             "properties": {
@@ -25838,6 +26635,55 @@ const docTemplate = `{
                     }
                 },
                 "audience_uri": {
+                    "type": "string"
+                }
+            }
+        },
+        "organization.SSOTestResponse": {
+            "type": "object",
+            "properties": {
+                "checked_at": {
+                    "type": "string"
+                },
+                "checks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/organization.SSOCheck"
+                    }
+                },
+                "passed": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "organization.SessionLimitsRequest": {
+            "type": "object",
+            "required": [
+                "idle_minutes",
+                "max_hours"
+            ],
+            "properties": {
+                "idle_minutes": {
+                    "type": "integer"
+                },
+                "max_hours": {
+                    "type": "integer"
+                }
+            }
+        },
+        "organization.SessionLimitsResponse": {
+            "type": "object",
+            "properties": {
+                "idle_minutes": {
+                    "type": "integer"
+                },
+                "max_hours": {
+                    "type": "integer"
+                },
+                "saved": {
+                    "type": "boolean"
+                },
+                "updated_at": {
                     "type": "string"
                 }
             }
@@ -27061,20 +27907,57 @@ const docTemplate = `{
                 }
             }
         },
+        "walletapi.ApprovalPolicyView": {
+            "type": "object",
+            "properties": {
+                "admins_may_approve": {
+                    "type": "boolean"
+                },
+                "approvals_required": {
+                    "type": "integer"
+                },
+                "threshold_usd": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "updated_by": {
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
         "walletapi.ApprovalView": {
             "type": "object",
             "properties": {
                 "amount": {
                     "type": "string"
                 },
+                "approvals_required": {
+                    "type": "integer"
+                },
+                "approved_at": {
+                    "type": "string"
+                },
                 "asset_id": {
                     "type": "integer"
+                },
+                "awaiting_approval": {
+                    "type": "boolean"
                 },
                 "completed_at": {
                     "type": "string"
                 },
                 "created_at": {
                     "type": "string"
+                },
+                "decisions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.DecisionView"
+                    }
                 },
                 "destination_id": {
                     "type": "string"
@@ -27126,6 +28009,23 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "unit": {
+                    "type": "string"
+                }
+            }
+        },
+        "walletapi.DecisionView": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "decided_by": {
+                    "type": "string"
+                },
+                "decided_by_name": {
+                    "type": "string"
+                },
+                "decision": {
                     "type": "string"
                 }
             }
@@ -27200,6 +28100,12 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "amount": {
+                    "type": "string"
+                },
+                "approvals_required": {
+                    "type": "integer"
+                },
+                "approved_at": {
                     "type": "string"
                 },
                 "asset_id": {
@@ -27358,6 +28264,28 @@ const docTemplate = `{
                 }
             }
         },
+        "walletapi.approvalPolicyRequest": {
+            "type": "object",
+            "required": [
+                "admins_may_approve",
+                "approvals_required",
+                "threshold_usd"
+            ],
+            "properties": {
+                "admins_may_approve": {
+                    "type": "boolean"
+                },
+                "approvals_required": {
+                    "type": "integer",
+                    "maximum": 3,
+                    "minimum": 0
+                },
+                "threshold_usd": {
+                    "type": "string",
+                    "maxLength": 40
+                }
+            }
+        },
         "walletapi.destinationRequest": {
             "type": "object",
             "required": [
@@ -27401,6 +28329,15 @@ const docTemplate = `{
                 "reference": {
                     "type": "string",
                     "maxLength": 200
+                }
+            }
+        },
+        "walletapi.rejectRequest": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "maxLength": 500
                 }
             }
         }

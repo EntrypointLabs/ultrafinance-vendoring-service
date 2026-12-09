@@ -8,18 +8,20 @@ import "github.com/google/uuid"
 // These are the referral reward statuses the list may be narrowed to.
 var rewardStatuses = []string{"pending", "payable", "paid", "released", "cancelled"}
 
-// PayoutView is one payment to a payout destination from the treasury or from fee revenue; amount is in base units.
+// PayoutView is one payment to a payout destination from the treasury or from fee revenue; amount is in base units, approvals_required is how many members must approve before it is sent and approved_at when the last of them did.
 type PayoutView struct {
-	ID             string `json:"id"`
-	DestinationID  string `json:"destination_id"`
-	Source         string `json:"source"`
-	AssetID        int    `json:"asset_id"`
-	Amount         string `json:"amount"`
-	Status         string `json:"status"`
-	FiatTransferID string `json:"fiat_transfer_id,omitempty"`
-	FailureCode    string `json:"failure_code,omitempty"`
-	CompletedAt    string `json:"completed_at,omitempty"`
-	CreatedAt      string `json:"created_at"`
+	ID                string `json:"id"`
+	DestinationID     string `json:"destination_id"`
+	Source            string `json:"source"`
+	AssetID           int    `json:"asset_id"`
+	Amount            string `json:"amount"`
+	Status            string `json:"status"`
+	FiatTransferID    string `json:"fiat_transfer_id,omitempty"`
+	FailureCode       string `json:"failure_code,omitempty"`
+	CompletedAt       string `json:"completed_at,omitempty"`
+	CreatedAt         string `json:"created_at"`
+	ApprovalsRequired int    `json:"approvals_required,omitempty"`
+	ApprovedAt        string `json:"approved_at,omitempty"`
 }
 
 // DestinationView is one bank account or USDC address the business can be paid out to.
@@ -115,14 +117,57 @@ type NetworksView struct {
 	Networks []NetworkView `json:"networks"`
 }
 
-// ApprovalView is an open payout and how far its reserve transaction is through signing by UltraFinance's reserve signers.
+// DecisionView is one member's answer to a payout waiting for the team's approval.
+type DecisionView struct {
+	DecidedBy     string `json:"decided_by"`
+	DecidedByName string `json:"decided_by_name"`
+	Decision      string `json:"decision"`
+	CreatedAt     string `json:"created_at"`
+}
+
+// ApprovalView is an open payout: who asked for it, how far it is through the team's own approval, and how far its reserve transaction is through signing by UltraFinance's reserve signers.
 type ApprovalView struct {
 	PayoutView
-	RequestedBy     string  `json:"requested_by"`
-	RequestedByName string  `json:"requested_by_name"`
-	ProposalStatus  *string `json:"proposal_status" extensions:"x-nullable"`
-	Signatures      int     `json:"signatures"`
-	Threshold       *int    `json:"threshold" extensions:"x-nullable"`
+	RequestedBy      string         `json:"requested_by"`
+	RequestedByName  string         `json:"requested_by_name"`
+	AwaitingApproval bool           `json:"awaiting_approval"`
+	Decisions        []DecisionView `json:"decisions"`
+	ProposalStatus   *string        `json:"proposal_status" extensions:"x-nullable"`
+	Signatures       int            `json:"signatures"`
+	Threshold        *int           `json:"threshold" extensions:"x-nullable"`
+}
+
+// ApprovalPolicyView is the app's rule for which payouts wait for the team's approval; updated_by and updated_at are null while none was ever saved.
+type ApprovalPolicyView struct {
+	ThresholdUSD      string  `json:"threshold_usd"`
+	ApprovalsRequired int     `json:"approvals_required"`
+	AdminsMayApprove  bool    `json:"admins_may_approve"`
+	UpdatedBy         *string `json:"updated_by" extensions:"x-nullable"`
+	UpdatedAt         *string `json:"updated_at" extensions:"x-nullable"`
+}
+
+// approvalPolicyRequest is the body for saving the approval rule; every field is required.
+type approvalPolicyRequest struct {
+	ThresholdUSD      string `json:"threshold_usd" binding:"required,max=40"`
+	ApprovalsRequired *int   `json:"approvals_required" binding:"required,min=0,max=3"`
+	AdminsMayApprove  *bool  `json:"admins_may_approve" binding:"required"`
+}
+
+// walletPolicyRequest is the approval rule sent to the wallet with the console user who saved it.
+type walletPolicyRequest struct {
+	approvalPolicyRequest
+	RequestedBy uuid.UUID `json:"requested_by"`
+}
+
+// rejectRequest says why a payout is being rejected.
+type rejectRequest struct {
+	Reason string `json:"reason" binding:"max=500"`
+}
+
+// walletDecisionRequest is an approval or a rejection sent to the wallet with the console user who decided.
+type walletDecisionRequest struct {
+	DecidedBy uuid.UUID `json:"decided_by"`
+	Reason    string    `json:"reason,omitempty"`
 }
 
 // ActivityFigures are the settled trades of one group: how many, by how many customers, the USDC traded (null when the group holds fills, which do not record it), the business's fees and the venue's fees, in USDC base units.

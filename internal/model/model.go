@@ -129,6 +129,18 @@ type OrgSignInRule struct {
 	UpdatedAt      time.Time `bun:"updated_at,nullzero,default:now()"`
 }
 
+// OrgSessionLimit is one row of the org_session_limit table: how long a session may sit unused and how long it may live.
+type OrgSessionLimit struct {
+	bun.BaseModel `bun:"table:org_session_limit,alias:org_session_limit"`
+
+	OrganizationID int       `bun:"organization_id,pk"`
+	IdleMinutes    int       `bun:"idle_minutes"`
+	MaxHours       int       `bun:"max_hours"`
+	UpdatedBy      uuid.UUID `bun:"updated_by"`
+	CreatedAt      time.Time `bun:"created_at,nullzero,default:now()"`
+	UpdatedAt      time.Time `bun:"updated_at,nullzero,default:now()"`
+}
+
 // OrgInvite is one row of the org_invite table.
 type OrgInvite struct {
 	bun.BaseModel `bun:"table:org_invite,alias:org_invite"`

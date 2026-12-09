@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
@@ -175,11 +176,16 @@ func filterOf(q httpapi.Query, byRef bool) Filter {
 	return f
 }
 
-// update changes a customer's tier.
-func (h handler) update(c *gin.Context) {
+// update changes a customer's tier, refusing a request without a reason when one is needed.
+func (h handler) update(c *gin.Context, needsReason bool) {
 	var req UpdateRequest
 	if err := httpapi.Bind(c, &req); err != nil {
 		h.d.Fail(c, err)
+		return
+	}
+	req.Reason = strings.TrimSpace(req.Reason)
+	if needsReason && req.Reason == "" {
+		h.d.Fail(c, httperror.BadRequest("reason is required"))
 		return
 	}
 	h.change(c, func(ctx context.Context, app model.App, actor audit.Actor, id uuid.UUID) (model.Customer, error) {

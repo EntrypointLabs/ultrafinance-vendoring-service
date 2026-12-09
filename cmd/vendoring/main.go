@@ -391,6 +391,7 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, log *zap.Log
 		Audience:       cfg.Auth.Audience,
 		StaffIssuer:    cfg.Auth.StaffIssuer,
 		MFAWindow:      cfg.Console.MFAWindow,
+		SessionTTL:     cfg.Console.SessionTTL,
 		LastUsedEvery:  cfg.Secrets.APIKeyLastUsed,
 		RateLimitRPS:   cfg.Server.RateLimitRPS,
 		RateLimitBurst: cfg.Server.RateLimitBurst,

@@ -8,16 +8,21 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
 )
+
+// CodeApproverRole is the error code sent when an admin decides on a payout for an app whose rule lets only owners.
+const CodeApproverRole = "approver_role"
 
 // handler turns requests into wallet calls and writes the replies.
 type handler struct {
@@ -238,7 +243,7 @@ func (h *handler) treasuryNetworks(c *gin.Context) {
 
 // payoutApprovals lists the app's open payouts and their signing progress.
 // @Summary List payouts waiting for approval
-// @Description Lists the app's payouts still requested, held or sending, newest first, at most 200, with the console user who asked for each. A payout the reserve pays waits for UltraFinance's reserve signers: proposal_status is the state of its reserve transaction, signatures how many signers approved it and threshold how many it needs; they are null and 0 while it has no reserve transaction, or when the till pays it. Signers approve outside the console, so this list has no approve action. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.
+// @Description Lists the app's payouts still requested, held or sending, newest first, at most 200, with the console user who asked for each. approvals_required is how many members must approve a payout before it is sent (0 when the app's approval rule did not apply to it), awaiting_approval says whether it still waits for them, decisions lists who approved or rejected it so far and approved_at is set once enough did; approve or reject it with the routes under payouts/{payout_id}. A payout the reserve pays then waits for UltraFinance's reserve signers: proposal_status is the state of its reserve transaction, signatures how many signers approved it and threshold how many it needs; they are null and 0 while it has no reserve transaction, or when the till pays it. Reserve signers approve outside the console. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.
 // @Tags wallet
 // @Produce json
 // @Security SessionAuth
@@ -258,6 +263,180 @@ func (h *handler) payoutApprovals(c *gin.Context) {
 		return
 	}
 	out, err := h.svc.approvals(c.Request.Context(), app.AppID)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// getApprovalPolicy returns the app's rule for which payouts wait for the team's approval.
+// @Summary Get the payout approval rule
+// @Description Returns which payouts wait for the team's approval before they are sent: those of threshold_usd or more need approvals_required members to approve (0 means approvals are off), and admins_may_approve says whether admins may approve as well as owners. updated_by and updated_at are null while no rule was ever saved. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.
+// @Tags wallet
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Success 200 {object} ApprovalPolicyView
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 502 {object} httperror.Response "The wallet failed"
+// @Failure 503 {object} httperror.Response "The wallet is not configured"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/payout-approval-policy [get]
+func (h *handler) getApprovalPolicy(c *gin.Context) {
+	app, err := appOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	out, err := h.svc.approvalPolicy(c.Request.Context(), app.AppID)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// saveApprovalPolicy stores the app's rule for which payouts wait for the team's approval.
+// @Summary Save the payout approval rule
+// @Description Sets which payouts wait for the team's approval. A payout of threshold_usd or more (USDC counts one to one) made after the save waits until approvals_required different members approve it; the wallet holds its money meanwhile and sends nothing. approvals_required is 0 to switch approvals off, otherwise 1 to 3. Owners may always approve; admins_may_approve lets admins approve too. Nobody approves a payout made with an API key they created, so the organization must have at least one more person who may approve than approvals_required (422 otherwise). Payouts made before the save keep the rule they were made under. It does not change UltraFinance's reserve signers, who still sign any payout the reserve pays. Needs the owner role, a recent second factor and an Idempotency-Key. Saving the same rule again changes nothing.
+// @Tags wallet
+// @Accept json
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Param request body approvalPolicyRequest true "The rule"
+// @Success 200 {object} ApprovalPolicyView
+// @Failure 400 {object} httperror.Response "Invalid body or missing Idempotency-Key"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 403 {object} httperror.Response "Not an owner, or a recent second factor check is required"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 422 {object} httperror.Response "Too few people may approve, or the threshold is not an amount"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 502 {object} httperror.Response "The wallet failed"
+// @Failure 503 {object} httperror.Response "The wallet is not configured"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/payout-approval-policy [put]
+func (h *handler) saveApprovalPolicy(c *gin.Context) {
+	var req approvalPolicyRequest
+	if err := httpapi.Bind(c, &req); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	app, user, org, err := h.decider(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	body := walletPolicyRequest{approvalPolicyRequest: req, RequestedBy: user}
+	out, err := h.svc.saveApprovalPolicy(c.Request.Context(), org.Organization, app.AppID, authn.Actor(c), body, forwardKey(c, app))
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// decider returns the app, the signed-in console user and their seat for a write about payout approvals.
+func (h *handler) decider(c *gin.Context) (model.App, uuid.UUID, authn.OrgCaller, error) {
+	app, err := appOf(c)
+	if err != nil {
+		return model.App{}, uuid.Nil, authn.OrgCaller{}, err
+	}
+	user, isSignedIn := authn.Console(c)
+	org, isMember := authn.Org(c)
+	if !isSignedIn || !isMember {
+		return model.App{}, uuid.Nil, authn.OrgCaller{}, httperror.Unauthorized("unauthorized")
+	}
+	return app, user.User.ID, org, nil
+}
+
+// approvePayout records the caller's approval of a payout waiting for the team.
+// @Summary Approve a payout
+// @Description Records the caller's approval of a payout that waits for the team's approval. Once approvals_required different members approved it, the wallet sends it like any other payout. Owners may approve; admins too when the app's approval rule says admins_may_approve (403 approver_role otherwise). Nobody approves a payout made with an API key they created (409 own_request). Approving twice counts once. A payout that is not waiting answers 409 too. Needs the admin role or higher, a recent second factor and an Idempotency-Key.
+// @Tags wallet
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param payout_id path string true "Payout id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} ApprovalView
+// @Failure 400 {object} httperror.Response "Missing Idempotency-Key"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 403 {object} httperror.Response "approver_role, or a recent second factor check is required"
+// @Failure 404 {object} httperror.Response "Unknown app or payout"
+// @Failure 409 {object} httperror.Response "own_request, or the payout is not waiting for approval"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 502 {object} httperror.Response "The wallet failed"
+// @Failure 503 {object} httperror.Response "The wallet is not configured"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/payouts/{payout_id}/approve [post]
+func (h *handler) approvePayout(c *gin.Context) {
+	h.decide(c, decisionWrite{path: "approve", action: actionPayoutApproved}, "")
+}
+
+// rejectPayout records the caller's rejection of a payout waiting for the team, which cancels it.
+// @Summary Reject a payout
+// @Description Rejects a payout that waits for the team's approval: the wallet cancels it, releases the money it held and sends the payout.failed webhook with failure_code rejected. One rejection is enough, and the person whose API key made the payout may reject it too. Owners may reject; admins too when the app's approval rule says admins_may_approve (403 approver_role otherwise). Rejecting twice changes nothing. A payout that is not waiting answers 409. Needs the admin role or higher, a recent second factor and an Idempotency-Key.
+// @Tags wallet
+// @Accept json
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param payout_id path string true "Payout id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Param request body rejectRequest false "Why it is rejected"
+// @Success 200 {object} ApprovalView
+// @Failure 400 {object} httperror.Response "Invalid body or missing Idempotency-Key"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 403 {object} httperror.Response "approver_role, or a recent second factor check is required"
+// @Failure 404 {object} httperror.Response "Unknown app or payout"
+// @Failure 409 {object} httperror.Response "The payout is not waiting for approval"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 502 {object} httperror.Response "The wallet failed"
+// @Failure 503 {object} httperror.Response "The wallet is not configured"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/payouts/{payout_id}/reject [post]
+func (h *handler) rejectPayout(c *gin.Context) {
+	var req rejectRequest
+	if c.Request.ContentLength != 0 {
+		if err := httpapi.Bind(c, &req); err != nil {
+			h.d.Fail(c, err)
+			return
+		}
+	}
+	h.decide(c, decisionWrite{path: "reject", action: actionPayoutRejected}, strings.TrimSpace(req.Reason))
+}
+
+// decide checks the caller may approve payouts under the app's rule and passes their decision to the wallet.
+func (h *handler) decide(c *gin.Context, w decisionWrite, reason string) {
+	app, user, org, err := h.decider(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	id, err := httpapi.ParamID(c, payoutParam)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	ctx := c.Request.Context()
+	if org.Member.Role != authn.RoleOwner {
+		policy, err := h.svc.approvalPolicy(ctx, app.AppID)
+		if err != nil {
+			h.d.Fail(c, err)
+			return
+		}
+		if !policy.AdminsMayApprove {
+			h.d.Fail(c, httperror.New(http.StatusForbidden, CodeApproverRole, "only owners may approve or reject payouts for this app"))
+			return
+		}
+	}
+	body := walletDecisionRequest{DecidedBy: user, Reason: reason}
+	out, err := h.svc.decide(ctx, app.AppID, authn.Actor(c), id.String(), w, body, forwardKey(c, app))
 	if err != nil {
 		h.d.Fail(c, err)
 		return

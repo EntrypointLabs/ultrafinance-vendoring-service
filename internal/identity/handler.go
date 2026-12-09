@@ -451,6 +451,40 @@ func (h handler) revokePasskey(c *gin.Context) {
 	h.reply(c, http.StatusOK, out, err)
 }
 
+// renamePasskey gives one of the caller's passkeys a new name.
+// @Summary Rename a passkey
+// @Description Changes the label of one of the caller's own live passkeys, so they can tell their devices apart. The label is trimmed and must be 1 to 100 characters. Needs a recent second factor check. Sending the current label changes nothing; a revoked passkey answers 409. Written to the trail of each organization the person holds a seat in as console_passkey.renamed.
+// @Tags identity
+// @Accept json
+// @Produce json
+// @Security SessionAuth
+// @Param passkey_id path string true "Passkey id"
+// @Param body body RenamePasskeyRequest true "The new label"
+// @Success 200 {object} PasskeyView
+// @Failure 400 {object} httperror.Response
+// @Failure 401 {object} httperror.Response
+// @Failure 403 {object} httperror.Response "mfa_required, or sso_session for a single sign-on session"
+// @Failure 404 {object} httperror.Response
+// @Failure 409 {object} httperror.Response "The passkey is revoked"
+// @Router /console/v1/passkeys/{passkey_id} [patch]
+func (h handler) renamePasskey(c *gin.Context) {
+	caller, ok := h.caller(c)
+	if !ok {
+		return
+	}
+	id, err := httpapi.ParamID(c, "passkey_id")
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	var req RenamePasskeyRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	out, err := h.svc.RenamePasskey(c.Request.Context(), caller, authn.Actor(c), id, req)
+	h.reply(c, http.StatusOK, out, err)
+}
+
 // totpStart begins authenticator app enrolment.
 // @Summary Start authenticator app enrolment
 // @Description Creates an unconfirmed authenticator app enrolment and returns its secret and otpauth link once. Needs a recent second factor check (a fresh passkey sign-in counts). A person with no passkey and no confirmed authenticator app may instead start on a session started by email code or Google in the last 10 minutes. Calling it again replaces the unconfirmed attempt with a new secret, so there is never more than one. Answers 409 when a confirmed authenticator app already exists.

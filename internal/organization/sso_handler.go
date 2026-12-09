@@ -116,6 +116,33 @@ func (h *handler) syncSSOConnection(c *gin.Context) {
 	h.saved(c, http.StatusOK, saved, err)
 }
 
+// testSSOConnection checks one single sign-on configuration against the identity provider.
+// @Summary Test an SSO connection
+// @Description Checks a stored configuration without signing anybody in and changes nothing. passed is true only when every check passed; each check has a name, passed and a detail that says what was found. The checks are switched_on (the configuration is not disabled and exists at the identity provider), certificate (the saved signing certificate can be read and is in date), provider (the identity provider holds the connection and it is active) and in_sync (its entity ID, sign-on URL and certificate there match what is saved here). A switched off configuration reports only switched_on, failed. A provider that is switched off or cannot be reached fails the provider check instead of failing the request. It does not prove a person can sign in; for that, sign in through it from a private window. Each test is written to the trail as sso_connection.tested. Needs the owner role.
+// @Tags sso
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param id path string true "SSO connection id"
+// @Success 200 {object} SSOTestResponse
+// @Failure 401 {object} httperror.Response "Not signed in"
+// @Failure 403 {object} httperror.Response "Owner role needed"
+// @Failure 404 {object} httperror.Response "Unknown organization or connection"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /console/v1/organizations/{org_id}/sso-connections/{id}/test [post]
+func (h *handler) testSSOConnection(c *gin.Context) {
+	caller, id, ok := h.connectionID(c)
+	if !ok {
+		return
+	}
+	out, err := h.svc.TestSSOConnection(c.Request.Context(), caller, id)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
 // createSSOConnection stores a single sign-on configuration for the organization named in the URL and saves it at the identity provider.
 // @Summary Create an SSO connection
 // @Description Stores a SAML single sign-on configuration and saves it at the identity provider, so members can sign in through it. The response carries, in setup, the values the customer's IT team enters in their own identity provider (ACS URL, audience URI, attribute names). Rules: protocol must be saml (oidc answers 422 for now); sso_url must be https; certificate must be one PEM encoded X.509 certificate; the organization must be a verified business, meaning status active and business verification approved (422 otherwise, and nothing is stored); each domain must be a lowercase domain name that is not a public mailbox provider such as gmail.com or outlook.com, on which an active member of the organization has a verified email, and must not be used by another organization's live single sign-on (409); enforced must be false, because enforcing needs a first sign-in through the connection. An organization has one connection that is not disabled (a different one answers 409), and the service keeps a fixed number of connections in total (409 when reached). The row is stored first and the identity provider second: if the provider cannot be reached the answer is 503, the connection is listed with live false, and sending the same request again finishes it without creating a second one. Needs the owner role and a recent second factor check. Requires an Idempotency-Key header; a retry with the same key replays the first answer.

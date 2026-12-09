@@ -49,6 +49,7 @@ func registerConsole(h handler, r httpapi.Routes) {
 	write.POST("/customers/:"+customerParam+"/freeze", h.consoleFreeze)
 	write.POST("/customers/:"+customerParam+"/unfreeze", h.consoleUnfreeze)
 	write.PUT("/customers/:"+customerParam+"/risk-state", r.Guards.MFA(), h.consoleRiskState)
+	r.OrgApp.PATCH("/customers/:"+customerParam, r.Guards.Role(authn.RoleAdmin), r.Guards.MFA(), h.consoleUpdate)
 }
 
 // registerAdmin adds the routes platform staff call while they hold a live access grant on the app.

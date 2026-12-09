@@ -569,6 +569,25 @@ func TestConsoleAndStaffFreezeAndSetRisk(t *testing.T) {
 	require.Equal(t, 1, e.count(t, (*model.AuditEvent)(nil), "scope_id = ? and action = ? and reason = ?", tn.app.AppID, actionRiskStateSet, "sanctions hit"))
 }
 
+// TestConsoleChangesTier checks only an admin with a reason may change a customer's tier from the console, once, and that it is audited with the reason.
+func TestConsoleChangesTier(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tn := e.newTenant(t)
+	one := tn.console + "/customers/" + e.customer(t, tn, "user-1")
+	admin, operator := e.member(t, tn, authn.RoleAdmin), e.member(t, tn, authn.RoleOperator)
+	change := map[string]any{"tier": 2, "reason": "passed enhanced checks"}
+	e.want(t, http.StatusForbidden, http.MethodPatch, one, operator, change)
+	e.want(t, http.StatusBadRequest, http.MethodPatch, one, admin, map[string]any{"tier": 2, "reason": "  "})
+	e.want(t, http.StatusBadRequest, http.MethodPatch, one, admin, map[string]any{"tier": 12, "reason": "too high"})
+	for range 2 {
+		require.EqualValues(t, 2, e.want(t, http.StatusOK, http.MethodPatch, one, admin, change)["tier"])
+	}
+	require.Equal(t, []string{actionCreated, actionUpdated}, e.auditActions(t, tn))
+	require.Equal(t, 1, e.count(t, (*model.AuditEvent)(nil), "scope_id = ? and action = ? and reason = ?", tn.app.AppID, actionUpdated, "passed enhanced checks"))
+	require.Equal(t, 1, e.count(t, (*model.Customer)(nil), "app_id = ? and tier = 2", tn.app.AppID))
+}
+
 // convert turns every row into another shape, keeping the order.
 func convert[R, T any](rows []R, to func(R) T) []T {
 	out := make([]T, 0, len(rows))

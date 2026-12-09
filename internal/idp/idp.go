@@ -69,6 +69,15 @@ type SSOConnectionDetails struct {
 	Attributes   map[string]string
 }
 
+// SSOConnectionState is what the provider holds for a SAML connection right now, compared with the values asked about.
+type SSOConnectionState struct {
+	Found             bool
+	Active            bool
+	SameEntityID      bool
+	SameSSOURL        bool
+	TrustsCertificate bool
+}
+
 // Provider is everything the service asks of an outside identity provider.
 type Provider interface {
 	SendEmailCode(ctx context.Context, email string) error
@@ -77,6 +86,7 @@ type Provider interface {
 	VerifyGoogle(ctx context.Context, token, codeVerifier string) (Identity, error)
 	EnsureOrganization(ctx context.Context, org Organization) (string, error)
 	SaveSSOConnection(ctx context.Context, conn SSOConnection) (SSOConnectionDetails, error)
+	ReadSSOConnection(ctx context.Context, conn SSOConnection) (SSOConnectionState, error)
 	DeleteSSOConnection(ctx context.Context, organizationID, connectionID string) error
 	SSOStartURL(connectionID, codeChallenge string) (string, error)
 	VerifySSO(ctx context.Context, token, codeVerifier string) (SSOIdentity, error)
@@ -128,6 +138,11 @@ func (disabled) EnsureOrganization(context.Context, Organization) (string, error
 // SaveSSOConnection always answers ErrNotConfigured.
 func (disabled) SaveSSOConnection(context.Context, SSOConnection) (SSOConnectionDetails, error) {
 	return SSOConnectionDetails{}, ErrNotConfigured
+}
+
+// ReadSSOConnection answers ErrNotConfigured.
+func (disabled) ReadSSOConnection(context.Context, SSOConnection) (SSOConnectionState, error) {
+	return SSOConnectionState{}, ErrNotConfigured
 }
 
 // DeleteSSOConnection always answers ErrNotConfigured.

@@ -18,9 +18,10 @@ type CreateRequest struct {
 	Tier *int16 `json:"tier" binding:"omitempty,min=0,max=9"`
 }
 
-// UpdateRequest changes a customer's tier.
+// UpdateRequest changes a customer's tier and may say why; the console must give the reason.
 type UpdateRequest struct {
-	Tier *int16 `json:"tier" binding:"required,min=0,max=9"`
+	Tier   *int16 `json:"tier" binding:"required,min=0,max=9"`
+	Reason string `json:"reason" binding:"max=500"`
 }
 
 // FreezeRequest says why a customer is being frozen.

@@ -834,12 +834,22 @@ func TestPasskeys(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.do(t, "GET /passkeys", me.Token, nil, &list))
 	require.Len(t, list.Items, 2)
 
+	rename := "PATCH /passkeys/" + added.ID.String()
+	var renamed PasskeyView
+	require.Equal(t, http.StatusNotFound, w.do(t, rename, stranger.Token, RenamePasskeyRequest{Label: "Mine"}, nil))
+	require.Equal(t, http.StatusBadRequest, w.do(t, rename, me.Token, RenamePasskeyRequest{Label: "   "}, nil))
+	for range 2 {
+		require.Equal(t, http.StatusOK, w.do(t, rename, me.Token, RenamePasskeyRequest{Label: " Work phone "}, &renamed))
+		require.Equal(t, "Work phone", renamed.Label)
+	}
+
 	var revoked, repeat PasskeyView
 	require.Equal(t, http.StatusOK, w.do(t, revoke, me.Token, nil, &revoked))
+	require.Equal(t, http.StatusConflict, w.do(t, rename, me.Token, RenamePasskeyRequest{Label: "Gone"}, nil))
 	require.NotNil(t, revoked.RevokedAt)
 	require.Equal(t, http.StatusOK, w.do(t, revoke, me.Token, nil, &repeat))
 	require.WithinDuration(t, *revoked.RevokedAt, *repeat.RevokedAt, time.Millisecond)
-	require.Equal(t, []string{actionPasskeyAdded, actionSignedIn, actionPasskeyRevoked}, w.auditActions(t, orgB))
+	require.Equal(t, []string{actionPasskeyAdded, actionSignedIn, actionPasskeyRenamed, actionPasskeyRevoked}, w.auditActions(t, orgB))
 	w.signIn(t, second, http.StatusUnauthorized)
 	require.Equal(t, http.StatusOK, w.do(t, "GET /passkeys", me.Token, nil, &list))
 	require.Len(t, list.Items, 1)

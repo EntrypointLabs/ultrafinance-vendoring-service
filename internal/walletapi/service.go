@@ -3,16 +3,19 @@ package walletapi
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
+	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
 )
 
@@ -24,6 +27,11 @@ const (
 	actionDestinationAdded   = "payout_destination.created"
 	actionDestinationRemoved = "payout_destination.removed"
 	targetDestination        = "payout_destination"
+	actionPolicyUpdated      = "payout_approval_policy.updated"
+	targetPolicy             = "payout_approval_policy"
+	actionPayoutApproved     = "payout_approval.approved"
+	actionPayoutRejected     = "payout_approval.rejected"
+	targetPayout             = "payout"
 )
 
 // service holds the database for the audit trail and the wallet clients for reads and for writes.
@@ -118,25 +126,81 @@ func (s *service) networks(ctx context.Context, appID int) (NetworksView, error)
 	return out, err
 }
 
-// approvals reads the app's open payouts and their signing progress, naming the console user who asked for each.
+// approvals reads the app's open payouts with their approvals and signing progress, naming the console users in them.
 func (s *service) approvals(ctx context.Context, appID int) (httpapi.List[ApprovalView], error) {
 	out, err := list[ApprovalView](ctx, s.read, appID, "/payout-approvals", nil)
-	if err != nil || len(out.Items) == 0 {
-		return out, err
-	}
-	ids := make([]string, 0, len(out.Items))
-	for _, a := range out.Items {
-		ids = append(ids, a.RequestedBy)
-	}
-	names, err := consoleUserNames(ctx, s.db, ids)
 	if err != nil {
 		return out, err
 	}
 	for i := range out.Items {
-		out.Items[i].RequestedByName = names[out.Items[i].RequestedBy]
+		if err := s.named(ctx, &out.Items[i]); err != nil {
+			return out, err
+		}
 	}
 	return out, nil
 }
+
+// named fills in the names of the console user who asked for a payout and of those who approved or rejected it.
+func (s *service) named(ctx context.Context, a *ApprovalView) error {
+	if a.Decisions == nil {
+		a.Decisions = []DecisionView{}
+	}
+	ids := []string{a.RequestedBy}
+	for _, d := range a.Decisions {
+		ids = append(ids, d.DecidedBy)
+	}
+	names, err := consoleUserNames(ctx, s.db, ids)
+	if err != nil {
+		return err
+	}
+	a.RequestedByName = names[a.RequestedBy]
+	for i := range a.Decisions {
+		a.Decisions[i].DecidedByName = names[a.Decisions[i].DecidedBy]
+	}
+	return nil
+}
+
+// approvalPolicy reads the app's rule for which payouts wait for the team's approval.
+func (s *service) approvalPolicy(ctx context.Context, appID int) (ApprovalPolicyView, error) {
+	var out ApprovalPolicyView
+	err := s.read.JSON(ctx, upstream.Request{Method: http.MethodGet, Path: appPath(appID, policyPath)}, &out)
+	return out, err
+}
+
+// saveApprovalPolicy asks the wallet to store the approval rule, once the organization has enough people who may approve, then records who saved it.
+func (s *service) saveApprovalPolicy(ctx context.Context, org model.Organization, appID int, actor audit.Actor, body walletPolicyRequest, key string) (ApprovalPolicyView, error) {
+	needed := *body.ApprovalsRequired
+	if needed > 0 {
+		approvers, err := countApprovers(ctx, s.db, org.ID, *body.AdminsMayApprove)
+		if err != nil {
+			return ApprovalPolicyView{}, err
+		}
+		if approvers <= needed {
+			return ApprovalPolicyView{}, httperror.Unprocessable(fmt.Sprintf("%d approvals need at least %d people who may approve, since nobody approves a payout made with their own API key; this organization has %d", needed, needed+1, approvers))
+		}
+	}
+	req := upstream.Request{Method: http.MethodPut, Path: appPath(appID, policyPath), Body: body, IdempotencyKey: key}
+	return send[ApprovalPolicyView](ctx, s, appID, actor, req, actionPolicyUpdated, targetPolicy, func(ApprovalPolicyView) string { return strconv.Itoa(appID) })
+}
+
+// decide asks the wallet to record a member's approval or rejection of a payout, names the people in the reply and records who decided.
+func (s *service) decide(ctx context.Context, appID int, actor audit.Actor, payoutID string, w decisionWrite, body walletDecisionRequest, key string) (ApprovalView, error) {
+	req := upstream.Request{Method: http.MethodPost, Path: appPath(appID, "/payouts/"+url.PathEscape(payoutID)+"/"+w.path), Body: body, IdempotencyKey: key}
+	out, err := send[ApprovalView](ctx, s, appID, actor, req, w.action, targetPayout, func(ApprovalView) string { return payoutID })
+	if err != nil {
+		return out, err
+	}
+	return out, s.named(ctx, &out)
+}
+
+// decisionWrite is one decision on a payout: the wallet path ending and the audit action it records.
+type decisionWrite struct {
+	path   string
+	action string
+}
+
+// policyPath is the wallet's path ending for an app's approval rule.
+const policyPath = "/payout-approval-policy"
 
 // rewardWrite is one reward write: the wallet path ending and the audit action it records.
 type rewardWrite struct {

@@ -38,6 +38,7 @@ func Register(d httpapi.Deps, r httpapi.Routes) {
 	r.Console.GET("/passkeys", own, h.passkeys)
 	r.Console.POST("/passkeys/begin", own, enrol, h.passkeyBegin)
 	secondFactor.POST("/passkeys/finish", own, enrol, h.passkeyFinish)
+	r.Console.PATCH("/passkeys/:passkey_id", own, mfa, h.renamePasskey)
 	r.Console.POST("/passkeys/:passkey_id/revoke", own, mfa, h.revokePasskey)
 	r.Console.POST("/mfa/totp", own, enrol, h.totpStart)
 	secondFactor.POST("/mfa/totp/confirm", own, enrol, h.totpConfirm)

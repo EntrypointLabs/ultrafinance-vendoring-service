@@ -146,6 +146,16 @@ func (r repository) revokePasskey(ctx context.Context, userID, id uuid.UUID, now
 		Exec(ctx))
 }
 
+// renamePasskey gives a live passkey of the given user a new label.
+func (r repository) renamePasskey(ctx context.Context, userID, id uuid.UUID, label string) error {
+	return store.Affected(r.db.NewUpdate().Model((*model.ConsolePasskey)(nil)).
+		Set("label = ?", label).
+		Where("id = ?", id).
+		Where("console_user_id = ?", userID).
+		Where("revoked_at is null").
+		Exec(ctx))
+}
+
 // insertSession stores a new signed-in session and reads back the values the database filled in.
 func (r repository) insertSession(ctx context.Context, session *model.ConsoleSession) error {
 	_, err := r.db.NewInsert().Model(session).Returning("*").Exec(ctx)

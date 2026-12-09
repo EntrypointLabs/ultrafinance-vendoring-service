@@ -640,3 +640,16 @@ func saveSignInRule(ctx context.Context, db bun.IDB, rule *model.OrgSignInRule) 
 		Exec(ctx)
 	return store.Wrap(err)
 }
+
+// saveSessionLimit stores an organization's session limits, replacing the ones it had.
+func saveSessionLimit(ctx context.Context, db bun.IDB, limit *model.OrgSessionLimit) error {
+	_, err := db.NewInsert().Model(limit).
+		On("conflict (organization_id) do update").
+		Set("idle_minutes = excluded.idle_minutes").
+		Set("max_hours = excluded.max_hours").
+		Set("updated_by = excluded.updated_by").
+		Set("updated_at = excluded.updated_at").
+		Returning("*").
+		Exec(ctx)
+	return store.Wrap(err)
+}

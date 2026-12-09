@@ -67,6 +67,11 @@ type RegisterFinishRequest struct {
 	Label      string          `json:"label" binding:"max=100"`
 }
 
+// RenamePasskeyRequest carries the new name of a passkey.
+type RenamePasskeyRequest struct {
+	Label string `json:"label" binding:"required,max=100"`
+}
+
 // LoginFinishRequest carries the sealed state and the browser's passkey answer that proves who is signing in.
 type LoginFinishRequest struct {
 	Ceremony   string          `json:"ceremony" binding:"required"`

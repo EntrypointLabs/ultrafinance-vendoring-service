@@ -18,6 +18,7 @@ import (
 	"github.com/uptrace/bun"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/config"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/idp"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
@@ -64,11 +65,12 @@ var countryCheck = validator.New()
 
 // Service holds the rules for organizations, their seats, invites, sign-on settings and legal acceptances.
 type Service struct {
-	db        *bun.DB
-	inviteTTL time.Duration
-	idp       idp.Provider
-	ssoLimit  int
-	sealer    secret.Sealer
+	db         *bun.DB
+	sessionTTL time.Duration
+	inviteTTL  time.Duration
+	idp        idp.Provider
+	ssoLimit   int
+	sealer     secret.Sealer
 }
 
 // Caller is a signed-in member acting on the organization named in the URL.
@@ -106,9 +108,9 @@ type legalSnapshot struct {
 	Version  string `json:"version"`
 }
 
-// NewService returns a service that stores its data in db, lets invites live for inviteTTL, keeps at most ssoLimit sign-on configurations at the identity provider and seals queued invite tokens with sealer.
-func NewService(db *bun.DB, inviteTTL time.Duration, provider idp.Provider, ssoLimit int, sealer secret.Sealer) *Service {
-	return &Service{db: db, inviteTTL: inviteTTL, idp: provider, ssoLimit: ssoLimit, sealer: sealer}
+// NewService returns a service that stores its data in db, takes how long invites and sessions live from console, keeps at most ssoLimit sign-on configurations at the identity provider and seals queued invite tokens with sealer.
+func NewService(db *bun.DB, console config.Console, provider idp.Provider, ssoLimit int, sealer secret.Sealer) *Service {
+	return &Service{db: db, inviteTTL: console.InviteTTL, sessionTTL: console.SessionTTL, idp: provider, ssoLimit: ssoLimit, sealer: sealer}
 }
 
 // missing turns a missing row into a not found reply with the given message and adds context to any other error.

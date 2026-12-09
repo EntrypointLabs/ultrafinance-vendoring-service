@@ -1249,3 +1249,120 @@ func TestSignInRules(t *testing.T) {
 	require.Equal(t, http.StatusOK, s.do(t, http.MethodGet, orgPath(org), viewerByEmail, nil).Code)
 	require.Equal(t, []string{actionSignInRulesUpdated, actionSignInRulesUpdated}, s.actions(t, org))
 }
+
+// TestSessionLimits saves the session limits as an owner and checks a session that sat unused too long or grew too old is ended on its next request, while new sessions live as long as the limits allow.
+func TestSessionLimits(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	ctx := context.Background()
+	org := testdb.Organization(t, s.db)
+	owner, admin, viewer := s.seat(t, org, authn.RoleOwner), s.seat(t, org, authn.RoleAdmin), s.seat(t, org, authn.RoleViewer)
+	aged := func(user model.ConsoleUser, age, unused time.Duration) string {
+		token := authn.SessionTokenPrefix + secret.Token(32)
+		now := store.Now()
+		lastSeen := now.Add(-unused)
+		session := model.ConsoleSession{ID: store.NewID(), ConsoleUserID: user.ID, TokenHash: secret.Hash(token), LastSeenAt: &lastSeen, ExpiresAt: now.Add(time.Hour), CreatedAt: now.Add(-age)}
+		_, err := s.db.NewInsert().Model(&session).Exec(ctx)
+		require.NoError(t, err)
+		return token
+	}
+	limitsPath := orgPath(org, "/session-limits")
+	limits := func(idle, hours int) SessionLimitsRequest {
+		return SessionLimitsRequest{IdleMinutes: &idle, MaxHours: &hours}
+	}
+
+	defaults := decode[SessionLimitsResponse](t, s.do(t, http.MethodGet, limitsPath, viewer.token, nil), http.StatusOK)
+	require.Equal(t, SessionLimitsResponse{MaxHours: 1}, defaults)
+	require.Equal(t, http.StatusForbidden, s.do(t, http.MethodPut, limitsPath, admin.mfa, limits(15, 8)).Code)
+	require.Equal(t, http.StatusForbidden, s.do(t, http.MethodPut, limitsPath, owner.token, limits(15, 8)).Code)
+	require.Equal(t, http.StatusUnprocessableEntity, s.do(t, http.MethodPut, limitsPath, owner.mfa, limits(3, 8)).Code)
+	require.Equal(t, http.StatusUnprocessableEntity, s.do(t, http.MethodPut, limitsPath, owner.mfa, limits(15, 169)).Code)
+	require.Equal(t, http.StatusBadRequest, s.do(t, http.MethodPut, limitsPath, owner.mfa, map[string]any{"max_hours": 8}).Code)
+
+	old, unused := aged(viewer.user, 9*time.Hour, 0), aged(viewer.user, time.Hour, 20*time.Minute)
+	away := aged(viewer.user, time.Hour, 20*time.Minute)
+	require.Equal(t, http.StatusOK, s.do(t, http.MethodGet, orgPath(org), old, nil).Code)
+	for range 2 {
+		saved := decode[SessionLimitsResponse](t, s.do(t, http.MethodPut, limitsPath, owner.mfa, limits(15, 8)), http.StatusOK)
+		require.Equal(t, 15, saved.IdleMinutes)
+		require.Equal(t, 8, saved.MaxHours)
+		require.True(t, saved.Saved)
+	}
+	require.Equal(t, []string{actionSessionLimitsUpdated}, s.actions(t, org))
+
+	for _, token := range []string{old, unused} {
+		refused := s.do(t, http.MethodGet, orgPath(org), token, nil)
+		require.Equal(t, http.StatusUnauthorized, refused.Code)
+		require.Contains(t, refused.Body.String(), authn.CodeSessionExpired)
+		require.Equal(t, http.StatusUnauthorized, s.do(t, http.MethodGet, "/console/v1/organizations", token, nil).Code)
+	}
+	back := s.do(t, http.MethodGet, "/console/v1/organizations", away, nil)
+	require.Equal(t, http.StatusUnauthorized, back.Code)
+	require.Contains(t, back.Body.String(), authn.CodeSessionExpired)
+	ended := "console_session.ended"
+	require.Equal(t, []string{actionSessionLimitsUpdated, ended, ended, ended}, s.actions(t, org))
+	require.Contains(t, s.details(t, org), authn.ReasonMaxLimit)
+	require.Contains(t, s.details(t, org), authn.ReasonIdleLimit)
+	require.Equal(t, http.StatusOK, s.do(t, http.MethodGet, orgPath(org), viewer.token, nil).Code)
+
+	lifetime, err := authn.SessionLifetime(ctx, s.db, viewer.user.ID, time.Hour)
+	require.NoError(t, err)
+	require.Equal(t, 8*time.Hour, lifetime)
+	other := testdb.Organization(t, s.db)
+	testdb.Member(t, s.db, other, viewer.user, authn.RoleViewer)
+	lifetime, err = authn.SessionLifetime(ctx, s.db, viewer.user.ID, 12*time.Hour)
+	require.NoError(t, err)
+	require.Equal(t, 12*time.Hour, lifetime)
+	lifetime, err = authn.SessionLifetime(ctx, s.db, testdb.ConsoleUser(t, s.db).ID, 12*time.Hour)
+	require.NoError(t, err)
+	require.Equal(t, 12*time.Hour, lifetime)
+}
+
+// TestSSOConnectionTest tests a live configuration as an owner and checks each failure is reported with its reason instead of failing the request.
+func TestSSOConnectionTest(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	ctx := context.Background()
+	org := s.business(t)
+	owner, admin := s.seat(t, org, authn.RoleOwner), s.seat(t, org, authn.RoleAdmin)
+	conn := s.liveSSO(t, org, owner, "example.com")
+	path := orgPath(org, "/sso-connections/"+conn.ID.String()+"/test")
+	failing := func(out SSOTestResponse) []string {
+		names := []string{}
+		for _, check := range out.Checks {
+			if !check.Passed {
+				names = append(names, check.Name)
+			}
+		}
+		return names
+	}
+	require.Equal(t, http.StatusForbidden, s.do(t, http.MethodPost, path, admin.mfa, nil).Code)
+	require.Equal(t, http.StatusNotFound, s.do(t, http.MethodPost, orgPath(org, "/sso-connections/"+uuid.NewString()+"/test"), owner.token, nil).Code)
+
+	good := decode[SSOTestResponse](t, s.do(t, http.MethodPost, path, owner.token, nil), http.StatusOK)
+	require.True(t, good.Passed)
+	require.Len(t, good.Checks, 4)
+	require.Empty(t, failing(good))
+
+	s.idp.FailWith(idp.ErrUnavailable)
+	down := decode[SSOTestResponse](t, s.do(t, http.MethodPost, path, owner.token, nil), http.StatusOK)
+	require.False(t, down.Passed)
+	require.Equal(t, []string{checkProvider}, failing(down))
+	s.idp.FailWith(nil)
+
+	_, err := s.db.NewUpdate().Model((*model.SSOConnection)(nil)).Set("sso_url = ?", "https://moved.example.com/sso").Where("id = ?", conn.ID).Exec(ctx)
+	require.NoError(t, err)
+	drifted := decode[SSOTestResponse](t, s.do(t, http.MethodPost, path, owner.token, nil), http.StatusOK)
+	require.Equal(t, []string{checkInSync}, failing(drifted))
+
+	decode[SSOConnectionResponse](t, s.do(t, http.MethodPost, orgPath(org, "/sso-connections/"+conn.ID.String()+"/disable"), owner.mfa, nil), http.StatusOK)
+	off := decode[SSOTestResponse](t, s.do(t, http.MethodPost, path, owner.token, nil), http.StatusOK)
+	require.False(t, off.Passed)
+	require.Equal(t, []string{checkSwitchedOn}, failing(off))
+	require.Len(t, off.Checks, 1)
+	require.Equal(t, []string{actionSSOCreated, actionSSOActivated, actionSSOTested, actionSSOTested, actionSSOTested, actionSSODisabled, actionSSOTested}, s.actions(t, org))
+
+	old := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.False(t, certificateCheck(validSSO(t).Certificate, old).Passed)
+	require.False(t, certificateCheck("not a certificate", store.Now()).Passed)
+}

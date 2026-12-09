@@ -222,7 +222,18 @@ func TestStytchOrganizationAndSSO(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, stub.sent(samlCreateRoute), 1)
 	require.NotContains(t, stub.sent(samlRoute)[1], "x509_certificate")
+	stub.set(listRoute, http.StatusOK, map[string]any{"saml_connections": []map[string]any{{
+		"connection_id": "saml-1", "status": "active", "idp_entity_id": conn.EntityID, "idp_sso_url": "https://moved.example.com/sso",
+		"verification_certificates": []map[string]any{{"certificate_id": "cert-new", "certificate": "NEW"}},
+	}}})
+	conn.ConnectionID = "saml-1"
+	state, err := provider.ReadSSOConnection(ctx, conn)
+	require.NoError(t, err)
+	require.Equal(t, idp.SSOConnectionState{Found: true, Active: true, SameEntityID: true, TrustsCertificate: true}, state)
 	conn.ConnectionID = "saml-gone"
+	state, err = provider.ReadSSOConnection(ctx, conn)
+	require.NoError(t, err)
+	require.False(t, state.Found)
 	_, err = provider.SaveSSOConnection(ctx, conn)
 	require.ErrorIs(t, err, idp.ErrRejected)
 	require.NoError(t, provider.DeleteSSOConnection(ctx, testOrgID, "saml-gone"))

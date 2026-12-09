@@ -304,11 +304,14 @@ func (s *Service) signIn(ctx context.Context, repo repository, now time.Time, gr
 	return out, s.recordForOrgs(ctx, repo, grant.actor(), grant.userID, actionSignedIn, targetSession, out.Session.ID, after)
 }
 
-// startSession records the sign-in on an active user, stores a new session whose token is returned once and kept only as a hash, and queues the new sign-in email when the person has not signed in from this device before.
+// startSession records the sign-in on an active user, stores a new session that lives as long as their organizations' session limits allow, whose token is returned once and kept only as a hash, and queues the new sign-in email when the person has not signed in from this device before.
 func startSession(ctx context.Context, repo repository, ttl time.Duration, now time.Time, grant sessionGrant) (SignedIn, error) {
 	user, err := repo.touchLogin(ctx, grant.userID, now, grant.isEmailProven)
 	if err != nil {
 		return SignedIn{}, translate(err, store.ErrNotFound, ErrSignIn, "identity: record sign-in")
+	}
+	if ttl, err = authn.SessionLifetime(ctx, repo.db, user.ID, ttl); err != nil {
+		return SignedIn{}, err
 	}
 	token := authn.SessionTokenPrefix + secret.Token(sessionTokenLength)
 	session := model.ConsoleSession{

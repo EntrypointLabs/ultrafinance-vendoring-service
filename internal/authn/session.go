@@ -1,7 +1,7 @@
-// Rules that depend on how a console session started: passkey, emailed code, Google or single sign-on. NoSSO keeps SSO
-// sessions away from a person's own credentials and sessions. MFAOrFirstFactor lets someone with no second factor add
-// their first one on a fresh email or Google session. ssoAllowed and signInAllowed are the checks Member runs for an
-// organization that requires single sign-on or limits how its members sign in.
+// Rules that depend on how a console session started (passkey, emailed code, Google or single sign-on) and how old it
+// is. NoSSO keeps SSO sessions away from a person's own credentials; MFAOrFirstFactor lets someone add their first
+// factor on a fresh session. Session ends one left idle past its organizations' limits, and Member holds a session to
+// an organization's single sign-on, sign-in rules and session limits, ending one that outlived them.
 
 package authn
 
@@ -14,6 +14,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -32,11 +33,12 @@ const (
 
 // These are the second factor kind that counts as a factor, the error codes of this file and the first factor window.
 const (
-	FactorTOTP        = "totp"
-	CodeSSORequired   = "sso_required"
-	CodeSSOSession    = "sso_session"
-	CodeSignInMethod  = "signin_method_not_allowed"
-	FirstFactorWindow = 10 * time.Minute
+	FactorTOTP         = "totp"
+	CodeSSORequired    = "sso_required"
+	CodeSSOSession     = "sso_session"
+	CodeSignInMethod   = "signin_method_not_allowed"
+	CodeSessionExpired = "session_expired"
+	FirstFactorWindow  = 10 * time.Minute
 )
 
 var ErrMFARequired = httperror.New(http.StatusForbidden, CodeMFARequired, "a recent second factor check is required")
@@ -46,6 +48,16 @@ var errSSORequired = httperror.New(http.StatusForbidden, CodeSSORequired, "this 
 var errSSOSession = httperror.New(http.StatusForbidden, CodeSSOSession, "a single sign-on session cannot manage the account's own credentials or sessions")
 
 var errSignInMethod = httperror.New(http.StatusForbidden, CodeSignInMethod, "this organization does not allow this way of signing in; sign in another way")
+
+var errSessionExpired = httperror.New(http.StatusUnauthorized, CodeSessionExpired, "this session passed the organization's session limits; sign in again")
+
+// These are the audit action, target and reasons written when a session is ended for passing an organization's limits.
+const (
+	actionSessionEnded = "console_session.ended"
+	targetSession      = "console_session"
+	ReasonIdleLimit    = "idle_limit"
+	ReasonMaxLimit     = "max_limit"
+)
 
 // NoSSO lets a console request through only if the session was not started through an organization's single sign-on.
 func (g *Guards) NoSSO() gin.HandlerFunc {
@@ -208,4 +220,131 @@ func ViaSSO(session model.ConsoleSession) bool {
 func freshVerifiedSignIn(session model.ConsoleSession) bool {
 	byVerifiedEmail := session.AuthMethod == MethodEmailCode || session.AuthMethod == MethodGoogle
 	return byVerifiedEmail && time.Since(session.CreatedAt) < FirstFactorWindow
+}
+
+// SessionLimitOf returns an organization's session limits, or the defaults when it never saved any: no idle limit and the platform's lifetime in whole hours.
+func SessionLimitOf(ctx context.Context, db bun.IDB, orgID int, lifetime time.Duration) (model.OrgSessionLimit, error) {
+	limit := model.OrgSessionLimit{OrganizationID: orgID, MaxHours: int(lifetime / time.Hour)}
+	err := db.NewSelect().Model(&limit).Where("organization_id = ?", orgID).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return limit, nil
+	}
+	if err != nil {
+		return limit, fmt.Errorf("authn: read session limits: %w", err)
+	}
+	return limit, nil
+}
+
+// SessionLifetime returns how long a new session of this person may live: the longest maximum among the organizations they hold a seat in, where one that saved no limits counts as the platform's lifetime.
+func SessionLifetime(ctx context.Context, db bun.IDB, userID uuid.UUID, lifetime time.Duration) (time.Duration, error) {
+	var seats []int
+	err := db.NewSelect().Model((*model.OrgMember)(nil)).
+		Column("organization_id").
+		Where("console_user_id = ?", userID).
+		Where("removed_at is null").
+		Scan(ctx, &seats)
+	if err != nil {
+		return 0, fmt.Errorf("authn: list seats: %w", err)
+	}
+	if len(seats) == 0 {
+		return lifetime, nil
+	}
+	var hours []int
+	err = db.NewSelect().Model((*model.OrgSessionLimit)(nil)).
+		Column("max_hours").
+		Where("organization_id in (?)", bun.In(seats)).
+		Scan(ctx, &hours)
+	if err != nil {
+		return 0, fmt.Errorf("authn: list session limits: %w", err)
+	}
+	longest := time.Duration(0)
+	if len(hours) < len(seats) {
+		longest = lifetime
+	}
+	for _, h := range hours {
+		longest = max(longest, time.Duration(h)*time.Hour)
+	}
+	return longest, nil
+}
+
+// MinIdleMinutes is the shortest idle limit an organization may set, so a session used more recently than this is never idle.
+const MinIdleMinutes = 5
+
+// lastUsed returns when a session was last used, or when it was opened if it never was.
+func lastUsed(session model.ConsoleSession) time.Time {
+	if session.LastSeenAt != nil {
+		return *session.LastSeenAt
+	}
+	return session.CreatedAt
+}
+
+// sessionOver returns why a session has passed the limits, or an empty string while it is within them.
+func sessionOver(limit model.OrgSessionLimit, session model.ConsoleSession, now time.Time) string {
+	switch {
+	case limit.MaxHours > 0 && now.Sub(session.CreatedAt) > time.Duration(limit.MaxHours)*time.Hour:
+		return ReasonMaxLimit
+	case limit.IdleMinutes > 0 && now.Sub(lastUsed(session)) > time.Duration(limit.IdleMinutes)*time.Minute:
+		return ReasonIdleLimit
+	}
+	return ""
+}
+
+// sessionWithinLimits reports whether the session is within the organization's session limits; one that is not is ended for good and written to the organization's trail.
+func (g *Guards) sessionWithinLimits(ctx context.Context, org model.Organization, session model.ConsoleSession) (bool, error) {
+	limit, err := SessionLimitOf(ctx, g.db, org.ID, g.cfg.SessionTTL)
+	if err != nil {
+		return false, err
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	reason := sessionOver(limit, session, now)
+	if reason == "" {
+		return true, nil
+	}
+	return false, g.endSession(ctx, org.ID, session, reason, now)
+}
+
+// sessionIdle reports whether the session sat unused past the shortest idle limit among the organizations its person holds a seat in, ending it when so; it runs before the session is marked as used, so the first request after the wait is the one refused.
+func (g *Guards) sessionIdle(ctx context.Context, session model.ConsoleSession) (bool, error) {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if now.Sub(lastUsed(session)) <= MinIdleMinutes*time.Minute {
+		return false, nil
+	}
+	var strictest model.OrgSessionLimit
+	err := g.db.NewSelect().Model(&strictest).
+		Join("join org_member as m on m.organization_id = org_session_limit.organization_id").
+		Where("m.console_user_id = ?", session.ConsoleUserID).
+		Where("m.removed_at is null").
+		Where("org_session_limit.idle_minutes > 0").
+		Order("org_session_limit.idle_minutes").
+		Limit(1).
+		Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("authn: read idle limit: %w", err)
+	}
+	if sessionOver(model.OrgSessionLimit{IdleMinutes: strictest.IdleMinutes}, session, now) == "" {
+		return false, nil
+	}
+	return true, g.endSession(ctx, strictest.OrganizationID, session, ReasonIdleLimit, now)
+}
+
+// endSession revokes a session that passed an organization's limits and writes why to that organization's trail; a session already ended is left alone.
+func (g *Guards) endSession(ctx context.Context, orgID int, session model.ConsoleSession, reason string, now time.Time) error {
+	res, err := g.db.NewUpdate().Model((*model.ConsoleSession)(nil)).
+		Set("revoked_at = ?", now).
+		Set("revoked_reason = ?", reason).
+		Where("id = ?", session.ID).
+		Where("revoked_at is null").
+		Exec(ctx)
+	if err != nil {
+		return fmt.Errorf("authn: end session: %w", err)
+	}
+	if ended, _ := res.RowsAffected(); ended == 0 {
+		return nil
+	}
+	actor := audit.Actor{Type: audit.ActorConsoleUser, ID: session.ConsoleUserID.String()}
+	event := audit.Org(orgID, actor, actionSessionEnded, targetSession, session.ID.String())
+	return audit.Record(ctx, g.db, event.With(nil, map[string]string{"reason": reason}))
 }

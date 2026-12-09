@@ -188,7 +188,7 @@ func (s *Service) List(ctx context.Context, app model.App, f Filter, page store.
 	return listCustomers(ctx, s.db, app.AppID, f, macs, page)
 }
 
-// Update changes the tier of a customer that is not closed.
+// Update changes the tier of a customer that is not closed and records the reason when one is given.
 func (s *Service) Update(ctx context.Context, app model.App, actor audit.Actor, id uuid.UUID, req UpdateRequest) (model.Customer, error) {
 	if req.Tier == nil {
 		return model.Customer{}, httperror.BadRequest("tier is required")
@@ -204,7 +204,7 @@ func (s *Service) Update(ctx context.Context, app model.App, actor audit.Actor, 
 			return nil, nil
 		}
 		c.Tier = *req.Tier
-		return &change{action: actionUpdated, columns: []string{"tier"}}, nil
+		return &change{action: actionUpdated, reason: req.Reason, columns: []string{"tier"}}, nil
 	})
 }
 

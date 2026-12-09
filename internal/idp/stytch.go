@@ -393,6 +393,30 @@ func (s *Stytch) saveOIDC(ctx context.Context, conn SSOConnection, existing []ss
 	}, nil
 }
 
+// ReadSSOConnection reads a SAML connection at Stytch and compares it with the given values, changing nothing.
+func (s *Stytch) ReadSSOConnection(ctx context.Context, conn SSOConnection) (SSOConnectionState, error) {
+	if conn.OrganizationID == "" || conn.ConnectionID == "" {
+		return SSOConnectionState{}, fmt.Errorf("idp: reading an sso connection: %w: missing organization or connection", ErrRejected)
+	}
+	existing, err := s.api.SSO.GetConnections(ctx, &sso.GetConnectionsParams{OrganizationID: conn.OrganizationID})
+	if err != nil {
+		return SSOConnectionState{}, failed("listing sso connections", err, ErrRejected)
+	}
+	for _, known := range existing.SAMLConnections {
+		if known.ConnectionID != conn.ConnectionID {
+			continue
+		}
+		return SSOConnectionState{
+			Found:             true,
+			Active:            known.Status == stytchActive,
+			SameEntityID:      known.IDPEntityID == conn.EntityID,
+			SameSSOURL:        known.IDPSSOURL == conn.SSOURL,
+			TrustsCertificate: trusts(known.VerificationCertificates, conn.Certificate),
+		}, nil
+	}
+	return SSOConnectionState{}, nil
+}
+
 // DeleteSSOConnection removes a connection at Stytch, which is how one is switched off; a missing one is fine.
 func (s *Stytch) DeleteSSOConnection(ctx context.Context, organizationID, connectionID string) error {
 	_, err := s.api.SSO.DeleteConnection(ctx, &sso.DeleteConnectionParams{OrganizationID: organizationID, ConnectionID: connectionID})

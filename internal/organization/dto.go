@@ -193,6 +193,20 @@ type SSOConnectionResponse struct {
 	UpdatedAt   time.Time         `json:"updated_at"`
 }
 
+// SSOCheck is one check of a single sign-on test: its name, whether it passed and what was found.
+type SSOCheck struct {
+	Name   string `json:"name"`
+	Passed bool   `json:"passed"`
+	Detail string `json:"detail"`
+}
+
+// SSOTestResponse is the outcome of testing a single sign-on configuration; passed is true only when every check passed.
+type SSOTestResponse struct {
+	Passed    bool       `json:"passed"`
+	CheckedAt time.Time  `json:"checked_at"`
+	Checks    []SSOCheck `json:"checks"`
+}
+
 // LegalAcceptanceResponse is the record of one accepted version of a legal document.
 type LegalAcceptanceResponse struct {
 	ID         uuid.UUID `json:"id"`
@@ -412,6 +426,35 @@ func newSignInRulesResponse(rule model.OrgSignInRule) SignInRulesResponse {
 	}
 	if out.Saved {
 		out.UpdatedAt = &rule.UpdatedAt
+	}
+	return out
+}
+
+// SessionLimitsRequest is the body for saving how long a session may use the organization; both fields are required.
+type SessionLimitsRequest struct {
+	IdleMinutes *int `json:"idle_minutes" binding:"required"`
+	MaxHours    *int `json:"max_hours" binding:"required"`
+}
+
+// SessionLimitsResponse is how long a session may use the organization; saved is false while the defaults apply.
+type SessionLimitsResponse struct {
+	IdleMinutes int        `json:"idle_minutes"`
+	MaxHours    int        `json:"max_hours"`
+	Saved       bool       `json:"saved"`
+	UpdatedAt   *time.Time `json:"updated_at"`
+}
+
+// sessionLimitsSnapshot is the part of the session limits written to the audit trail.
+type sessionLimitsSnapshot struct {
+	IdleMinutes int `json:"idle_minutes"`
+	MaxHours    int `json:"max_hours"`
+}
+
+// newSessionLimitsResponse shapes the session limits for a reply.
+func newSessionLimitsResponse(limit model.OrgSessionLimit) SessionLimitsResponse {
+	out := SessionLimitsResponse{IdleMinutes: limit.IdleMinutes, MaxHours: limit.MaxHours, Saved: !limit.UpdatedAt.IsZero()}
+	if out.Saved {
+		out.UpdatedAt = &limit.UpdatedAt
 	}
 	return out
 }

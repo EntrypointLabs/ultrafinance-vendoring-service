@@ -45,6 +45,7 @@ type fakeWallet struct {
 	keys      []string
 	body      string
 	requester string
+	adminsMay bool
 }
 
 // ServeHTTP records the call and answers like the wallet's internal routes would.
@@ -61,6 +62,10 @@ func (f *fakeWallet) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	switch {
+	case strings.HasSuffix(r.URL.Path, policyPath):
+		_, _ = w.Write([]byte(`{"threshold_usd":"25000","approvals_required":1,"admins_may_approve":` + strconv.FormatBool(f.adminsMay) + `,"updated_by":null,"updated_at":null,"secret_field":"x"}`))
+	case strings.HasSuffix(r.URL.Path, "/approve"), strings.HasSuffix(r.URL.Path, "/reject"):
+		_, _ = w.Write([]byte(`{"id":"p1","amount":"2000","status":"requested","requested_by":"` + f.requester + `","approvals_required":1,"awaiting_approval":true,"decisions":[{"decided_by":"` + f.requester + `","decision":"approved","created_at":"2026-12-09T00:00:00Z"}],"internal_only":"x"}`))
 	case strings.HasSuffix(r.URL.Path, "/networks"):
 		_, _ = w.Write([]byte(`{"networks":[{"chain_id":"hypercore","unit":"USDC","decimals":6,"held":"4999010","secret_field":"x"}]}`))
 	case strings.HasSuffix(r.URL.Path, "/payout-approvals"):
@@ -232,6 +237,62 @@ func TestApprovals(t *testing.T) {
 	require.Equal(t, 2, *out.Items[0].Threshold)
 }
 
+// TestApprovalPolicyAndDecisions checks who may save the approval rule and decide on a payout, that too few approvers is refused before the wallet is asked, and that each write reaches the wallet once and is audited.
+func TestApprovalPolicyAndDecisions(t *testing.T) {
+	fake := &fakeWallet{}
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	s := newServer(t, upstream.New("wallet", srv.URL, srv.Client()))
+	viewer, admin, owner := s.session(t, authn.RoleViewer, true), s.session(t, authn.RoleAdmin, true), s.session(t, authn.RoleOwner, true)
+	requester := testdb.ConsoleUser(t, s.db)
+	fake.requester = requester.ID.String()
+	policy := s.path + policyPath
+	rule := `{"threshold_usd":"25000","approvals_required":1,"admins_may_approve":true}`
+
+	read := s.call(t, viewer, http.MethodGet, policy, "", "")
+	require.Equal(t, http.StatusOK, read.Code, read.Body.String())
+	require.NotContains(t, read.Body.String(), "secret_field")
+	require.Equal(t, http.StatusForbidden, s.call(t, admin, http.MethodPut, policy, rule, uuid.NewString()).Code)
+	require.Equal(t, http.StatusBadRequest, s.call(t, owner, http.MethodPut, policy, rule, "").Code)
+	require.Equal(t, http.StatusBadRequest, s.call(t, owner, http.MethodPut, policy, `{"threshold_usd":"1","approvals_required":4,"admins_may_approve":true}`, uuid.NewString()).Code)
+	alone := s.call(t, owner, http.MethodPut, policy, `{"threshold_usd":"25000","approvals_required":1,"admins_may_approve":false}`, uuid.NewString())
+	require.Equal(t, http.StatusUnprocessableEntity, alone.Code, alone.Body.String())
+	require.Len(t, fake.calls, 1, "only the read reached the wallet")
+
+	key := uuid.NewString()
+	saved := s.call(t, owner, http.MethodPut, policy, rule, key)
+	require.Equal(t, http.StatusOK, saved.Code, saved.Body.String())
+	require.Equal(t, http.MethodPut, fake.last().Method)
+	var sent map[string]any
+	require.NoError(t, json.Unmarshal([]byte(fake.body), &sent))
+	require.Equal(t, "25000", sent["threshold_usd"])
+	require.NotEmpty(t, sent["requested_by"])
+	require.JSONEq(t, saved.Body.String(), s.call(t, owner, http.MethodPut, policy, rule, key).Body.String())
+	require.Len(t, fake.calls, 2, "a replay is answered here")
+	require.Equal(t, 1, s.trailCount(t, actionPolicyUpdated))
+
+	payout := s.path + "/payouts/" + uuid.NewString()
+	require.Equal(t, http.StatusForbidden, s.call(t, viewer, http.MethodPost, payout+"/approve", "", uuid.NewString()).Code)
+	require.Equal(t, CodeApproverRole, errorCode(t, s.call(t, admin, http.MethodPost, payout+"/approve", "", uuid.NewString())))
+	require.Equal(t, 0, s.trailCount(t, actionPayoutApproved))
+	fake.adminsMay = true
+	approved := s.call(t, admin, http.MethodPost, payout+"/approve", "", uuid.NewString())
+	require.Equal(t, http.StatusOK, approved.Code, approved.Body.String())
+	require.NotContains(t, approved.Body.String(), "internal_only")
+	var view ApprovalView
+	require.NoError(t, json.Unmarshal(approved.Body.Bytes(), &view))
+	require.Equal(t, requester.FullName, view.RequestedByName)
+	require.Equal(t, requester.FullName, view.Decisions[0].DecidedByName)
+	require.Equal(t, 1, s.trailCount(t, actionPayoutApproved))
+
+	rejected := s.call(t, owner, http.MethodPost, payout+"/reject", `{"reason":" wrong destination "}`, uuid.NewString())
+	require.Equal(t, http.StatusOK, rejected.Code, rejected.Body.String())
+	require.True(t, strings.HasSuffix(fake.last().URL.Path, "/reject"))
+	require.NoError(t, json.Unmarshal([]byte(fake.body), &sent))
+	require.Equal(t, "wrong destination", sent["reason"])
+	require.Equal(t, 1, s.trailCount(t, actionPayoutRejected))
+}
+
 // TestRewardWrites checks the role, second factor and retry key, the derived key sent upstream, one audit event per write and an unchanged replay.
 func TestRewardWrites(t *testing.T) {
 	fake := &fakeWallet{}
@@ -320,7 +381,7 @@ func TestWalletNotConfigured(t *testing.T) {
 	s := newServer(t, upstream.New("wallet", "", nil))
 	viewer := s.session(t, authn.RoleViewer, false)
 	operator := s.session(t, authn.RoleOperator, true)
-	for _, path := range []string{"/payouts", "/payout-destinations", "/referral-rewards", "/treasury", "/treasury/networks", "/payout-approvals"} {
+	for _, path := range []string{"/payouts", "/payout-destinations", "/referral-rewards", "/treasury", "/treasury/networks", "/payout-approvals", policyPath} {
 		rec := s.call(t, viewer, http.MethodGet, s.path+path, "", "")
 		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
 		require.Equal(t, "wallet_not_configured", errorCode(t, rec))

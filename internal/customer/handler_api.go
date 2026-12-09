@@ -80,7 +80,7 @@ func (h handler) apiGet(c *gin.Context) {
 
 // apiUpdate changes the tier of one of the calling app's customers.
 // @Summary Update a customer
-// @Description Changes the tier. Sending the current tier changes nothing. A closed customer cannot be changed. Needs a secret key with the customers:write scope.
+// @Description Changes the tier; an optional reason is kept in the audit trail. Sending the current tier changes nothing. A closed customer cannot be changed. Needs a secret key with the customers:write scope.
 // @Tags customers
 // @Accept json
 // @Produce json
@@ -99,7 +99,7 @@ func (h handler) apiGet(c *gin.Context) {
 // @Failure 500 {object} httperror.Response "Internal error"
 // @Router /v1/customers/{customer_id} [patch]
 func (h handler) apiUpdate(c *gin.Context) {
-	h.update(c)
+	h.update(c, false)
 }
 
 // apiFreeze freezes one of the calling app's customers.

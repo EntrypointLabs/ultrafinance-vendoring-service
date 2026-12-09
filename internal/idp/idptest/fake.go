@@ -244,6 +244,26 @@ func (f *Fake) SaveSSOConnection(_ context.Context, conn idp.SSOConnection) (idp
 	return details, nil
 }
 
+// ReadSSOConnection compares a stored connection with the given values; one that was never saved is not found.
+func (f *Fake) ReadSSOConnection(_ context.Context, conn idp.SSOConnection) (idp.SSOConnectionState, error) {
+	err := f.begin()
+	defer f.mu.Unlock()
+	if err != nil {
+		return idp.SSOConnectionState{}, err
+	}
+	known, ok := f.connections[conn.ConnectionID]
+	if !ok || known.OrganizationID != conn.OrganizationID {
+		return idp.SSOConnectionState{}, nil
+	}
+	return idp.SSOConnectionState{
+		Found:             true,
+		Active:            true,
+		SameEntityID:      known.EntityID == conn.EntityID,
+		SameSSOURL:        known.SSOURL == conn.SSOURL,
+		TrustsCertificate: known.Certificate == conn.Certificate,
+	}, nil
+}
+
 // DeleteSSOConnection forgets a connection; deleting one that is not there changes nothing.
 func (f *Fake) DeleteSSOConnection(_ context.Context, organizationID, connectionID string) error {
 	err := f.begin()

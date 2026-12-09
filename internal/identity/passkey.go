@@ -8,6 +8,7 @@ package identity
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
@@ -24,7 +25,10 @@ const (
 	targetPasskey        = "console_passkey"
 	actionPasskeyAdded   = "console_passkey.added"
 	actionPasskeyRevoked = "console_passkey.revoked"
+	actionPasskeyRenamed = "console_passkey.renamed"
 )
+
+var errPasskeyRevoked = httperror.Conflict("a revoked passkey cannot be renamed")
 
 var errLastPasskey = httperror.Conflict("the last passkey cannot be revoked; add another one first")
 
@@ -139,6 +143,36 @@ func (s *Service) RevokePasskey(ctx context.Context, caller authn.ConsoleCaller,
 	}
 	if revoked {
 		s.logChange(ctx, "console passkey revoked", actionPasskeyRevoked, caller.User.ID, passkey.ID)
+	}
+	return newPasskeyView(passkey), nil
+}
+
+// RenamePasskey gives one of the caller's live passkeys a new name; the same name again changes nothing.
+func (s *Service) RenamePasskey(ctx context.Context, caller authn.ConsoleCaller, actor audit.Actor, id uuid.UUID, req RenamePasskeyRequest) (PasskeyView, error) {
+	label := strings.TrimSpace(req.Label)
+	if label == "" {
+		return PasskeyView{}, httperror.BadRequest("label must not be blank")
+	}
+	var passkey model.ConsolePasskey
+	err := s.lockedTx(ctx, caller, func(ctx context.Context, repo repository) error {
+		var err error
+		if passkey, err = repo.passkeyOfUser(ctx, caller.User.ID, id); err != nil {
+			return fmt.Errorf("identity: load passkey: %w", err)
+		}
+		if passkey.RevokedAt != nil {
+			return errPasskeyRevoked
+		}
+		if passkey.Label == label {
+			return nil
+		}
+		if err := repo.renamePasskey(ctx, caller.User.ID, id, label); err != nil {
+			return fmt.Errorf("identity: rename passkey: %w", err)
+		}
+		passkey.Label = label
+		return s.recordForOrgs(ctx, repo, actor, caller.User.ID, actionPasskeyRenamed, targetPasskey, passkey.ID, passkeyAudit{Label: label})
+	})
+	if err != nil {
+		return PasskeyView{}, err
 	}
 	return newPasskeyView(passkey), nil
 }

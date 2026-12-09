@@ -62,6 +62,7 @@ type Config struct {
 	Audience       string
 	StaffIssuer    string
 	MFAWindow      time.Duration
+	SessionTTL     time.Duration
 	LastUsedEvery  time.Duration
 	RateLimitRPS   float64
 	RateLimitBurst int
@@ -297,7 +298,7 @@ func (g *Guards) Grant(scope string) gin.HandlerFunc {
 	}
 }
 
-// Session lets a request through only if it carries the token of a live console session of an active user.
+// Session lets a request through only if it carries the token of a live console session of an active user that was not left idle past the idle limit of an organization that user holds a seat in.
 func (g *Guards) Session() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token, ok := auth.ExtractBearer(c.Request)
@@ -318,6 +319,15 @@ func (g *Guards) Session() gin.HandlerFunc {
 		var user model.ConsoleUser
 		err = g.db.NewSelect().Model(&user).Where("id = ?", session.ConsoleUserID).Where("status = ?", statusActive).Scan(ctx)
 		if failed(c, err, errDenied) {
+			return
+		}
+		idle, err := g.sessionIdle(ctx, session)
+		if err != nil {
+			httperror.Handle(c, err, nil)
+			return
+		}
+		if idle {
+			deny(c, errSessionExpired)
 			return
 		}
 		g.touchSession(ctx, session, c.ClientIP())
@@ -355,7 +365,7 @@ func (g *Guards) MFA() gin.HandlerFunc {
 	}
 }
 
-// Member lets a console request through only if the caller holds a live seat in the organization named in the URL, a single sign-on session's own configuration is still live, where that organization requires single sign-on the caller came in through it or is an owner, and the session meets the organization's sign-in rules.
+// Member lets a console request through only if the caller holds a live seat in the organization named in the URL, a single sign-on session's own configuration is still live, where that organization requires single sign-on the caller came in through it or is an owner, the session is within the organization's session limits, and it meets the organization's sign-in rules.
 func (g *Guards) Member() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		caller, ok := Console(c)
@@ -390,6 +400,15 @@ func (g *Guards) Member() gin.HandlerFunc {
 		}
 		if !allowed {
 			deny(c, errSSORequired)
+			return
+		}
+		within, err := g.sessionWithinLimits(ctx, org, caller.Session)
+		if err != nil {
+			httperror.Handle(c, err, nil)
+			return
+		}
+		if !within {
+			deny(c, errSessionExpired)
 			return
 		}
 		refusal, err := g.signInAllowed(ctx, org, member, caller.Session)
