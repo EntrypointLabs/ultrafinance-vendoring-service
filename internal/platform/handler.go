@@ -28,7 +28,7 @@ var (
 	orgStatuses     = []string{statusPending, statusActive, statusSuspended, statusClosed}
 	kybStatuses     = []string{"not_started", "in_review", kybApproved, "rejected"}
 	appStatuses     = []string{statusDraft, statusLive, statusSuspended, statusClosed}
-	decisionStates  = []string{statusPending, statusActive, capabilityRestricted, capabilityRejected}
+	decisionStates  = []string{statusActive, capabilityRestricted}
 	marketProducts  = []string{"perps", "spot", "predictions"}
 	marketStatuses  = []string{"listed", "reduce_only", "delisted"}
 	auditScopeTypes = []string{audit.ScopePlatform, audit.ScopeOrg, audit.ScopeApp}

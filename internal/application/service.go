@@ -5,7 +5,6 @@ package application
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -126,19 +125,34 @@ func (s *service) updateApp(ctx context.Context, app model.App, by caller, req u
 	return out, err
 }
 
-// requireCapability refuses when the app never asked for a capability, or when it must be active and is not.
-func (s *service) requireCapability(ctx context.Context, tx bun.IDB, appID int, name string, mustBeActive bool) error {
-	row, err := s.repo.capability(ctx, tx, appID, name, true)
-	if errors.Is(err, store.ErrNotFound) {
-		return httperror.Unprocessable("the " + name + " capability has not been requested for this app; request it first")
+// allowProduct makes sure the app has a capability row for the product and refuses switching on one that platform staff restricted.
+func (s *service) allowProduct(ctx context.Context, tx bun.IDB, appID int, by caller, name string, enabled bool) error {
+	now := store.Now()
+	first := model.AppCapability{
+		AppID:            appID,
+		Capability:       name,
+		PlatformStatus:   statusActive,
+		RequestedBy:      by.userID,
+		RequestedByActor: by.actorText(),
+		RequestedAt:      now,
+		CreatedAt:        now,
+		UpdatedAt:        now,
 	}
+	if err := s.repo.ensureCapability(ctx, tx, &first); err != nil {
+		return err
+	}
+	row, err := s.repo.capability(ctx, tx, appID, name, true)
 	if err != nil {
 		return err
 	}
-	if mustBeActive && row.PlatformStatus != statusActive {
-		return httperror.Unprocessable("the " + name + " capability is not active for this app")
+	if !enabled || row.PlatformStatus == statusActive {
+		return nil
 	}
-	return nil
+	why := "UltraFinance has restricted " + name + " for this app"
+	if row.Reason != nil {
+		why += ": " + *row.Reason
+	}
+	return httperror.Unprocessable(why)
 }
 
 // pauseSigning switches the app's kill switch on; pausing an app that is already paused changes nothing.

@@ -177,7 +177,7 @@ func appRow(t *testing.T, db *postgres.DB, publicID any) model.App {
 	return row
 }
 
-// decide sets the status and the leverage ceiling (text, or nil for none) of a requested capability, the way platform staff do elsewhere.
+// decide sets the status and the leverage ceiling (text, or nil for none) of a capability the app already has, the way platform staff do elsewhere.
 func decide(t *testing.T, db *postgres.DB, appID int, name, status string, ceiling any) {
 	t.Helper()
 	staff := testdb.PlatformUser(t, db, authn.StaffRisk)
@@ -193,7 +193,7 @@ func decide(t *testing.T, db *postgres.DB, appID int, name, status string, ceili
 	require.NoError(t, err)
 	n, err := res.RowsAffected()
 	require.NoError(t, err)
-	require.EqualValues(t, 1, n, "the capability must be requested through its route first")
+	require.EqualValues(t, 1, n, "the product must be switched through its route first")
 }
 
 // setStatus changes a row's status directly, the way platform staff would.
@@ -230,7 +230,6 @@ func appRoutes(market model.Market) []route {
 		{http.MethodGet, "/access", nil},
 		{http.MethodPut, "/access", map[string]any{"allowed_ips": []string{"203.0.113.0/24"}}},
 		{http.MethodGet, "/capabilities", nil},
-		{http.MethodPut, "/capabilities/perps", nil},
 		{http.MethodGet, "/products", nil},
 		{http.MethodPut, "/products/perps", map[string]any{"enabled": false}},
 		{http.MethodGet, "/markets", nil},
@@ -524,29 +523,28 @@ func TestSettingsWithAPIKey(t *testing.T) {
 	require.Contains(t, console["changed_by_actor"], "console_user:")
 }
 
-// TestOfferingLifecycle walks a capability from request to approval, switches its product on, lists a market within both leverage limits, and reopens a rejected request.
+// TestOfferingLifecycle switches a product on with no approval, lists a market within both leverage limits, and checks that only a product staff restricted cannot be switched on.
 func TestOfferingLifecycle(t *testing.T) {
 	w := newWorld(t)
 	admin := w.signIn(t, authn.RoleAdmin, true)
 	viewer := w.signIn(t, authn.RoleViewer, false)
 	market, delisted := addMarket(t, w.db, "listed"), addMarket(t, w.db, marketDelisted)
-	capability, product := w.appPath+"/capabilities/perps", w.appPath+"/products/perps"
+	product := w.appPath + "/products/perps"
 	marketPath := w.appPath + "/markets/" + market.ID.String()
 	on, off := map[string]any{"enabled": true}, map[string]any{"enabled": false}
 
-	w.must(t, http.StatusUnprocessableEntity, http.MethodPut, product, admin, "", on)
-	requested := w.must(t, http.StatusOK, http.MethodPut, capability, admin, "", map[string]any{"evidence_ref": " licence-123 ", "platform_status": statusActive})
-	require.Equal(t, statusPending, requested["platform_status"])
-	repeat := w.must(t, http.StatusOK, http.MethodPut, capability, admin, "", map[string]any{"evidence_ref": "something else"})
-	require.Equal(t, "licence-123", repeat["evidence_ref"])
-	w.must(t, http.StatusUnprocessableEntity, http.MethodPut, product, admin, "", on)
 	w.must(t, http.StatusUnprocessableEntity, http.MethodPut, marketPath, admin, "", on)
+	require.Empty(t, items(w.must(t, http.StatusOK, http.MethodGet, w.appPath+"/capabilities", viewer, "", nil)))
 
-	decide(t, w.db, w.app.AppID, capabilityPerps, statusActive, "20")
 	enabled := w.must(t, http.StatusOK, http.MethodPut, product, admin, "", on)
 	require.Equal(t, true, enabled["enabled"])
-	repeat = w.must(t, http.StatusOK, http.MethodPut, product, admin, "", on)
+	repeat := w.must(t, http.StatusOK, http.MethodPut, product, admin, "", on)
 	require.Equal(t, enabled["enabled_at"], repeat["enabled_at"])
+	capabilities := items(w.must(t, http.StatusOK, http.MethodGet, w.appPath+"/capabilities", viewer, "", nil))
+	require.Len(t, capabilities, 1)
+	require.Equal(t, statusActive, capabilities[0]["platform_status"])
+	require.Nil(t, capabilities[0]["decided_at"])
+	decide(t, w.db, w.app.AppID, capabilityPerps, statusActive, "20")
 
 	w.must(t, http.StatusUnprocessableEntity, http.MethodPut, w.appPath+"/markets/"+delisted.ID.String(), admin, "", on)
 	for _, aboveVenueThenCeiling := range []string{"51", "25"} {
@@ -574,18 +572,16 @@ func TestOfferingLifecycle(t *testing.T) {
 	require.Nil(t, unlisted["max_leverage"])
 	w.must(t, http.StatusOK, http.MethodPut, product, admin, "", off)
 	decide(t, w.db, w.app.AppID, capabilityPerps, "restricted", nil)
-	w.must(t, http.StatusUnprocessableEntity, http.MethodPut, product, admin, "", on)
+	refused := w.must(t, http.StatusUnprocessableEntity, http.MethodPut, product, admin, "", on)
+	require.Contains(t, refused["error"].(map[string]any)["message"], "decided in test")
+	w.must(t, http.StatusOK, http.MethodPut, product, admin, "", off)
 
-	decide(t, w.db, w.app.AppID, capabilityPerps, statusRejected, nil)
-	reopened := w.must(t, http.StatusOK, http.MethodPut, capability, admin, "", map[string]any{"evidence_ref": "new licence"})
-	require.Equal(t, statusPending, reopened["platform_status"])
-	require.Equal(t, "new licence", reopened["evidence_ref"])
-	require.Nil(t, reopened["decided_at"])
-	require.Nil(t, reopened["reason"])
+	decide(t, w.db, w.app.AppID, capabilityPerps, statusActive, nil)
+	w.must(t, http.StatusOK, http.MethodPut, product, admin, "", on)
 	list = w.must(t, http.StatusOK, http.MethodGet, w.appPath+"/capabilities", viewer, "", nil)
 	require.Len(t, items(list), 1)
 	require.Equal(t, []string{
-		actionCapabilityRequested, actionProductEnabled, actionMarketUpdated, actionMarketUpdated, actionProductDisabled, actionCapabilityRequested,
+		actionProductEnabled, actionMarketUpdated, actionMarketUpdated, actionProductDisabled, actionProductEnabled,
 	}, trail(t, w.db, audit.ScopeApp, w.app.AppID))
 }
 
@@ -607,8 +603,6 @@ func TestJupiterSpotCatalog(t *testing.T) {
 	}
 	marketPath := w.appPath + "/markets/" + bySymbol["NVDAx/USDC"]["id"].(string)
 
-	w.must(t, http.StatusOK, http.MethodPut, w.appPath+"/capabilities/spot", admin, "", nil)
-	decide(t, w.db, w.app.AppID, "spot", statusActive, nil)
 	w.must(t, http.StatusOK, http.MethodPut, w.appPath+"/products/spot", admin, "", map[string]any{"enabled": true})
 	w.must(t, http.StatusUnprocessableEntity, http.MethodPut, marketPath, admin, "", map[string]any{"enabled": true, "max_leverage": "2"})
 	listed := w.must(t, http.StatusOK, http.MethodPut, marketPath, admin, "", map[string]any{"enabled": true, "max_leverage": "1"})
@@ -650,7 +644,7 @@ func TestTierLimitVersions(t *testing.T) {
 	require.Equal(t, v3["id"], items(versions)[0]["id"])
 	require.Equal(t, "500", items(versions)[2]["deposit_limit_usd_day"])
 
-	w.must(t, http.StatusOK, http.MethodPut, w.appPath+"/capabilities/perps", admin, "", nil)
+	w.must(t, http.StatusOK, http.MethodPut, w.appPath+"/products/perps", admin, "", map[string]any{"enabled": true})
 	decide(t, w.db, w.app.AppID, capabilityPerps, statusActive, "10")
 	w.must(t, http.StatusUnprocessableEntity, http.MethodPost, tier, admin, "t5", map[string]any{"name": "Too high", "max_leverage": "10.5"})
 	v4 := w.must(t, http.StatusCreated, http.MethodPost, tier, admin, "t6", map[string]any{"name": "At the ceiling", "max_leverage": "10"})
@@ -706,13 +700,11 @@ func TestWhoMayCall(t *testing.T) {
 		{name: "viewer pauses", method: http.MethodPost, path: w.appPath + "/signing/pause", token: viewer, body: map[string]any{"reason": "x"}, status: http.StatusForbidden},
 		{name: "operator renames", method: http.MethodPatch, path: w.appPath, token: operator, body: map[string]any{"name": "New"}, status: http.StatusForbidden},
 		{name: "operator resumes", method: http.MethodPost, path: w.appPath + "/signing/resume", token: operator, status: http.StatusForbidden},
-		{name: "operator requests a capability", method: http.MethodPut, path: w.appPath + "/capabilities/perps", token: operator, status: http.StatusForbidden},
 		{name: "operator sets a product", method: http.MethodPut, path: w.appPath + "/products/perps", token: operator, body: map[string]any{"enabled": true}, status: http.StatusForbidden},
 		{name: "operator lists a market", method: http.MethodPut, path: w.appPath + "/markets/" + market.ID.String(), token: operator, body: map[string]any{"enabled": true}, status: http.StatusForbidden},
 		{name: "operator saves limits", method: http.MethodPost, path: w.appPath + "/tier-limits/1", token: operator, key: "a2", body: limits, status: http.StatusForbidden},
 		{name: "admin resumes without a second factor", method: http.MethodPost, path: w.appPath + "/signing/resume", token: admin, status: http.StatusForbidden, code: authn.CodeMFARequired},
 		{name: "admin renames without a second factor", method: http.MethodPatch, path: w.appPath, token: admin, body: map[string]any{"name": "New"}, status: http.StatusForbidden, code: authn.CodeMFARequired},
-		{name: "admin requests a capability without a second factor", method: http.MethodPut, path: w.appPath + "/capabilities/perps", token: admin, status: http.StatusForbidden, code: authn.CodeMFARequired},
 		{name: "admin sets a product without a second factor", method: http.MethodPut, path: w.appPath + "/products/perps", token: admin, body: map[string]any{"enabled": true}, status: http.StatusForbidden, code: authn.CodeMFARequired},
 		{name: "admin lists a market without a second factor", method: http.MethodPut, path: w.appPath + "/markets/" + market.ID.String(), token: admin, body: map[string]any{"enabled": true}, status: http.StatusForbidden, code: authn.CodeMFARequired},
 		{name: "admin saves limits without a second factor", method: http.MethodPost, path: w.appPath + "/tier-limits/1", token: admin, key: "a3", body: limits, status: http.StatusForbidden, code: authn.CodeMFARequired},

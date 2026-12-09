@@ -418,7 +418,7 @@ const docTemplate = `{
                         "StaffAuth": []
                     }
                 ],
-                "description": "Returns every capability the app has asked for or been given a decision on. Any staff member may read.",
+                "description": "Returns every capability row of the app: one per product it has switched on or staff have decided on. Any staff member may read.",
                 "produces": [
                     "application/json"
                 ],
@@ -464,7 +464,7 @@ const docTemplate = `{
                         "StaffAuth": []
                     }
                 ],
-                "description": "Risk, compliance or admin. Sets the decision with the caller as the decider; creates the row if the business never asked. A reason is required when restricting or rejecting. A later decision replaces an earlier one and an identical repeat changes nothing. When the capability is no longer active the matching product is switched off in the same step.",
+                "description": "Risk, compliance or admin. A business switches its products on without approval; this is the block staff keep. restricted switches the matching product off in the same step and stops it being switched on, and needs a reason; active lifts the restriction. Either may set the leverage ceiling and jurisdictions. The caller is recorded as the decider and the row is created if the app has none. A later decision replaces an earlier one and an identical repeat changes nothing. A change of status is emailed to the app's owners and admins.",
                 "consumes": [
                     "application/json"
                 ],
@@ -474,7 +474,7 @@ const docTemplate = `{
                 "tags": [
                     "admin-capabilities"
                 ],
-                "summary": "Decide a capability",
+                "summary": "Restrict or restore a capability",
                 "parameters": [
                     {
                         "type": "string",
@@ -2123,24 +2123,22 @@ const docTemplate = `{
                         "StaffAuth": []
                     }
                 ],
-                "description": "The review queue: capability rows in one status across all apps, oldest request first. The status defaults to pending. Any staff member may read.",
+                "description": "Capability rows in one status across all apps, oldest first. The status defaults to restricted, the products staff have blocked. Any staff member may read.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "admin-capabilities"
                 ],
-                "summary": "List capability requests",
+                "summary": "List capabilities by status",
                 "parameters": [
                     {
                         "enum": [
-                            "pending",
                             "active",
-                            "restricted",
-                            "rejected"
+                            "restricted"
                         ],
                         "type": "string",
-                        "description": "Status to list, pending by default",
+                        "description": "Status to list, restricted by default",
                         "name": "platform_status",
                         "in": "query"
                     },
@@ -6385,7 +6383,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Lists every capability the app has requested with the platform's decision, leverage ceiling and jurisdictions. Any member may read.",
+                "description": "Lists the app's capabilities, one per product it has switched on or staff have set limits for: platform_status is active unless UltraFinance restricted the product (reason says why), with the leverage ceiling and jurisdictions. Any member may read.",
                 "produces": [
                     "application/json"
                 ],
@@ -6424,95 +6422,6 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    }
-                }
-            }
-        },
-        "/console/v1/organizations/{org_id}/apps/{app_id}/capabilities/{capability}": {
-            "put": {
-                "security": [
-                    {
-                        "SessionAuth": []
-                    }
-                ],
-                "description": "Requests a capability (perps, spot, predictions or copy_trading); it stays pending until platform staff decide. Needs the admin role. If the capability was already requested it is returned unchanged, except that a rejected capability is put back to pending. The body is optional.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "app offering"
-                ],
-                "summary": "Request a capability",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Organization id",
-                        "name": "org_id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "App id",
-                        "name": "app_id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Capability name",
-                        "name": "capability",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Optional reference to supporting evidence",
-                        "name": "request",
-                        "in": "body",
-                        "schema": {
-                            "$ref": "#/definitions/application.capabilityRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/application.capabilityResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "403": {
-                        "description": "Forbidden",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "409": {
-                        "description": "The app is closed",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -8229,7 +8138,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Sets what happens when the catalog lists a new market of the product. mode notify (the default) tells the app by webhook; auto_all lists every new market for the app; auto_threshold lists it when it meets every min_* threshold given (at least one is needed); off does nothing. venues limits the policy to those venues (empty means all). notify holds the same thresholds as a filter on which markets the app is told about. A figure the venue did not send never meets a threshold. min_open_interest_usd is for perps only. A market is listed through the same rules as PUT on an app market, with the venue's leverage limit, lowered to the app's approved ceiling, as its cap. Needs the admin role and an Idempotency-Key; a replay returns the first response, and saving the same policy again changes nothing. Audited as app.market_policy_updated.",
+                "description": "Sets what happens when the catalog lists a new market of the product. mode notify (the default) tells the app by webhook; auto_all lists every new market for the app; auto_threshold lists it when it meets every min_* threshold given (at least one is needed); off does nothing. venues limits the policy to those venues (empty means all). notify holds the same thresholds as a filter on which markets the app is told about. A figure the venue did not send never meets a threshold. min_open_interest_usd is for perps only. A market is listed through the same rules as PUT on an app market, with the venue's leverage limit, lowered to the ceiling staff set for the app, as its cap. Needs the admin role and an Idempotency-Key; a replay returns the first response, and saving the same policy again changes nothing. Audited as app.market_policy_updated.",
                 "consumes": [
                     "application/json"
                 ],
@@ -8484,7 +8393,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out removes the cap. Needs the admin role. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling approved for the app. Sending the same values again changes nothing.",
+                "description": "Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out removes the cap. Needs the admin role. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling UltraFinance set for the app. Sending the same values again changes nothing.",
                 "consumes": [
                     "application/json"
                 ],
@@ -9660,7 +9569,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Switches a product (perps, spot, predictions or copy_trading) on or off. Needs the admin role. The capability for the product must have been requested, and must be active to switch the product on, otherwise 422. Sending the same value again changes nothing.",
+                "description": "Switches a product (perps, spot, predictions or copy_trading) on or off. Needs the admin role. The switch takes effect at once and needs no approval. Only a product UltraFinance restricted cannot be switched on, which answers 422 with the reason. Sending the same value again changes nothing.",
                 "consumes": [
                     "application/json"
                 ],
@@ -11447,7 +11356,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Saves a new, unchangeable version of one tier's limits; it applies from effective_at (now when left out). A limit left out means no limit. Needs the admin role, a recent second factor check and an Idempotency-Key header. max_leverage may not be above the ceiling approved for perps on this app.",
+                "description": "Saves a new, unchangeable version of one tier's limits; it applies from effective_at (now when left out). A limit left out means no limit. Needs the admin role, a recent second factor check and an Idempotency-Key header. max_leverage may not be above the ceiling UltraFinance set for perps on this app.",
                 "consumes": [
                     "application/json"
                 ],
@@ -16342,7 +16251,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Lists every capability the app has requested with the platform's decision, leverage ceiling and jurisdictions. With an API key it needs a secret key with the apps:read scope.",
+                "description": "Lists the app's capabilities, one per product it has switched on or staff have set limits for: platform_status is active unless UltraFinance restricted the product (reason says why), with the leverage ceiling and jurisdictions. With an API key it needs a secret key with the apps:read scope.",
                 "produces": [
                     "application/json"
                 ],
@@ -16371,88 +16280,6 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    }
-                }
-            }
-        },
-        "/v1/capabilities/{capability}": {
-            "put": {
-                "security": [
-                    {
-                        "APIKeyAuth": []
-                    }
-                ],
-                "description": "Requests a capability (perps, spot, predictions or copy_trading); it stays pending until platform staff decide. If the capability was already requested it is returned unchanged, except that a rejected capability is put back to pending. The body is optional. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "app offering"
-                ],
-                "summary": "Request a capability",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Capability name",
-                        "name": "capability",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Optional reference to supporting evidence",
-                        "name": "request",
-                        "in": "body",
-                        "schema": {
-                            "$ref": "#/definitions/application.capabilityRequest"
-                        }
-                    },
-                    {
-                        "type": "string",
-                        "description": "Replay key, at most 255 bytes",
-                        "name": "Idempotency-Key",
-                        "in": "header",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/application.capabilityResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "401": {
-                        "description": "Missing or invalid API key",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "403": {
-                        "description": "Not a live secret server key, or the key lacks the apps:write scope",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "409": {
-                        "description": "The app is closed",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -18970,7 +18797,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Sets what happens when the catalog lists a new market of the product. mode notify (the default) tells the app by webhook; auto_all lists every new market for the app; auto_threshold lists it when it meets every min_* threshold given (at least one is needed); off does nothing. venues limits the policy to those venues (empty means all). notify holds the same thresholds as a filter on which markets the app is told about. A figure the venue did not send never meets a threshold. min_open_interest_usd is for perps only. A market is listed through the same rules as PUT on an app market, with the venue's leverage limit, lowered to the app's approved ceiling, as its cap. Audited as app.market_policy_updated. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.",
+                "description": "Sets what happens when the catalog lists a new market of the product. mode notify (the default) tells the app by webhook; auto_all lists every new market for the app; auto_threshold lists it when it meets every min_* threshold given (at least one is needed); off does nothing. venues limits the policy to those venues (empty means all). notify holds the same thresholds as a filter on which markets the app is told about. A figure the venue did not send never meets a threshold. min_open_interest_usd is for perps only. A market is listed through the same rules as PUT on an app market, with the venue's leverage limit, lowered to the ceiling staff set for the app, as its cap. Audited as app.market_policy_updated. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -19280,7 +19107,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out removes the cap. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling approved for the app. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.",
+                "description": "Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out removes the cap. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling UltraFinance set for the app. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -19566,7 +19393,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Switches a product (perps, spot, predictions or copy_trading) on or off. The capability for the product must have been requested, and must be active to switch the product on, otherwise 422. Sending the same value again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.",
+                "description": "Switches a product (perps, spot, predictions or copy_trading) on or off. The switch takes effect at once and needs no approval. Only a product UltraFinance restricted cannot be switched on, which answers 422 with the reason. Sending the same value again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -20863,7 +20690,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Saves a new, unchangeable version of one tier's limits; it applies from effective_at (now when left out). A limit left out means no limit. max_leverage may not be above the ceiling approved for perps on this app. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.",
+                "description": "Saves a new, unchangeable version of one tier's limits; it applies from effective_at (now when left out). A limit left out means no limit. max_leverage may not be above the ceiling UltraFinance set for perps on this app. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -22185,15 +22012,6 @@ const docTemplate = `{
                 },
                 "updated_at": {
                     "type": "string"
-                }
-            }
-        },
-        "application.capabilityRequest": {
-            "type": "object",
-            "properties": {
-                "evidence_ref": {
-                    "type": "string",
-                    "maxLength": 500
                 }
             }
         },
@@ -26401,8 +26219,7 @@ const docTemplate = `{
                     "type": "string",
                     "enum": [
                         "active",
-                        "restricted",
-                        "rejected"
+                        "restricted"
                     ]
                 },
                 "reason": {

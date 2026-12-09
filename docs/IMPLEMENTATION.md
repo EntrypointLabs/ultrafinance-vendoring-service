@@ -164,11 +164,13 @@ outside; these are the rules the code relies on.
 ### Apps (`internal/application`)
 
 - Every query filters by the guarded app. A closed app refuses every change (`RequireOpen`).
-- A product is on only while its capability is active; an app market's cap stays under the venue limit and the
-  approved ceiling. Tier limits and trading fees are versions, never edited; the newest started one is in force.
+- A business switches a product on by itself and it takes effect at once: nothing waits for staff. The first
+  switch creates the product's `app_capability` row as `active`. Staff can only restrict a capability, which
+  switches the product off and refuses switching it on (422 with the reason) until they lift it. An app market's
+  cap stays under the venue limit and the ceiling staff set. Tier limits and trading fees are versions, never edited; the newest started one is in force.
 - A staff pause cannot be lifted from the console; a pause set by a console user or an API key can. Writes that
   move state check the current state first, so a repeat writes no second audit event.
-- Changing the app (rename), requesting a capability, switching a product and listing a market now also need a
+- Changing the app (rename), switching a product and listing a market now also need a
   recent second factor in the console, like limits and fees.
 
 ### Settings with an API key (group (a))
@@ -189,8 +191,7 @@ outside; these are the rules the code relies on.
   staff access grants), and the existing `customers:write` (risk state), `copy:read`/`copy:write` (copy settings
   and trader decisions) and `referral:read`/`referral:write` (referral settings, referral approval).
   `GET /v1/trading-fee` now needs `apps:read` instead of `referral:read`.
-- Routes: `GET/PATCH /v1/app`, `POST /v1/app/signing/pause`, `GET /v1/capabilities`, `PUT
-  /v1/capabilities/{capability}`, `GET /v1/products`, `PUT /v1/products/{product}`, `GET /v1/markets`,
+- Routes: `GET/PATCH /v1/app`, `POST /v1/app/signing/pause`, `GET /v1/capabilities`, `GET /v1/products`, `PUT /v1/products/{product}`, `GET /v1/markets`,
   `GET /v1/markets/catalog`, `PUT /v1/markets/{market_id}`, `GET /v1/tier-limits`, `GET
   /v1/tier-limits/{tier}/versions`, `POST /v1/tier-limits/{tier}`, `GET /v1/trading-fee[/versions]`, `POST
   /v1/trading-fee`, `GET /v1/usage`, `GET /v1/access-grants`, `GET /v1/logs`, `GET /v1/analytics`, `GET
@@ -212,7 +213,7 @@ outside; these are the rules the code relies on.
 
 ### Console fixes in this change
 
-- A second factor is now needed for webhook `PATCH`, market policy `PUT`, app `PATCH`, capability, product and
+- A second factor is now needed for webhook `PATCH`, market policy `PUT`, app `PATCH`, product and
   market `PUT`, agent create and update, and customer risk state. The SSO connection list is owner-only, like
   every other SSO route.
 
@@ -406,6 +407,8 @@ outside; these are the rules the code relies on.
   `changed_by`, the `*_actor` columns, an `api_key` signing pause). Add new files from now on and never edit an
   applied one. Other services' fixtures that insert `changed_by` alone still pass its check.
   `20261209120000_console_email.up.sql` adds the `console_email` queue and an index on a person's sessions.
+  `20261209190000_products_without_approval.up.sql` ends product approval: capabilities default to `active`,
+  waiting requests are granted with their product switched on, and rejections become restrictions.
 - Schema rules: the app is the tenant and app tables key on `(app_id, id)` with foreign keys carrying
   `app_id`; nothing is deleted; fixed lists are check constraints; no functions, triggers or row level security.
 - `testdb.New` reads `POSTGRES_TEST_DSN` (skips without it), creates a randomly named, fully migrated database

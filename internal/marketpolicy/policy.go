@@ -159,7 +159,7 @@ func newly(w wish, listed *model.AppMarketDecision) wish {
 	return wish{}
 }
 
-// defaultCap is the leverage cap of an automatically listed market: the venue's limit, lowered to the app's approved ceiling.
+// defaultCap is the leverage cap of an automatically listed market: the venue's limit, lowered to the ceiling staff set for the app.
 func defaultCap(c candidate, m model.Market) *decimal.Decimal {
 	if m.VenueMaxLeverage == nil {
 		return nil

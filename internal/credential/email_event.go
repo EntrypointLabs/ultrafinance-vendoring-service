@@ -49,7 +49,7 @@ type AppChangeEmail struct {
 	At        time.Time  `json:"at"`
 }
 
-// CapabilityEmail is the payload of the email about a product being approved or rejected for an app.
+// CapabilityEmail is the payload of the email about staff restricting a product for an app or lifting the restriction.
 type CapabilityEmail struct {
 	Capability    string           `json:"capability"`
 	Status        string           `json:"status"`

@@ -141,29 +141,10 @@ func (repository) capability(ctx context.Context, db bun.IDB, appID int, name st
 	return row, wrap(q.Scan(ctx), "load capability")
 }
 
-// insertCapability adds a capability request unless the app already has that capability, and reports whether it was added.
-func (repository) insertCapability(ctx context.Context, tx bun.IDB, row *model.AppCapability) (bool, error) {
-	res, err := tx.NewInsert().Model(row).On("conflict (app_id, capability) do nothing").Exec(ctx)
-	return inserted(res, err, "insert capability")
-}
-
-// reopenCapability puts a rejected capability back to pending and clears the old decision.
-func (repository) reopenCapability(ctx context.Context, tx bun.IDB, row model.AppCapability) error {
-	res, err := tx.NewUpdate().Model((*model.AppCapability)(nil)).
-		Set("platform_status = ?", statusPending).
-		Set("decided_by = null").
-		Set("decided_at = null").
-		Set("reason = null").
-		Set("evidence_ref = ?", row.EvidenceRef).
-		Set("requested_by = ?", row.RequestedBy).
-		Set("requested_by_actor = ?", row.RequestedByActor).
-		Set("requested_at = ?", row.RequestedAt).
-		Set("updated_at = ?", row.UpdatedAt).
-		Where("app_id = ?", row.AppID).
-		Where("capability = ?", row.Capability).
-		Where("platform_status = ?", statusRejected).
-		Exec(ctx)
-	return wrap(store.Affected(res, err), "reopen capability")
+// ensureCapability adds the app's active capability row for a product unless it already has one.
+func (repository) ensureCapability(ctx context.Context, tx bun.IDB, row *model.AppCapability) error {
+	_, err := tx.NewInsert().Model(row).On("conflict (app_id, capability) do nothing").Exec(ctx)
+	return wrap(err, "ensure capability")
 }
 
 // products returns every product row of an app.

@@ -38,7 +38,7 @@ func (s *service) withinCeiling(ctx context.Context, db bun.IDB, appID int, capa
 		return err
 	}
 	if row.MaxLeverageCeiling != nil && leverage.GreaterThan(*row.MaxLeverageCeiling) {
-		return httperror.Unprocessable("max_leverage is above the ceiling approved for this app (" + row.MaxLeverageCeiling.String() + ")")
+		return httperror.Unprocessable("max_leverage is above the ceiling set for this app (" + row.MaxLeverageCeiling.String() + ")")
 	}
 	return nil
 }

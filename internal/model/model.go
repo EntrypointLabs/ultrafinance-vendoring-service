@@ -257,13 +257,13 @@ func (a *App) AppStatus() string {
 	return a.Status
 }
 
-// AppCapability is one row of the app_capability table: what we have approved this app to offer.
+// AppCapability is one row of the app_capability table: our limits on what this app offers, active unless staff restrict it.
 type AppCapability struct {
 	bun.BaseModel `bun:"table:app_capability,alias:app_capability"`
 
 	AppID              int              `bun:"app_id,pk"`
 	Capability         string           `bun:"capability,pk"`
-	PlatformStatus     string           `bun:"platform_status,nullzero,default:'pending'"`
+	PlatformStatus     string           `bun:"platform_status,nullzero,default:'active'"`
 	MaxLeverageCeiling *decimal.Decimal `bun:"max_leverage_ceiling"`
 	Jurisdictions      []string         `bun:"jurisdictions,array"`
 	EvidenceRef        *string          `bun:"evidence_ref"`

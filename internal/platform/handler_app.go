@@ -229,13 +229,13 @@ func (h handler) resumeSigning(c *gin.Context) {
 	})
 }
 
-// listQueue returns one page of capability requests across all apps.
-// @Summary List capability requests
-// @Description The review queue: capability rows in one status across all apps, oldest request first. The status defaults to pending. Any staff member may read.
+// listQueue returns one page of capability rows in one status across all apps.
+// @Summary List capabilities by status
+// @Description Capability rows in one status across all apps, oldest first. The status defaults to restricted, the products staff have blocked. Any staff member may read.
 // @Tags admin-capabilities
 // @Produce json
 // @Security StaffAuth
-// @Param platform_status query string false "Status to list, pending by default" Enums(pending, active, restricted, rejected)
+// @Param platform_status query string false "Status to list, restricted by default" Enums(active, restricted)
 // @Param limit query int false "Page size, 1 to 200"
 // @Param cursor query string false "Cursor returned as next"
 // @Success 200 {object} httpapi.List[platform.CapabilityView]
@@ -254,7 +254,7 @@ func (h handler) listQueue(c *gin.Context) {
 		return
 	}
 	if status == "" {
-		status = statusPending
+		status = capabilityRestricted
 	}
 	views, next, err := h.svc.listQueue(c.Request.Context(), status, c.Query("cursor"), page.Limit)
 	h.reply(c, http.StatusOK, httpapi.List[CapabilityView]{Items: views, Next: next}, err)
@@ -262,7 +262,7 @@ func (h handler) listQueue(c *gin.Context) {
 
 // listCapabilities returns every capability of the app named in the URL.
 // @Summary List an app's capabilities
-// @Description Returns every capability the app has asked for or been given a decision on. Any staff member may read.
+// @Description Returns every capability row of the app: one per product it has switched on or staff have decided on. Any staff member may read.
 // @Tags admin-capabilities
 // @Produce json
 // @Security StaffAuth
@@ -288,9 +288,9 @@ func (h handler) listCapabilities(c *gin.Context) {
 	c.JSON(http.StatusOK, httpapi.List[CapabilityView]{Items: views})
 }
 
-// decide records the platform's decision on one capability of an app.
-// @Summary Decide a capability
-// @Description Risk, compliance or admin. Sets the decision with the caller as the decider; creates the row if the business never asked. A reason is required when restricting or rejecting. A later decision replaces an earlier one and an identical repeat changes nothing. When the capability is no longer active the matching product is switched off in the same step.
+// decide restricts one capability of an app or lifts the restriction, and sets its limits.
+// @Summary Restrict or restore a capability
+// @Description Risk, compliance or admin. A business switches its products on without approval; this is the block staff keep. restricted switches the matching product off in the same step and stops it being switched on, and needs a reason; active lifts the restriction. Either may set the leverage ceiling and jurisdictions. The caller is recorded as the decider and the row is created if the app has none. A later decision replaces an earlier one and an identical repeat changes nothing. A change of status is emailed to the app's owners and admins.
 // @Tags admin-capabilities
 // @Accept json
 // @Produce json

@@ -1,5 +1,5 @@
 // Emails the people of the organization behind an app about the rows that have no webhook of their own shape: a secret
-// key created or revoked, signing paused or resumed, the app suspended, a product approved or rejected and staff
+// key created or revoked, signing paused or resumed, the app suspended, a product restricted or restored and staff
 // opening access. Owners and admins get each one, except staff access, which goes to owners only. Every email carries the row and the person as its retry key, like the ones in notify.go.
 
 package webhook
@@ -17,14 +17,14 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 )
 
-// These are the capability an approval has its own email for, the decision that counts as an approval and the access that lets staff change data.
+// These are the capability whose restored email is its own, the status of a product that is not restricted and the access that lets staff change data.
 const (
 	capabilityCopyTrading = "copy_trading"
-	decisionApproved      = "active"
+	statusActive          = "active"
 	grantWrite            = "write"
 )
 
-// productNames are the names emails give the products an app can be approved for.
+// productNames are the names emails give the products an app can offer.
 var productNames = map[string]string{"perps": "Perps", "spot": "Spot", "predictions": "Predictions", capabilityCopyTrading: "Copy trading"}
 
 // appEmails are the emails about a change to the app itself, by the topic that asks for them.
@@ -88,7 +88,7 @@ func (d *Dispatcher) emailAppChange(ctx context.Context, row model.Outbox) error
 	return d.emailMembers(ctx, row, app.OrganizationID, appEmails[row.Topic], data, roleOwner, roleAdmin)
 }
 
-// emailCapability tells every owner and admin that a product was approved or rejected for the app; copy trading has its own approval email.
+// emailCapability tells every owner and admin that staff restricted a product for the app or lifted the restriction; copy trading has its own restored email.
 func (d *Dispatcher) emailCapability(ctx context.Context, row model.Outbox) error {
 	var event credential.CapabilityEmail
 	app, data, err := d.appEvent(ctx, row, &event)
@@ -102,12 +102,12 @@ func (d *Dispatcher) emailCapability(ctx context.Context, row model.Outbox) erro
 	if event.MaxLeverage != nil {
 		data["LeverageLimit"] = event.MaxLeverage.String() + "x"
 	}
-	name := email.CapabilityRejected
+	name := email.CapabilityRestricted
 	switch {
-	case event.Status == decisionApproved && event.Capability == capabilityCopyTrading:
-		name = email.CapabilityApprovedCopyTrading
-	case event.Status == decisionApproved:
-		name = email.CapabilityApproved
+	case event.Status == statusActive && event.Capability == capabilityCopyTrading:
+		name = email.CapabilityRestoredCopyTrading
+	case event.Status == statusActive:
+		name = email.CapabilityRestored
 	}
 	return d.emailMembers(ctx, row, app.OrganizationID, name, data, roleOwner, roleAdmin)
 }

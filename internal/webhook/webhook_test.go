@@ -650,20 +650,20 @@ func TestEventEmails(t *testing.T) {
 		},
 		{
 			topic:   credential.CapabilityEmailTopic,
-			payload: credential.CapabilityEmail{Capability: "perps", Status: decisionApproved, MaxLeverage: &leverage, Jurisdictions: []string{"NG", "KE"}, At: at},
-			subject: "Perps is approved for " + app, to: ownersAndAdmins, from: "notifications@", link: "/products",
+			payload: credential.CapabilityEmail{Capability: "perps", Status: statusActive, MaxLeverage: &leverage, Jurisdictions: []string{"NG", "KE"}, At: at},
+			subject: "Perps is available again for " + app, to: ownersAndAdmins, from: "notifications@", link: "/products",
 			text: []string{"20x", "NG, KE"},
 		},
 		{
 			topic:   credential.CapabilityEmailTopic,
-			payload: credential.CapabilityEmail{Capability: capabilityCopyTrading, Status: decisionApproved, At: at},
-			subject: "Copy trading is approved for " + app, to: ownersAndAdmins, from: "notifications@", link: "/copy-trading",
-			text: []string{"Set Up Copy Trading"},
+			payload: credential.CapabilityEmail{Capability: capabilityCopyTrading, Status: statusActive, At: at},
+			subject: "Copy trading is available again for " + app, to: ownersAndAdmins, from: "notifications@", link: "/copy-trading",
+			text: []string{"Open Copy Trading"},
 		},
 		{
 			topic:   credential.CapabilityEmailTopic,
-			payload: credential.CapabilityEmail{Capability: "predictions", Status: "rejected", Reason: "licence missing", At: at},
-			subject: "Predictions was not approved for " + app, to: ownersAndAdmins, from: "notifications@", link: "/products",
+			payload: credential.CapabilityEmail{Capability: "predictions", Status: "restricted", Reason: "licence missing", At: at},
+			subject: "Predictions is restricted for " + app, to: ownersAndAdmins, from: "notifications@", link: "/products",
 			text: []string{"licence missing"},
 		},
 		{

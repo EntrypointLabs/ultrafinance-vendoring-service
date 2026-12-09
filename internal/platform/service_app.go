@@ -1,7 +1,7 @@
 // Staff rules for apps and their capabilities. Every change locks the app row, does nothing when the app is
 // already as wanted, and otherwise writes the audit events (app trail and platform trail) and a queue message
 // in the same transaction. It covers going live, suspending, closing, the signing kill switch, the review
-// queue with its cursor, and decisions, which switch a product off when its capability stops being active.
+// queue with its cursor, and decisions, which restrict a capability and switch its product off, or lift the restriction.
 
 package platform
 
@@ -25,7 +25,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 )
 
-// capabilities lists every capability an app can be approved for.
+// capabilities lists every capability an app can have.
 var capabilities = []string{"perps", "spot", "predictions", "copy_trading"}
 
 // jurisdictionPattern matches a country code, optionally followed by a region code.
@@ -360,14 +360,13 @@ func (s *service) queueCursor(ctx context.Context, cursor string) (*queueCursor,
 	return &queueCursor{RequestedAt: token.RequestedAt, AppID: app.AppID, Capability: token.Capability}, nil
 }
 
-// checkDecision makes sure a decision names a real capability, gives a reason when it restricts or rejects, and holds valid values.
+// checkDecision makes sure a decision names a real capability, gives a reason when it restricts, and holds valid values.
 func checkDecision(capability string, req DecisionRequest) error {
 	if !slices.Contains(capabilities, capability) {
 		return httperror.NotFound("capability not found")
 	}
-	needsReason := req.PlatformStatus == capabilityRestricted || req.PlatformStatus == capabilityRejected
-	if needsReason && req.Reason == nil {
-		return httperror.Unprocessable("reason is required when a capability is restricted or rejected")
+	if req.PlatformStatus == capabilityRestricted && req.Reason == nil {
+		return httperror.Unprocessable("reason is required when a capability is restricted")
 	}
 	if err := checkLeverage("max_leverage_ceiling", req.MaxLeverageCeiling); err != nil {
 		return err
@@ -380,7 +379,7 @@ func checkDecision(capability string, req DecisionRequest) error {
 	return nil
 }
 
-// decide records the platform's decision on one capability of an app, switches the matching product off when the capability is no longer active, and has a new approval or rejection emailed.
+// decide records the platform's decision on one capability of an app, switches the matching product off when it is restricted, and has a new restriction or its lifting emailed.
 func (s *service) decide(ctx context.Context, by caller, app model.App, capability string, req DecisionRequest) (model.AppCapability, error) {
 	if err := checkDecision(capability, req); err != nil {
 		return model.AppCapability{}, err
@@ -430,8 +429,7 @@ func (s *service) decide(ctx context.Context, by caller, app model.App, capabili
 		if err := outbox.Enqueue(ctx, tx, app.AppID, topicCapabilityDecided, key, message); err != nil {
 			return err
 		}
-		approvedOrRejected := after.PlatformStatus == statusActive || after.PlatformStatus == capabilityRejected
-		if !approvedOrRejected || after.PlatformStatus == before.PlatformStatus {
+		if after.PlatformStatus == before.PlatformStatus {
 			return nil
 		}
 		return outbox.Enqueue(ctx, tx, app.AppID, credential.CapabilityEmailTopic, key, credential.CapabilityEmail{

@@ -379,32 +379,23 @@ func TestOrganizationAndAppLifecycle(t *testing.T) {
 	a.post(t, compliance, "/apps/"+uuid.NewString()+"/close", because, http.StatusNotFound)
 }
 
-// TestCapabilityReview walks the review queue and a capability from approved to restricted and back, with the product switched off on the way.
-func TestCapabilityReview(t *testing.T) {
+// TestCapabilityRestriction checks staff can set limits without a status change, restrict a capability, which switches its product off and lists it, and lift the restriction.
+func TestCapabilityRestriction(t *testing.T) {
 	a := newAPI(t)
 	risk, riskToken := a.staff(t, authn.StaffRisk)
 	_, compliance := a.staff(t, authn.StaffCompliance)
 	app, other := a.draftApp(t), a.draftApp(t)
-	base := store.Now().Add(-time.Hour)
-	requests := []model.AppCapability{
-		{AppID: other.AppID, Capability: "spot", RequestedAt: base.Add(3 * time.Minute)},
-		{AppID: app.AppID, Capability: "perps", RequestedAt: base},
-		{AppID: app.AppID, Capability: "spot", RequestedAt: base.Add(time.Minute)},
-		{AppID: other.AppID, Capability: "perps", RequestedAt: base.Add(2 * time.Minute)},
-	}
-	_, err := a.db.NewInsert().Model(&requests).Exec(a.ctx)
-	require.NoError(t, err)
-	pending := func() []string {
-		var seen []string
-		for _, item := range get[httpapi.List[CapabilityView]](t, a, riskToken, "/capabilities?platform_status=pending").Items {
+	restricted := func() []string {
+		seen := []string{}
+		for _, item := range get[httpapi.List[CapabilityView]](t, a, riskToken, "/capabilities").Items {
 			seen = append(seen, item.AppID.String()+"/"+item.Capability)
 		}
 		return seen
 	}
-	appID, otherID := app.PublicID.String(), other.PublicID.String()
-	require.Equal(t, []string{appID + "/perps", appID + "/spot", otherID + "/perps", otherID + "/spot"}, pending())
+	appID := app.PublicID.String()
+	require.Empty(t, restricted())
 
-	decide := func(token string, target model.App, capability string, body DecisionRequest, status int) CapabilityView {
+	decide := func(token string, target model.App, capability string, body any, status int) CapabilityView {
 		got := a.call(t, token, http.MethodPut, "/apps/"+target.PublicID.String()+"/capabilities/"+capability+"/decision", body)
 		return want[CapabilityView](t, got, status)
 	}
@@ -414,33 +405,36 @@ func TestCapabilityReview(t *testing.T) {
 		return row.Enabled
 	}
 	ceiling := decimal.NewFromInt(20)
-	approve := DecisionRequest{PlatformStatus: statusActive, MaxLeverageCeiling: &ceiling, Jurisdictions: []string{"NG", "US-NY"}}
-	approved := decide(riskToken, app, "perps", approve, http.StatusOK)
-	require.Equal(t, risk.ID, *approved.DecidedBy)
-	repeat := decide(compliance, app, "perps", approve, http.StatusOK)
+	limit := DecisionRequest{PlatformStatus: statusActive, MaxLeverageCeiling: &ceiling, Jurisdictions: []string{"NG", "US-NY"}}
+	limited := decide(riskToken, app, "perps", limit, http.StatusOK)
+	require.Equal(t, statusActive, limited.PlatformStatus)
+	require.Equal(t, risk.ID, *limited.DecidedBy)
+	repeat := decide(compliance, app, "perps", limit, http.StatusOK)
 	require.Equal(t, risk.ID, *repeat.DecidedBy)
-	require.Equal(t, approved.DecidedAt, repeat.DecidedAt)
-	decide(riskToken, other, "perps", approve, http.StatusOK)
+	require.Equal(t, limited.DecidedAt, repeat.DecidedAt)
+	decide(riskToken, other, "perps", limit, http.StatusOK)
 	now := store.Now()
 	products := []model.AppProduct{{AppID: app.AppID, Product: "perps", Enabled: true, EnabledAt: &now}, {AppID: other.AppID, Product: "perps", Enabled: true, EnabledAt: &now}}
-	_, err = a.db.NewInsert().Model(&products).Exec(a.ctx)
+	_, err := a.db.NewInsert().Model(&products).Exec(a.ctx)
 	require.NoError(t, err)
 
 	decide(riskToken, app, "perps", DecisionRequest{PlatformStatus: capabilityRestricted}, http.StatusUnprocessableEntity)
-	decide(riskToken, app, "options", approve, http.StatusNotFound)
+	decide(riskToken, app, "perps", map[string]any{"platform_status": "rejected", "reason": "no"}, http.StatusBadRequest)
+	decide(riskToken, app, "options", limit, http.StatusNotFound)
 	require.True(t, enabled(app))
 	for range 2 {
-		restricted := decide(riskToken, app, "perps", DecisionRequest{PlatformStatus: capabilityRestricted, Reason: ptr("licence under review")}, http.StatusOK)
-		require.Equal(t, capabilityRestricted, restricted.PlatformStatus)
+		blocked := decide(riskToken, app, "perps", DecisionRequest{PlatformStatus: capabilityRestricted, Reason: ptr("licence under review")}, http.StatusOK)
+		require.Equal(t, capabilityRestricted, blocked.PlatformStatus)
 	}
 	require.False(t, enabled(app))
 	require.True(t, enabled(other))
-	decide(riskToken, app, "perps", approve, http.StatusOK)
+	require.Equal(t, []string{appID + "/perps"}, restricted())
+	decide(riskToken, app, "perps", limit, http.StatusOK)
 	require.False(t, enabled(app))
+	require.Empty(t, restricted())
 
-	require.Equal(t, []string{appID + "/spot", otherID + "/spot"}, pending())
 	require.Equal(t, []string{"app.capability_decided", "app.capability_decided", "app.product_disabled", "app.capability_decided"}, a.actions(t, audit.ScopeApp, app.AppID))
-	decided := []string{topicCapabilityDecided, credential.CapabilityEmailTopic, topicCapabilityDecided, topicCapabilityDecided, credential.CapabilityEmailTopic}
+	decided := []string{topicCapabilityDecided, topicCapabilityDecided, credential.CapabilityEmailTopic, topicCapabilityDecided, credential.CapabilityEmailTopic}
 	require.Equal(t, decided, a.queued(t, app.AppID))
 	require.Equal(t, []string{"app.capability_decided"}, a.actions(t, audit.ScopeApp, other.AppID))
 }
@@ -647,8 +641,10 @@ func TestStaffActionsEmail(t *testing.T) {
 	decide("perps", DecisionRequest{PlatformStatus: statusActive})
 	decide("perps", DecisionRequest{PlatformStatus: statusActive, MaxLeverageCeiling: &ceiling})
 	decide("perps", DecisionRequest{PlatformStatus: capabilityRestricted, Reason: ptr("licence under review")})
+	decide("perps", DecisionRequest{PlatformStatus: statusActive, MaxLeverageCeiling: &ceiling})
 	decide("copy_trading", DecisionRequest{PlatformStatus: statusActive})
-	decide("spot", DecisionRequest{PlatformStatus: capabilityRejected, Reason: ptr("no licence on file")})
+	decide("copy_trading", DecisionRequest{PlatformStatus: capabilityRestricted, Reason: ptr("no licence on file")})
+	decide("copy_trading", DecisionRequest{PlatformStatus: statusActive})
 	key := uuid.NewString()
 	for range 2 {
 		got := a.call(t, adminToken, http.MethodPost, "/access-grants", grantRequest(support.ID, app), key)
@@ -661,9 +657,10 @@ func TestStaffActionsEmail(t *testing.T) {
 		app.Name + " has been suspended":                  both,
 		"Signing is paused for " + app.Name:               both,
 		"Signing has resumed for " + app.Name:             both,
-		"Perps is approved for " + app.Name:               both,
-		"Copy trading is approved for " + app.Name:        both,
-		"Spot was not approved for " + app.Name:           both,
+		"Perps is restricted for " + app.Name:             both,
+		"Perps is available again for " + app.Name:        both,
+		"Copy trading is restricted for " + app.Name:      both,
+		"Copy trading is available again for " + app.Name: both,
 		"UltraFinance staff opened access to " + app.Name: {owner.Email},
 	}
 	got := sent()

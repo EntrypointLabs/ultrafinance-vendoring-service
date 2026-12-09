@@ -1,6 +1,6 @@
-// Holds the rules for what an app offers. A capability request is stored once and reopened only after a rejection; a
-// product is on only while its capability is active; a market needs the catalog, its product set up and a cap within
-// the venue limit and approved ceiling. Each change is one transaction with its audit event and a repeat writes nothing.
+// Holds the rules for what an app offers. A business switches a product on by itself, at once; only a capability
+// platform staff restricted refuses it. A market needs the catalog, its product set up and a cap within the venue
+// limit and the ceiling staff set. Each change is one transaction with its audit event and a repeat writes nothing.
 // MarketEnabler gives workers the same market rules in their own transaction.
 
 package application
@@ -8,7 +8,6 @@ package application
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
@@ -21,66 +20,9 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 )
 
-// listCapabilities returns every capability an app has asked for.
+// listCapabilities returns every capability row of an app.
 func (s *service) listCapabilities(ctx context.Context, app model.App) ([]model.AppCapability, error) {
 	return s.repo.capabilities(ctx, s.db, app.AppID)
-}
-
-// requestCapability asks platform staff for a capability; an existing row is returned as it is unless it was rejected, which reopens it.
-func (s *service) requestCapability(ctx context.Context, app model.App, by caller, name string, evidence *string) (model.AppCapability, error) {
-	if err := httpapi.RequireOpen(app); err != nil {
-		return model.AppCapability{}, err
-	}
-	evidence = trimmed(evidence)
-	now := store.Now()
-	row := model.AppCapability{
-		AppID:            app.AppID,
-		Capability:       name,
-		PlatformStatus:   statusPending,
-		EvidenceRef:      evidence,
-		RequestedBy:      by.userID,
-		RequestedByActor: by.actorText(),
-		RequestedAt:      now,
-		CreatedAt:        now,
-		UpdatedAt:        now,
-	}
-	var out model.AppCapability
-	err := store.InTx(ctx, s.db, func(ctx context.Context, tx bun.Tx) error {
-		added, err := s.repo.insertCapability(ctx, tx, &row)
-		if err != nil {
-			return err
-		}
-		event := audit.App(app.AppID, by.actor, actionCapabilityRequested, targetCapability, name)
-		if added {
-			out = row
-			return audit.Record(ctx, tx, event.With(nil, newCapabilityResponse(row)))
-		}
-		cur, err := s.repo.capability(ctx, tx, app.AppID, name, true)
-		if err != nil {
-			return err
-		}
-		out = cur
-		if cur.PlatformStatus != statusRejected {
-			return nil
-		}
-		next := cur
-		next.PlatformStatus = statusPending
-		next.DecidedBy = nil
-		next.DecidedAt = nil
-		next.Reason = nil
-		next.RequestedBy, next.RequestedByActor = by.userID, by.actorText()
-		next.RequestedAt = now
-		next.UpdatedAt = now
-		if evidence != nil {
-			next.EvidenceRef = evidence
-		}
-		if err := s.repo.reopenCapability(ctx, tx, next); err != nil {
-			return err
-		}
-		out = next
-		return audit.Record(ctx, tx, event.With(newCapabilityResponse(cur), newCapabilityResponse(next)))
-	})
-	return out, err
 }
 
 // listProducts returns every product row of an app.
@@ -88,14 +30,14 @@ func (s *service) listProducts(ctx context.Context, app model.App) ([]model.AppP
 	return s.repo.products(ctx, s.db, app.AppID)
 }
 
-// setProduct switches a product on or off; switching on needs the matching capability to be active.
+// setProduct switches a product on or off at once; only a product platform staff restricted cannot be switched on.
 func (s *service) setProduct(ctx context.Context, app model.App, by caller, name string, enabled bool) (model.AppProduct, error) {
 	if err := httpapi.RequireOpen(app); err != nil {
 		return model.AppProduct{}, err
 	}
 	var out model.AppProduct
 	err := store.InTx(ctx, s.db, func(ctx context.Context, tx bun.Tx) error {
-		if err := s.requireCapability(ctx, tx, app.AppID, name, enabled); err != nil {
+		if err := s.allowProduct(ctx, tx, app.AppID, by, name, enabled); err != nil {
 			return err
 		}
 		now := store.Now()
@@ -278,16 +220,4 @@ func (s *service) saveMarket(ctx context.Context, tx bun.IDB, row model.AppMarke
 		return httperror.Conflict("this market was changed at the same time; try again")
 	}
 	return nil
-}
-
-// trimmed returns the text without surrounding spaces, or nothing when it is absent or blank.
-func trimmed(s *string) *string {
-	if s == nil {
-		return nil
-	}
-	t := strings.TrimSpace(*s)
-	if t == "" {
-		return nil
-	}
-	return &t
 }

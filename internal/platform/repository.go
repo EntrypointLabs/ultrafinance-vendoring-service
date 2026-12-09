@@ -294,7 +294,7 @@ func (repository) resumeSigning(ctx context.Context, db bun.IDB, appID int, now 
 		Exec(ctx)))
 }
 
-// ensureCapability creates an undecided capability row for an app if the business never asked for it.
+// ensureCapability creates an active capability row for an app that has none yet.
 func (repository) ensureCapability(ctx context.Context, db bun.IDB, appID int, capability string) error {
 	row := model.AppCapability{AppID: appID, Capability: capability}
 	_, err := db.NewInsert().Model(&row).On("conflict (app_id, capability) do nothing").Exec(ctx)

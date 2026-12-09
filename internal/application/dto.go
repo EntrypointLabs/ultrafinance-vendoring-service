@@ -19,26 +19,23 @@ import (
 const (
 	capabilityPerps = "perps"
 
-	statusPending  = "pending"
-	statusActive   = "active"
-	statusRejected = "rejected"
+	statusActive = "active"
 
 	marketDelisted = "delisted"
 )
 
 // These are the audit actions, audit target kinds and queue topics this package writes.
 const (
-	actionAppCreated          = "app.created"
-	actionAppUpdated          = "app.updated"
-	actionSigningPaused       = "app.signing_paused"
-	actionSigningResumed      = "app.signing_resumed"
-	actionCapabilityRequested = "app.capability_requested"
-	actionProductEnabled      = "app.product_enabled"
-	actionProductDisabled     = "app.product_disabled"
-	actionMarketUpdated       = "app.market_updated"
-	actionTierLimitSaved      = "app.tier_limit_saved"
-	actionAccessChanged       = "app.access_changed"
-	actionTradingFeeSaved     = "app.trading_fee_saved"
+	actionAppCreated      = "app.created"
+	actionAppUpdated      = "app.updated"
+	actionSigningPaused   = "app.signing_paused"
+	actionSigningResumed  = "app.signing_resumed"
+	actionProductEnabled  = "app.product_enabled"
+	actionProductDisabled = "app.product_disabled"
+	actionMarketUpdated   = "app.market_updated"
+	actionTierLimitSaved  = "app.tier_limit_saved"
+	actionAccessChanged   = "app.access_changed"
+	actionTradingFeeSaved = "app.trading_fee_saved"
 
 	targetApp        = "app"
 	targetCapability = "app_capability"
@@ -79,11 +76,6 @@ type pauseRequest struct {
 type closeRequest struct {
 	Confirm string `json:"confirm" binding:"required,max=100"`
 	Reason  string `json:"reason" binding:"max=500"`
-}
-
-// capabilityRequest is the optional body for requesting a capability.
-type capabilityRequest struct {
-	EvidenceRef *string `json:"evidence_ref" binding:"omitempty,max=500"`
 }
 
 // productRequest is the body for switching a product on or off.
@@ -137,7 +129,7 @@ type appResponse struct {
 	UpdatedAt              time.Time  `json:"updated_at"`
 }
 
-// capabilityResponse is one capability of an app and what platform staff decided about it.
+// capabilityResponse is one capability of an app: whether platform staff restricted it, and the limits they set.
 type capabilityResponse struct {
 	Capability         string           `json:"capability"`
 	PlatformStatus     string           `json:"platform_status"`

@@ -29,7 +29,6 @@ const (
 	kybRejected = "rejected"
 
 	capabilityRestricted = "restricted"
-	capabilityRejected   = "rejected"
 
 	productSpot = "spot"
 )
@@ -135,9 +134,9 @@ type AppView struct {
 	UpdatedAt              time.Time  `json:"updated_at"`
 }
 
-// DecisionRequest is the body for deciding what an app may offer under one capability.
+// DecisionRequest is the body for restricting one capability of an app or lifting the restriction, and for setting its limits.
 type DecisionRequest struct {
-	PlatformStatus     string           `json:"platform_status" binding:"required,oneof=active restricted rejected"`
+	PlatformStatus     string           `json:"platform_status" binding:"required,oneof=active restricted"`
 	MaxLeverageCeiling *decimal.Decimal `json:"max_leverage_ceiling"`
 	Jurisdictions      []string         `json:"jurisdictions" binding:"max=300"`
 	EvidenceRef        *string          `json:"evidence_ref" binding:"omitempty,min=1,max=500"`

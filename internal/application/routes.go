@@ -30,7 +30,6 @@ func Register(d httpapi.Deps, r httpapi.Routes) {
 	r.OrgApp.PUT("/access", admin, g.MFA(), h.setAccess)
 
 	r.OrgApp.GET("/capabilities", h.listCapabilities)
-	r.OrgApp.PUT("/capabilities/:capability", admin, g.MFA(), h.requestCapability)
 	r.OrgApp.GET("/products", h.listProducts)
 	r.OrgApp.PUT("/products/:product", admin, g.MFA(), h.setProduct)
 	r.OrgApp.GET("/markets", h.listMarkets)
@@ -65,7 +64,6 @@ func registerAPI(h *handler, r httpapi.Routes) {
 	appsWrite := r.API.Group("", g.KeyWrite(apikey.ScopeAppsWrite)...)
 	appsWrite.PATCH("/app", h.keyUpdateApp)
 	appsWrite.POST("/app/signing/pause", h.keyPauseSigning)
-	appsWrite.PUT("/capabilities/:capability", h.keyRequestCapability)
 	appsWrite.PUT("/products/:product", h.keySetProduct)
 	appsWrite.POST("/tier-limits/:tier", h.keySaveTierLimit)
 	appsWrite.POST("/trading-fee", h.keySaveTradingFee)

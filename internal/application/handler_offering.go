@@ -52,9 +52,9 @@ func appMarketID(m model.AppMarket) uuid.UUID {
 	return m.MarketID
 }
 
-// listCapabilities lists what the app has asked to offer and what was decided.
+// listCapabilities lists the limits platform staff set on what the app offers.
 // @Summary List capabilities
-// @Description Lists every capability the app has requested with the platform's decision, leverage ceiling and jurisdictions. Any member may read.
+// @Description Lists the app's capabilities, one per product it has switched on or staff have set limits for: platform_status is active unless UltraFinance restricted the product (reason says why), with the leverage ceiling and jurisdictions. Any member may read.
 // @Tags app offering
 // @Produce json
 // @Param org_id path string true "Organization id"
@@ -76,50 +76,6 @@ func (h *handler) listCapabilities(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, unpaged(rows, newCapabilityResponse))
-}
-
-// requestCapability asks platform staff to approve a capability for the app.
-// @Summary Request a capability
-// @Description Requests a capability (perps, spot, predictions or copy_trading); it stays pending until platform staff decide. Needs the admin role. If the capability was already requested it is returned unchanged, except that a rejected capability is put back to pending. The body is optional.
-// @Tags app offering
-// @Accept json
-// @Produce json
-// @Param org_id path string true "Organization id"
-// @Param app_id path string true "App id"
-// @Param capability path string true "Capability name"
-// @Param request body capabilityRequest false "Optional reference to supporting evidence"
-// @Success 200 {object} capabilityResponse
-// @Failure 400 {object} httperror.Response
-// @Failure 401 {object} httperror.Response
-// @Failure 403 {object} httperror.Response
-// @Failure 404 {object} httperror.Response
-// @Failure 409 {object} httperror.Response "The app is closed"
-// @Security SessionAuth
-// @Router /console/v1/organizations/{org_id}/apps/{app_id}/capabilities/{capability} [put]
-func (h *handler) requestCapability(c *gin.Context) {
-	app, by, err := appAndCaller(c)
-	if err != nil {
-		h.d.Fail(c, err)
-		return
-	}
-	name := c.Param("capability")
-	if !isProduct(name) {
-		h.d.Fail(c, httperror.NotFound("unknown capability"))
-		return
-	}
-	var req capabilityRequest
-	if c.Request.ContentLength != 0 {
-		if err := httpapi.Bind(c, &req); err != nil {
-			h.d.Fail(c, err)
-			return
-		}
-	}
-	row, err := h.svc.requestCapability(c.Request.Context(), app, by, name, req.EvidenceRef)
-	if err != nil {
-		h.d.Fail(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, newCapabilityResponse(row))
 }
 
 // listProducts lists the products the app has set up and whether each is on.
@@ -150,7 +106,7 @@ func (h *handler) listProducts(c *gin.Context) {
 
 // setProduct switches one product on or off for the app.
 // @Summary Switch a product on or off
-// @Description Switches a product (perps, spot, predictions or copy_trading) on or off. Needs the admin role. The capability for the product must have been requested, and must be active to switch the product on, otherwise 422. Sending the same value again changes nothing.
+// @Description Switches a product (perps, spot, predictions or copy_trading) on or off. Needs the admin role. The switch takes effect at once and needs no approval. Only a product UltraFinance restricted cannot be switched on, which answers 422 with the reason. Sending the same value again changes nothing.
 // @Tags app offering
 // @Accept json
 // @Produce json
@@ -271,7 +227,7 @@ func (h *handler) listMarkets(c *gin.Context) {
 
 // setMarket lists or unlists one market for the app.
 // @Summary List or unlist a market
-// @Description Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out removes the cap. Needs the admin role. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling approved for the app. Sending the same values again changes nothing.
+// @Description Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out removes the cap. Needs the admin role. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling UltraFinance set for the app. Sending the same values again changes nothing.
 // @Tags markets
 // @Accept json
 // @Produce json
@@ -323,7 +279,7 @@ func unpaged[R, T any](rows []R, convert func(R) T) httpapi.List[T] {
 
 // keyListCapabilities answers GET /v1/capabilities for an API key with the same rules as the console route.
 // @Summary List capabilities
-// @Description Lists every capability the app has requested with the platform's decision, leverage ceiling and jurisdictions. With an API key it needs a secret key with the apps:read scope.
+// @Description Lists the app's capabilities, one per product it has switched on or staff have set limits for: platform_status is active unless UltraFinance restricted the product (reason says why), with the leverage ceiling and jurisdictions. With an API key it needs a secret key with the apps:read scope.
 // @Tags app offering
 // @Produce json
 // @Success 200 {object} httpapi.List[application.capabilityResponse]
@@ -334,27 +290,6 @@ func unpaged[R, T any](rows []R, convert func(R) T) httpapi.List[T] {
 // @Router /v1/capabilities [get]
 func (h *handler) keyListCapabilities(c *gin.Context) {
 	h.listCapabilities(c)
-}
-
-// keyRequestCapability answers PUT /v1/capabilities/{capability} for an API key with the same rules as the console route.
-// @Summary Request a capability
-// @Description Requests a capability (perps, spot, predictions or copy_trading); it stays pending until platform staff decide. If the capability was already requested it is returned unchanged, except that a rejected capability is put back to pending. The body is optional. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.
-// @Tags app offering
-// @Accept json
-// @Produce json
-// @Param capability path string true "Capability name"
-// @Param request body capabilityRequest false "Optional reference to supporting evidence"
-// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
-// @Success 200 {object} capabilityResponse
-// @Failure 400 {object} httperror.Response
-// @Failure 401 {object} httperror.Response "Missing or invalid API key"
-// @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the apps:write scope"
-// @Failure 404 {object} httperror.Response
-// @Failure 409 {object} httperror.Response "The app is closed"
-// @Security APIKeyAuth
-// @Router /v1/capabilities/{capability} [put]
-func (h *handler) keyRequestCapability(c *gin.Context) {
-	h.requestCapability(c)
 }
 
 // keyListProducts answers GET /v1/products for an API key with the same rules as the console route.
@@ -374,7 +309,7 @@ func (h *handler) keyListProducts(c *gin.Context) {
 
 // keySetProduct answers PUT /v1/products/{product} for an API key with the same rules as the console route.
 // @Summary Switch a product on or off
-// @Description Switches a product (perps, spot, predictions or copy_trading) on or off. The capability for the product must have been requested, and must be active to switch the product on, otherwise 422. Sending the same value again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.
+// @Description Switches a product (perps, spot, predictions or copy_trading) on or off. The switch takes effect at once and needs no approval. Only a product UltraFinance restricted cannot be switched on, which answers 422 with the reason. Sending the same value again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags app offering
 // @Accept json
 // @Produce json
@@ -434,7 +369,7 @@ func (h *handler) keyListMarkets(c *gin.Context) {
 
 // keySetMarket answers PUT /v1/markets/{market_id} for an API key with the same rules as the console route.
 // @Summary List or unlist a market
-// @Description Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out removes the cap. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling approved for the app. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.
+// @Description Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out removes the cap. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling UltraFinance set for the app. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags markets
 // @Accept json
 // @Produce json
