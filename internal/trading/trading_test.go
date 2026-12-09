@@ -126,6 +126,7 @@ func TestToolsOffered(t *testing.T) {
 		"get_candles": apikey.ScopeMarketsRead, "get_quote": apikey.ScopeTradingRead, "get_account": apikey.ScopeTradingRead,
 		"list_open_orders": apikey.ScopeTradingRead, "list_fills": apikey.ScopeTradingRead,
 		"place_order": apikey.ScopeTradingWrite, "cancel_order": apikey.ScopeTradingWrite,
+		"list_route_instruments": apikey.ScopeMarketsRead, "get_route_quote": apikey.ScopeTradingRead, "place_routed_order": apikey.ScopeTradingWrite,
 	}
 	require.Len(t, tools, len(want))
 	for name, scope := range want {
@@ -237,6 +238,44 @@ func TestWritesCarryTheirKey(t *testing.T) {
 	require.Equal(t, "/v1/hyperliquid/orders", got.path)
 	require.Equal(t, "k-2", got.header.Get(middleware.IdempotencyKeyHeader))
 	require.Equal(t, map[string]any{"account": "0xabc", "symbol": "BTC", "orderId": "9"}, got.body)
+}
+
+// TestRoutedTools checks the routed tools reach routing's route paths with the accounts as a list, and only the order carries the key.
+func TestRoutedTools(t *testing.T) {
+	fake, tools := newTools(t, `{"venue":"phoenix"}`)
+	_, err := run(t, tools["list_route_instruments"], mcp.Args{})
+	require.NoError(t, err)
+	require.Equal(t, "/v1/route/instruments", fake.last(t).path)
+
+	quote := mcp.Args{"instrument": "BTC-PERP", "accounts": "0xabc, SoLaccount", "side": "buy", "size": "0.01", "slippage": "0.01"}
+	out, err := run(t, tools["get_route_quote"], quote)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"venue":"phoenix"}`, out)
+	got := fake.last(t)
+	require.Equal(t, http.MethodPost, got.method)
+	require.Equal(t, "/v1/route/quote", got.path)
+	require.Empty(t, got.header.Get(middleware.IdempotencyKeyHeader))
+	require.Equal(t, map[string]any{"instrument": "BTC-PERP", "accounts": []any{"0xabc", "SoLaccount"}, "side": "buy", "size": "0.01", "slippage": "0.01"}, got.body)
+
+	order := mcp.Args{"instrument": "BTC-PERP", "accounts": "0xabc", "side": "sell", "size": "0.01", "client_id": "c-1", "idempotency_key": "k-9"}
+	_, err = run(t, tools["place_routed_order"], order)
+	require.NoError(t, err)
+	got = fake.last(t)
+	require.Equal(t, "/v1/route/orders", got.path)
+	require.Equal(t, "k-9", got.header.Get(middleware.IdempotencyKeyHeader))
+	require.Equal(t, map[string]any{"instrument": "BTC-PERP", "accounts": []any{"0xabc"}, "side": "sell", "size": "0.01", "clientId": "c-1"}, got.body)
+
+	calls := fake.count()
+	for name, args := range map[string]mcp.Args{
+		"no instrument": {"accounts": "0xabc", "side": "buy", "size": "1", "idempotency_key": "k"},
+		"no accounts":   {"instrument": "BTC-PERP", "side": "buy", "size": "1", "idempotency_key": "k"},
+		"no key":        {"instrument": "BTC-PERP", "accounts": "0xabc", "side": "buy", "size": "1"},
+	} {
+		_, err := run(t, tools["place_routed_order"], args)
+		status, _ := statusOf(t, err)
+		require.Equal(t, http.StatusBadRequest, status, name)
+	}
+	require.Equal(t, calls, fake.count())
 }
 
 // TestBadArgumentsNeverReachRouting checks missing or bad arguments are refused with 400 before routing is called.

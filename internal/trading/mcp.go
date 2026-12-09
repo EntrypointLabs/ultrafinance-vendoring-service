@@ -36,6 +36,8 @@ const (
 	argOrderID        = "order_id"
 	argClientID       = "client_id"
 	argReduceOnly     = "reduce_only"
+	argInstrument     = "instrument"
+	argAccounts       = "accounts"
 	maxIdempotencyKey = 255
 	defaultMarkets    = "100"
 )
@@ -79,6 +81,13 @@ func tools(c caller) []mcp.Tool {
 	account := mcp.Param{Name: argAccount, Required: true, Description: "Wallet address of one of your business's customers on this venue's chain; any other address is refused with 403"}
 	key := mcp.Param{Name: argIdempotencyKey, Required: true, Description: "A new unique value (for example a UUID) for each distinct action, at most 255 bytes. Retrying with the same key returns the first result instead of acting twice; after a timeout, retry with the same key"}
 	market := []mcp.Param{venue, symbol}
+	routed := []mcp.Param{
+		{Name: argInstrument, Required: true, Description: "Instrument id from list_route_instruments, for example BTC-PERP or SOL/USDC"},
+		{Name: argAccounts, Required: true, Description: "The customer's wallet addresses, comma separated, one per chain, for example \"0xabc...,7xKX...\"; a venue is only considered when one of them is on its chain"},
+		{Name: "side", Required: true, Enum: []string{"buy", "sell"}, Description: "buy or sell; routed spot orders are buys"},
+		{Name: "size", Required: true, Description: "Base units for a perp, such as \"0.01\" BTC, or USDC to spend for a spot buy, as a positive decimal string"},
+		{Name: "slippage", Description: "Largest accepted price move as a fraction, such as \"0.01\" for 1%"},
+	}
 	order := []mcp.Param{
 		venue, account, symbol,
 		{Name: "side", Required: true, Enum: []string{"buy", "sell"}, Description: "buy or sell"},
@@ -173,6 +182,34 @@ func tools(c caller) []mcp.Tool {
 			Scope:       apikey.ScopeTradingRead,
 			Call: func(ctx context.Context, _ model.App, args mcp.Args) (any, error) {
 				return c.send(ctx, args, http.MethodPost, "/quote", order, "")
+			},
+		},
+		{
+			Name:        "list_route_instruments",
+			Description: "Lists the instruments routed orders can trade: one product two or more venues trade as the same thing, with each venue's own symbol. Needs the markets:read scope.",
+			Scope:       apikey.ScopeMarketsRead,
+			Call: func(ctx context.Context, _ model.App, _ mcp.Args) (any, error) {
+				return c.get(ctx, "/v1/route/instruments", nil)
+			},
+		},
+		{
+			Name:        "get_route_quote",
+			Description: "Prices one order on every venue that trades the instrument, fees included, and names the venue with the best all-in price. Returns each venue's option, or the code saying why it was left out. Changes nothing. Needs the trading:read scope.",
+			Params:      routed,
+			Scope:       apikey.ScopeTradingRead,
+			Call: func(ctx context.Context, _ model.App, args mcp.Args) (any, error) {
+				return c.route(ctx, args, "/v1/route/quote", "")
+			},
+		},
+		{
+			Name:        "place_routed_order",
+			Description: "Places a market order on the venue get_route_quote would pick and returns the route and the venue's answer. One venue takes the whole order. Real money on mainnet: check the route with get_route_quote first. Needs a secret or agent key with the trading:write scope; test keys are refused with test_key_read_only.",
+			Params:      append(slices.Clone(routed), mcp.Param{Name: argClientID, Description: "Your own id for the order, usable later with cancel_order; derived from idempotency_key when left out"}, key),
+			Scope:       apikey.ScopeTradingWrite,
+			Secret:      true,
+			Write:       true,
+			Call: func(ctx context.Context, _ model.App, args mcp.Args) (any, error) {
+				return c.route(ctx, args, "/v1/route/orders", argIdempotencyKey)
 			},
 		},
 		{
@@ -300,6 +337,41 @@ func (c caller) send(ctx context.Context, args mcp.Args, method, path string, pa
 		if req.IdempotencyKey, err = idempotencyKey(args); err != nil {
 			return nil, err
 		}
+	}
+	reply, err := c.do(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(reply.Body), nil
+}
+
+// route posts a routed order body built from the arguments to path, with the idempotency key read from keyArg when one is named.
+func (c caller) route(ctx context.Context, args mcp.Args, path, keyArg string) (any, error) {
+	body := map[string]any{}
+	for _, name := range []string{argInstrument, argAccounts, "side", "size"} {
+		if args.Query(name) == "" {
+			return nil, httperror.BadRequest(name + " is required")
+		}
+	}
+	accounts := []string{}
+	for _, a := range strings.Split(args.Query(argAccounts), ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			accounts = append(accounts, a)
+		}
+	}
+	body["instrument"], body["accounts"], body["side"], body["size"] = args.Query(argInstrument), accounts, args.Query("side"), args.Query("size")
+	for arg, field := range map[string]string{"slippage": "slippage", argClientID: "clientId"} {
+		if v := args.Query(arg); v != "" {
+			body[field] = v
+		}
+	}
+	req := upstream.Request{Method: http.MethodPost, Path: path, Body: body}
+	if keyArg != "" {
+		key, err := idempotencyKey(args)
+		if err != nil {
+			return nil, err
+		}
+		req.IdempotencyKey = key
 	}
 	reply, err := c.do(ctx, req)
 	if err != nil {
