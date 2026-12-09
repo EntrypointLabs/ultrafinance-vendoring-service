@@ -1,4 +1,4 @@
-// Wires the OAuth sign-in: the metadata documents, registration, authorize and token endpoints at the root with no
+// Wires the OAuth sign-in: the metadata documents, registration, authorize, token and revoke endpoints at the root, no
 // sign-in, the consent page's routes under the console, and approval under the app with the admin role, a recent second
 // factor and the strict key limit, as making an API key needs. Approved keys get the scopes of the MCP tools given.
 
@@ -25,6 +25,7 @@ func Register(svc *Service, sources ...func(httpapi.Deps) []mcp.Tool) httpapi.Mo
 		r.Public.POST(RegisterPath, h.register)
 		r.Public.GET(AuthorizePath, h.authorize)
 		r.Public.POST(TokenPath, h.token)
+		r.Public.POST(RevokePath, h.revoke)
 
 		r.Console.GET("/oauth/requests/:"+requestParam, h.getRequest)
 		r.Console.POST("/oauth/requests/:"+requestParam+"/deny", h.deny)

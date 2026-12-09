@@ -1,6 +1,6 @@
 // The SQL behind the OAuth sign-in: save a client once, add and lock a sign-in request, mark a code or a refresh token
-// used only while it is unused, find a used one again to spot a replay, save tokens, revoke an authorization and look
-// up the authorization behind a live access token.
+// used only while it is unused, find a used one again to spot a replay, save tokens, find a token that still works,
+// revoke an authorization and look up the authorization behind a live access token.
 
 package oauth
 
@@ -127,6 +127,17 @@ func liveAuthorization(ctx context.Context, db bun.IDB, id uuid.UUID, now time.T
 func insertTokens(ctx context.Context, tx bun.IDB, rows []model.OAuthToken) error {
 	_, err := tx.NewInsert().Model(&rows).Exec(ctx)
 	return wrap(err, "saving tokens")
+}
+
+// liveToken returns the access or refresh token with the given hash while it has not run out or been swapped.
+func liveToken(ctx context.Context, db bun.IDB, tokenHash []byte, now time.Time) (model.OAuthToken, error) {
+	var row model.OAuthToken
+	err := db.NewSelect().Model(&row).
+		Where("token_hash = ?", tokenHash).
+		Where("used_at is null").
+		Where("expires_at > ?", now).
+		Scan(ctx)
+	return row, wrap(err, "reading a token")
 }
 
 // revokeAuthorization stops every token of an authorization from working; revoking it twice changes nothing.

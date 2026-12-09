@@ -1,6 +1,6 @@
 // The names, bodies and replies of the OAuth sign-in MCP clients use: the protected resource and authorization server
-// metadata, client registration, the token reply and the OAuth error body, which follow RFC 6749 rather than the
-// service's own error shape, plus the console's view of a sign-in request and the choices made when approving one.
+// metadata, client registration, the token reply, the revoke request and the OAuth error body, which follow RFC 6749
+// rather than the service's own error shape, plus the console's view of a sign-in request and the choices on approval.
 
 package oauth
 
@@ -36,6 +36,7 @@ const (
 const (
 	AuthorizePath      = "/oauth/authorize"
 	TokenPath          = "/oauth/token"
+	RevokePath         = "/oauth/revoke"
 	RegisterPath       = "/oauth/register"
 	ServerMetadataPath = "/.well-known/oauth-authorization-server"
 	OpenIDPath         = "/.well-known/openid-configuration"
@@ -62,17 +63,19 @@ type ResourceMetadata struct {
 
 // ServerMetadata is the RFC 8414 document listing the sign-in endpoints and what they support.
 type ServerMetadata struct {
-	Issuer                            string   `json:"issuer"`
-	AuthorizationEndpoint             string   `json:"authorization_endpoint"`
-	TokenEndpoint                     string   `json:"token_endpoint"`
-	RegistrationEndpoint              string   `json:"registration_endpoint"`
-	ScopesSupported                   []string `json:"scopes_supported"`
-	ResponseTypesSupported            []string `json:"response_types_supported"`
-	ResponseModesSupported            []string `json:"response_modes_supported"`
-	GrantTypesSupported               []string `json:"grant_types_supported"`
-	TokenEndpointAuthMethodsSupported []string `json:"token_endpoint_auth_methods_supported"`
-	CodeChallengeMethodsSupported     []string `json:"code_challenge_methods_supported"`
-	AuthorizationResponseISSSupported bool     `json:"authorization_response_iss_parameter_supported"`
+	Issuer                                 string   `json:"issuer"`
+	AuthorizationEndpoint                  string   `json:"authorization_endpoint"`
+	TokenEndpoint                          string   `json:"token_endpoint"`
+	RegistrationEndpoint                   string   `json:"registration_endpoint"`
+	RevocationEndpoint                     string   `json:"revocation_endpoint"`
+	ScopesSupported                        []string `json:"scopes_supported"`
+	ResponseTypesSupported                 []string `json:"response_types_supported"`
+	ResponseModesSupported                 []string `json:"response_modes_supported"`
+	GrantTypesSupported                    []string `json:"grant_types_supported"`
+	TokenEndpointAuthMethodsSupported      []string `json:"token_endpoint_auth_methods_supported"`
+	RevocationEndpointAuthMethodsSupported []string `json:"revocation_endpoint_auth_methods_supported"`
+	CodeChallengeMethodsSupported          []string `json:"code_challenge_methods_supported"`
+	AuthorizationResponseISSSupported      bool     `json:"authorization_response_iss_parameter_supported"`
 }
 
 // RegisterRequest is an RFC 7591 client registration; only the redirect addresses and the name are kept.
@@ -133,6 +136,11 @@ func invalidRequest(description string) *oauthError {
 	return fail(http.StatusBadRequest, "invalid_request", description)
 }
 
+// invalidClient is a 401 invalid_client error, for a request that names no client or one nobody registered.
+func invalidClient(description string) *oauthError {
+	return fail(http.StatusUnauthorized, "invalid_client", description)
+}
+
 // invalidGrant is a 400 invalid_grant error, for a code or refresh token that cannot be used.
 func invalidGrant(description string) *oauthError {
 	return fail(http.StatusBadRequest, "invalid_grant", description)
@@ -159,6 +167,12 @@ type tokenRequest struct {
 	CodeVerifier string `form:"code_verifier"`
 	RefreshToken string `form:"refresh_token"`
 	Resource     string `form:"resource"`
+}
+
+// revokeRequest is what an MCP client sends to the revocation endpoint; the token type hint is not read, since one lookup finds either kind.
+type revokeRequest struct {
+	Token    string `form:"token"`
+	ClientID string `form:"client_id"`
 }
 
 // RequestView is a sign-in request as the console's consent page shows it; redirect_host is where the browser goes afterwards.

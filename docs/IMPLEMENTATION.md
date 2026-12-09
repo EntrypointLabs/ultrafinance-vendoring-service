@@ -346,8 +346,9 @@ outside; these are the rules the code relies on.
 - The service is its own OAuth 2.1 authorization server for MCP clients (Claude, ChatGPT, Cursor, MCP Inspector),
   issuer `MCP_OAUTH_ISSUER` (`https://mcp.ultrafinance.xyz`), resource `MCP_RESOURCE_URL` (`.../mcp`). Root routes:
   `/.well-known/oauth-protected-resource` (also with `/mcp` appended), `/.well-known/oauth-authorization-server`
-  (also as `openid-configuration`), `POST /oauth/register` (RFC 7591), `GET /oauth/authorize`, `POST /oauth/token`.
-  Any website may call the metadata, registration and token endpoints (`oauth.BrowserOpen` in the CORS check).
+  (also as `openid-configuration`), `POST /oauth/register` (RFC 7591), `GET /oauth/authorize`, `POST /oauth/token`,
+  `POST /oauth/revoke` (RFC 7009). Any website may call the metadata, registration, token and revocation endpoints
+  (`oauth.BrowserOpen` in the CORS check).
 - Registration makes public clients only (`token_endpoint_auth_method: none`); the client id is a hash of the name
   and redirect addresses, so a repeat adds nothing. Redirects: https, http on loopback (any port at authorize time)
   or an app's own scheme; authorize matches them exactly. PKCE S256 is required; `resource`, when sent, must be the
@@ -365,6 +366,14 @@ outside; these are the rules the code relies on.
   hashes are stored (`oauth_token`). A refresh token works once and is replaced. A code or refresh token shown a
   second time revokes the authorization and its API key (`api_key.revoked`). Refresh also fails once the key is
   revoked or expired, so revoking the key in the console disconnects the client.
+- `POST /oauth/revoke` takes a form with `token` and `client_id` (public clients, so `client_id` alone, as at the
+  token endpoint; the metadata lists `revocation_endpoint` and `revocation_endpoint_auth_methods_supported: none`).
+  A live access or refresh token of that client ends the whole grant through the same code as a replay
+  (`Service.revokeGrant`): the authorization is revoked, so every token of it stops at once, and its API key is
+  revoked (`api_key.revoked`, reason "the MCP client revoked its access"). `token_type_hint` is ignored, since one
+  lookup by hash finds either kind. An unknown, expired, already swapped or already revoked token, or another
+  client's token, changes nothing and still answers 200 with an empty body, so a repeat is safe. A missing `token`
+  is 400 `invalid_request`; a missing or unregistered `client_id` is 401 `invalid_client`.
 - On `/v1/mcp` an access token is looked up by hash, checked for expiry, revocation and resource, and its sealed key
   token is opened and checked exactly as an API key, so the connector has the key's scopes, mode and address limits
   and shows up under that key in logs and MCP sessions. Upstream calls carry the key token, never the access token.

@@ -17,7 +17,7 @@ const docTemplate = `{
     "paths": {
         "/.well-known/oauth-authorization-server": {
             "get": {
-                "description": "RFC 8414 metadata listing the authorize, token and registration endpoints, PKCE S256, public clients and the one scope, mcp. Also served as openid-configuration for clients that look there. Public; any website may read it.",
+                "description": "RFC 8414 metadata listing the authorize, token, registration and revocation endpoints, PKCE S256, public clients and the one scope, mcp. Also served as openid-configuration for clients that look there. Public; any website may read it.",
                 "produces": [
                     "application/json"
                 ],
@@ -77,7 +77,7 @@ const docTemplate = `{
         },
         "/.well-known/openid-configuration": {
             "get": {
-                "description": "RFC 8414 metadata listing the authorize, token and registration endpoints, PKCE S256, public clients and the one scope, mcp. Also served as openid-configuration for clients that look there. Public; any website may read it.",
+                "description": "RFC 8414 metadata listing the authorize, token, registration and revocation endpoints, PKCE S256, public clients and the one scope, mcp. Also served as openid-configuration for clients that look there. Public; any website may read it.",
                 "produces": [
                     "application/json"
                 ],
@@ -16193,6 +16193,60 @@ const docTemplate = `{
                 }
             }
         },
+        "/oauth/revoke": {
+            "post": {
+                "description": "RFC 7009 token revocation for public clients. Send token, either an access token or a refresh token, and client_id. Revoking either kind ends the whole grant at once: every access and refresh token issued from it stops working and the API key made at approval is revoked. The answer is 200 with an empty body whenever the request is well formed, also for a token that is unknown, expired, already swapped, already revoked or issued to another client, none of which changes anything, so the call is safe to repeat. token_type_hint is accepted and ignored: both kinds are always searched. Public; any website may call it.",
+                "consumes": [
+                    "application/x-www-form-urlencoded"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oauth"
+                ],
+                "summary": "Revoke an MCP token",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The access token or refresh token to revoke",
+                        "name": "token",
+                        "in": "formData",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Registered client id",
+                        "name": "client_id",
+                        "in": "formData",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "access_token or refresh_token; ignored",
+                        "name": "token_type_hint",
+                        "in": "formData"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/oauth.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/oauth.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/oauth/token": {
             "post": {
                 "description": "OAuth 2.1 token endpoint for public clients. grant_type=authorization_code needs code, code_verifier and client_id, and redirect_uri when the authorize request sent one; grant_type=refresh_token needs refresh_token and client_id. A refresh token works once and comes back replaced; a code or refresh token sent twice revokes the whole grant. resource, when sent, must name the MCP endpoint. Public; any website may call it.",
@@ -26066,6 +26120,15 @@ const docTemplate = `{
                     }
                 },
                 "response_types_supported": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "revocation_endpoint": {
+                    "type": "string"
+                },
+                "revocation_endpoint_auth_methods_supported": {
                     "type": "array",
                     "items": {
                         "type": "string"

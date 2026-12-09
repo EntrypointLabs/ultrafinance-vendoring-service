@@ -1,7 +1,7 @@
 // Package oauth lets MCP clients sign in with OAuth 2.1: they register, send a console user to approve them for one
 // app, swap the one-time code with PKCE for short access tokens and rotating refresh tokens bound to the MCP endpoint,
 // and the MCP guard turns an access token into the API key made at approval, sealed here and used for upstream calls.
-// Only hashes of request handles, codes and tokens are stored; a replayed code or refresh token revokes the grant.
+// Only hashes of handles, codes and tokens are stored; a replayed code or token, or the client, revokes the grant.
 package oauth
 
 import (
@@ -34,6 +34,9 @@ import (
 // reuseReason is the reason written on an API key revoked because a code or refresh token was used twice.
 const reuseReason = "an MCP sign-in code or refresh token was used twice"
 
+// clientRevokedReason is the reason written on an API key revoked because the MCP client revoked one of its tokens.
+const clientRevokedReason = "the MCP client revoked its access"
+
 // Service runs the OAuth sign-in for MCP clients and turns their access tokens into API key tokens.
 type Service struct {
 	db     *bun.DB
@@ -62,17 +65,19 @@ func (s *Service) ResourceMetadata() ResourceMetadata {
 // ServerMetadata returns the authorization server metadata.
 func (s *Service) ServerMetadata() ServerMetadata {
 	return ServerMetadata{
-		Issuer:                            s.cfg.OAuthIssuer,
-		AuthorizationEndpoint:             s.cfg.OAuthIssuer + AuthorizePath,
-		TokenEndpoint:                     s.cfg.OAuthIssuer + TokenPath,
-		RegistrationEndpoint:              s.cfg.OAuthIssuer + RegisterPath,
-		ScopesSupported:                   []string{ScopeMCP},
-		ResponseTypesSupported:            []string{responseCode},
-		ResponseModesSupported:            []string{"query"},
-		GrantTypesSupported:               []string{grantCode, grantRefresh},
-		TokenEndpointAuthMethodsSupported: []string{authNone},
-		CodeChallengeMethodsSupported:     []string{methodS256},
-		AuthorizationResponseISSSupported: true,
+		Issuer:                                 s.cfg.OAuthIssuer,
+		AuthorizationEndpoint:                  s.cfg.OAuthIssuer + AuthorizePath,
+		TokenEndpoint:                          s.cfg.OAuthIssuer + TokenPath,
+		RegistrationEndpoint:                   s.cfg.OAuthIssuer + RegisterPath,
+		RevocationEndpoint:                     s.cfg.OAuthIssuer + RevokePath,
+		ScopesSupported:                        []string{ScopeMCP},
+		ResponseTypesSupported:                 []string{responseCode},
+		ResponseModesSupported:                 []string{"query"},
+		GrantTypesSupported:                    []string{grantCode, grantRefresh},
+		TokenEndpointAuthMethodsSupported:      []string{authNone},
+		RevocationEndpointAuthMethodsSupported: []string{authNone},
+		CodeChallengeMethodsSupported:          []string{methodS256},
+		AuthorizationResponseISSSupported:      true,
 	}
 }
 
@@ -296,7 +301,7 @@ func (s *Service) answer(row model.OAuthAuthorization, q url.Values) url.Values 
 // Token runs the token endpoint for either grant and returns new tokens, or an OAuth error.
 func (s *Service) Token(ctx context.Context, req tokenRequest) (TokenResponse, error) {
 	if req.ClientID == "" {
-		return TokenResponse{}, fail(http.StatusUnauthorized, "invalid_client", "client_id is required")
+		return TokenResponse{}, invalidClient("client_id is required")
 	}
 	if req.Resource != "" && !s.ownResource(req.Resource) {
 		return TokenResponse{}, fail(http.StatusBadRequest, "invalid_target", "resource must be "+s.cfg.ResourceURL)
@@ -412,19 +417,55 @@ func (s *Service) issue(ctx context.Context, tx bun.IDB, authorizationID uuid.UU
 	return TokenResponse{AccessToken: access, TokenType: tokenTypeName, ExpiresIn: int64(s.cfg.AccessTokenTTL.Seconds()), RefreshToken: refresh, Scope: ScopeMCP}, nil
 }
 
-// revokeReplayed revokes an authorization whose code or refresh token was used twice, and the API key it stands for.
+// revokeReplayed revokes an authorization whose code or refresh token was used twice, and the API key it stands for, logging a failure instead of returning it.
 func (s *Service) revokeReplayed(ctx context.Context, row model.OAuthAuthorization) {
-	if err := revokeAuthorization(ctx, s.db, row.ID, store.Now()); err != nil {
+	if err := s.revokeGrant(ctx, row, reuseReason); err != nil {
 		s.log.Error("oauth replay revoke failed", zap.Error(err))
-		return
+	}
+}
+
+// revokeGrant revokes an authorization and the API key it stands for, writing the reason on the key; doing it again changes nothing.
+func (s *Service) revokeGrant(ctx context.Context, row model.OAuthAuthorization, reason string) error {
+	if err := revokeAuthorization(ctx, s.db, row.ID, store.Now()); err != nil {
+		return err
 	}
 	if row.AppID == nil || row.APIKeyID == nil {
-		return
+		return nil
 	}
 	by := credential.Caller{AppID: *row.AppID, Actor: audit.Actor{Type: audit.ActorSystem, ID: "oauth"}}
-	if _, err := s.keys.RevokeAPIKey(ctx, by, *row.APIKeyID, credential.RevokeAPIKeyRequest{Reason: reuseReason}); err != nil {
-		s.log.Error("oauth replay key revoke failed", zap.Error(err))
+	_, err := s.keys.RevokeAPIKey(ctx, by, *row.APIKeyID, credential.RevokeAPIKeyRequest{Reason: reason})
+	return err
+}
+
+// Revoke ends the grant behind an access or refresh token and revokes its API key, as RFC 7009 asks: a token that is unknown, spent or another client's is left alone and still reported as done.
+func (s *Service) Revoke(ctx context.Context, req revokeRequest) error {
+	if req.ClientID == "" {
+		return invalidClient("client_id is required")
 	}
+	if _, err := findClient(ctx, s.db, req.ClientID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return invalidClient("client_id is not registered")
+		}
+		return err
+	}
+	if req.Token == "" {
+		return invalidRequest("token is required")
+	}
+	token, err := liveToken(ctx, s.db, secret.Hash(req.Token), store.Now())
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	row, err := findAuthorization(ctx, s.db, token.AuthorizationID)
+	if err != nil {
+		return err
+	}
+	if row.ClientID != req.ClientID {
+		return nil
+	}
+	return s.revokeGrant(ctx, row, clientRevokedReason)
 }
 
 // Owns reports whether a bearer token is an MCP access token.

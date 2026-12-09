@@ -1,6 +1,6 @@
 // Tests for the MCP OAuth sign-in on the real router and a real Postgres: the metadata documents, the 401 challenge,
 // registration, authorize, consent, code exchange with PKCE, MCP calls with an access token that reach tools with the
-// key's own token, refresh rotation, and the revocation a replayed code or refresh token causes. Also the pure checks.
+// key's own token, refresh rotation, and the revocation a replayed code or refresh token causes or a client asks for.
 
 package oauth
 
@@ -126,7 +126,13 @@ func (r rig) session(org model.Organization, role string) string {
 // register registers the test client and returns its id.
 func (r rig) register() string {
 	r.t.Helper()
-	rec := r.do(http.MethodPost, RegisterPath, "", "application/json", `{"client_name":"Claude","redirect_uris":["`+callback+`"],"token_endpoint_auth_method":"none"}`)
+	return r.registerAs("Claude")
+}
+
+// registerAs registers a client with the given name on the test callback and returns its id.
+func (r rig) registerAs(name string) string {
+	r.t.Helper()
+	rec := r.do(http.MethodPost, RegisterPath, "", "application/json", `{"client_name":"`+name+`","redirect_uris":["`+callback+`"],"token_endpoint_auth_method":"none"}`)
 	require.Equal(r.t, http.StatusCreated, rec.Code, rec.Body.String())
 	var out RegisterResponse
 	require.NoError(r.t, json.Unmarshal(rec.Body.Bytes(), &out))
@@ -175,6 +181,40 @@ func (r rig) token(form url.Values) (int, map[string]any) {
 	return rec.Code, out
 }
 
+// signIn approves a new sign-in of the client for the app and returns the access token and refresh token it gets.
+func (r rig) signIn(org model.Organization, app model.App, session, clientID string) (string, string) {
+	r.t.Helper()
+	_, q := r.approve(org, app, session, r.begin(clientID), "live")
+	status, body := r.token(url.Values{"grant_type": {"authorization_code"}, "client_id": {clientID}, "code": {q.Get("code")}, "code_verifier": {verifier}})
+	require.Equal(r.t, http.StatusOK, status, body)
+	return body["access_token"].(string), body["refresh_token"].(string)
+}
+
+// revoke posts a revocation request form and returns the recorder, checking the reply is never cached.
+func (r rig) revoke(form url.Values) *httptest.ResponseRecorder {
+	r.t.Helper()
+	rec := r.do(http.MethodPost, RevokePath, "", "application/x-www-form-urlencoded", form.Encode())
+	require.Equal(r.t, "no-store", rec.Header().Get("Cache-Control"))
+	return rec
+}
+
+// revokedKeys counts the app's revoked API keys and the api_key.revoked audit events written for it.
+func (r rig) revokedKeys(app model.App) (int, int) {
+	r.t.Helper()
+	ctx := context.Background()
+	keys, err := r.db.NewSelect().Model((*model.APIKey)(nil)).Where("app_id = ?", app.AppID).Where("revoked_at is not null").Count(ctx)
+	require.NoError(r.t, err)
+	events, err := r.db.NewSelect().Table("audit_event").Where("scope_id = ?", app.AppID).Where("action = ?", "api_key.revoked").Count(ctx)
+	require.NoError(r.t, err)
+	return int(keys), int(events)
+}
+
+// pings reports whether the MCP endpoint accepts the access token.
+func (r rig) pings(access string) bool {
+	r.t.Helper()
+	return r.rpc(access, `{"jsonrpc":"2.0","id":1,"method":"ping"}`).Code == http.StatusOK
+}
+
 // rpc posts one JSON-RPC message to the MCP endpoint with the token.
 func (r rig) rpc(token, body string) *httptest.ResponseRecorder {
 	r.t.Helper()
@@ -196,6 +236,10 @@ func TestMetadataAndChallenge(t *testing.T) {
 		require.Equal(t, issuer, meta.Issuer)
 		require.Equal(t, issuer+TokenPath, meta.TokenEndpoint)
 		require.Equal(t, issuer+RegisterPath, meta.RegistrationEndpoint)
+		require.Equal(t, issuer+RevokePath, meta.RevocationEndpoint)
+		require.Equal(t, meta.TokenEndpointAuthMethodsSupported, meta.RevocationEndpointAuthMethodsSupported)
+		require.Contains(t, rec.Body.String(), `"revocation_endpoint":"`+issuer+`/oauth/revoke"`)
+		require.Contains(t, rec.Body.String(), `"revocation_endpoint_auth_methods_supported":["none"]`)
 		require.Equal(t, []string{"S256"}, meta.CodeChallengeMethodsSupported)
 		require.Equal(t, []string{"none"}, meta.TokenEndpointAuthMethodsSupported)
 		require.Equal(t, []string{"authorization_code", "refresh_token"}, meta.GrantTypesSupported)
@@ -211,6 +255,7 @@ func TestMetadataAndChallenge(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, r.do(http.MethodGet, "/v1"+mcp.Path, "", "", "").Code)
 	require.True(t, BrowserOpen("/.well-known/oauth-protected-resource/mcp"))
 	require.True(t, BrowserOpen(TokenPath))
+	require.True(t, BrowserOpen(RevokePath))
 	require.False(t, BrowserOpen(AuthorizePath))
 	require.False(t, BrowserOpen("/console/v1/me"))
 }
@@ -360,6 +405,88 @@ func TestCodeReplayAndDeny(t *testing.T) {
 	}
 	status, _ = r.approve(org, app, admin, handle, "live")
 	require.Equal(t, http.StatusConflict, status)
+}
+
+// TestRevoke checks a client revoking its refresh token or access token ends the grant and its API key at once, and that a repeat, an unknown, expired or swapped token and another client's token answer 200 and change nothing.
+func TestRevoke(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	org := testdb.Organization(t, r.db)
+	app := testdb.LiveApp(t, r.db, org)
+	admin := r.session(org, authn.RoleAdmin)
+	id, other := r.register(), r.registerAs("Another client")
+	access, refresh := r.signIn(org, app, admin, id)
+	require.True(t, r.pings(access))
+
+	rec := r.revoke(url.Values{"client_id": {id}})
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.JSONEq(t, `{"error":"invalid_request","error_description":"token is required"}`, rec.Body.String())
+	for _, client := range []string{"", "ufc_unknownunknownunknown"} {
+		rec = r.revoke(url.Values{"client_id": {client}, "token": {refresh}})
+		require.Equal(t, http.StatusUnauthorized, rec.Code, client)
+		require.Contains(t, rec.Body.String(), `"error":"invalid_client"`)
+	}
+	rec = r.do(http.MethodPost, RevokePath, "", "application/json", `{"token":"`+refresh+`","client_id":"`+id+`"}`)
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+
+	for _, token := range []string{"garbage", accessPrefix + "nope", refreshPrefix + strings.Repeat("a", tokenLength), "uf_sk_live_abc.def"} {
+		rec = r.revoke(url.Values{"client_id": {id}, "token": {token}, "token_type_hint": {"refresh_token"}})
+		require.Equal(t, http.StatusOK, rec.Code, token)
+		require.Empty(t, rec.Body.String())
+	}
+	for _, token := range []string{access, refresh} {
+		rec = r.revoke(url.Values{"client_id": {other}, "token": {token}})
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Empty(t, rec.Body.String())
+	}
+	keys, events := r.revokedKeys(app)
+	require.Zero(t, keys)
+	require.Zero(t, events)
+	require.True(t, r.pings(access))
+	status, body := r.token(url.Values{"grant_type": {"refresh_token"}, "client_id": {id}, "refresh_token": {refresh}})
+	require.Equal(t, http.StatusOK, status, body)
+	swapped, access, refresh := refresh, body["access_token"].(string), body["refresh_token"].(string)
+	require.Equal(t, http.StatusOK, r.revoke(url.Values{"client_id": {id}, "token": {swapped}}).Code)
+	require.True(t, r.pings(access))
+
+	for range 2 {
+		rec = r.revoke(url.Values{"client_id": {id}, "token": {refresh}, "token_type_hint": {"access_token"}})
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.Empty(t, rec.Body.String())
+		keys, events = r.revokedKeys(app)
+		require.Equal(t, 1, keys)
+		require.Equal(t, 1, events)
+	}
+	require.False(t, r.pings(access))
+	status, body = r.token(url.Values{"grant_type": {"refresh_token"}, "client_id": {id}, "refresh_token": {refresh}})
+	require.Equal(t, "invalid_grant", body["error"], status)
+	var key model.APIKey
+	require.NoError(t, r.db.NewSelect().Model(&key).Where("app_id = ?", app.AppID).Where("revoked_at is not null").Scan(ctx))
+	require.Equal(t, clientRevokedReason, *key.RevokedReason)
+
+	access, refresh = r.signIn(org, app, admin, id)
+	require.True(t, r.pings(access))
+	for range 2 {
+		rec = r.revoke(url.Values{"client_id": {id}, "token": {access}, "token_type_hint": {"something_else"}})
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.Empty(t, rec.Body.String())
+		keys, events = r.revokedKeys(app)
+		require.Equal(t, 2, keys)
+		require.Equal(t, 2, events)
+	}
+	require.False(t, r.pings(access))
+	status, body = r.token(url.Values{"grant_type": {"refresh_token"}, "client_id": {id}, "refresh_token": {refresh}})
+	require.Equal(t, "invalid_grant", body["error"], status)
+
+	access, refresh = r.signIn(org, app, admin, id)
+	_, err := r.db.NewUpdate().Model((*model.OAuthToken)(nil)).Set("expires_at = ?", time.Now().Add(-time.Minute)).Where("token_hash = ?", secret.Hash(access)).Exec(ctx)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, r.revoke(url.Values{"client_id": {id}, "token": {access}}).Code)
+	keys, events = r.revokedKeys(app)
+	require.Equal(t, 2, keys)
+	require.Equal(t, 2, events)
+	status, body = r.token(url.Values{"grant_type": {"refresh_token"}, "client_id": {id}, "refresh_token": {refresh}})
+	require.Equal(t, http.StatusOK, status, body)
 }
 
 // TestHelpers checks redirect matching, resource matching, the PKCE check and the verifier rules.

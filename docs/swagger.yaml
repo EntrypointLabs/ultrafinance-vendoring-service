@@ -2357,6 +2357,12 @@ definitions:
         items:
           type: string
         type: array
+      revocation_endpoint:
+        type: string
+      revocation_endpoint_auth_methods_supported:
+        items:
+          type: string
+        type: array
       scopes_supported:
         items:
           type: string
@@ -3902,10 +3908,10 @@ info:
 paths:
   /.well-known/oauth-authorization-server:
     get:
-      description: RFC 8414 metadata listing the authorize, token and registration
-        endpoints, PKCE S256, public clients and the one scope, mcp. Also served as
-        openid-configuration for clients that look there. Public; any website may
-        read it.
+      description: RFC 8414 metadata listing the authorize, token, registration and
+        revocation endpoints, PKCE S256, public clients and the one scope, mcp. Also
+        served as openid-configuration for clients that look there. Public; any website
+        may read it.
       produces:
       - application/json
       responses:
@@ -3948,10 +3954,10 @@ paths:
       - oauth
   /.well-known/openid-configuration:
     get:
-      description: RFC 8414 metadata listing the authorize, token and registration
-        endpoints, PKCE S256, public clients and the one scope, mcp. Also served as
-        openid-configuration for clients that look there. Public; any website may
-        read it.
+      description: RFC 8414 metadata listing the authorize, token, registration and
+        revocation endpoints, PKCE S256, public clients and the one scope, mcp. Also
+        served as openid-configuration for clients that look there. Public; any website
+        may read it.
       produces:
       - application/json
       responses:
@@ -15178,6 +15184,50 @@ paths:
           schema:
             $ref: '#/definitions/oauth.ErrorResponse'
       summary: Register an MCP client
+      tags:
+      - oauth
+  /oauth/revoke:
+    post:
+      consumes:
+      - application/x-www-form-urlencoded
+      description: 'RFC 7009 token revocation for public clients. Send token, either
+        an access token or a refresh token, and client_id. Revoking either kind ends
+        the whole grant at once: every access and refresh token issued from it stops
+        working and the API key made at approval is revoked. The answer is 200 with
+        an empty body whenever the request is well formed, also for a token that is
+        unknown, expired, already swapped, already revoked or issued to another client,
+        none of which changes anything, so the call is safe to repeat. token_type_hint
+        is accepted and ignored: both kinds are always searched. Public; any website
+        may call it.'
+      parameters:
+      - description: The access token or refresh token to revoke
+        in: formData
+        name: token
+        required: true
+        type: string
+      - description: Registered client id
+        in: formData
+        name: client_id
+        required: true
+        type: string
+      - description: access_token or refresh_token; ignored
+        in: formData
+        name: token_type_hint
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/oauth.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/oauth.ErrorResponse'
+      summary: Revoke an MCP token
       tags:
       - oauth
   /oauth/token:

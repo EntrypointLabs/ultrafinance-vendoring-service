@@ -93,6 +93,7 @@ var audited = map[string]string{
 	"POST /console/v1/organizations/:org_id/apps/:app_id/agents/:agent_id/retire":                             "agent.retired",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/api-keys":                                            "api_key.created",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/oauth/requests/:request_id/approve":                  "api_key.created",
+	"POST /oauth/revoke":                                                                                      "api_key.revoked",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/api-keys/:api_key_id/revoke":                         "api_key.revoked",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/api-keys/:api_key_id/rotate":                         "api_key.rotated",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/copy/settings":                                       "copy_settings.saved",

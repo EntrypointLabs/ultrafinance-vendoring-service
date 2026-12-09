@@ -1,6 +1,6 @@
 // Serves the OAuth endpoints MCP clients call, which answer errors in the RFC 6749 shape and never cache tokens, and
 // the console routes the consent page uses to show a sign-in request and approve or deny it. Browsers may call the
-// metadata, registration and token endpoints from any website; BrowserOpen tells the CORS check which paths those are.
+// metadata, registration, token and revocation endpoints from any website; BrowserOpen tells the CORS check which.
 
 package oauth
 
@@ -29,10 +29,10 @@ type handler struct {
 	allScopes  []string
 }
 
-// BrowserOpen reports whether a path is one any website may call from a browser: the metadata documents, registration and the token endpoint.
+// BrowserOpen reports whether a path is one any website may call from a browser: the metadata documents, registration and the token and revocation endpoints.
 func BrowserOpen(path string) bool {
 	return strings.HasPrefix(path, httpapi.ResourceMetadataPath) || strings.HasPrefix(path, ServerMetadataPath) ||
-		strings.HasPrefix(path, OpenIDPath) || path == RegisterPath || path == TokenPath
+		strings.HasPrefix(path, OpenIDPath) || path == RegisterPath || path == TokenPath || path == RevokePath
 }
 
 // resourceMetadata serves the protected resource metadata of the MCP endpoint.
@@ -49,7 +49,7 @@ func (h handler) resourceMetadata(c *gin.Context) {
 
 // serverMetadata serves the authorization server metadata.
 // @Summary OAuth authorization server metadata
-// @Description RFC 8414 metadata listing the authorize, token and registration endpoints, PKCE S256, public clients and the one scope, mcp. Also served as openid-configuration for clients that look there. Public; any website may read it.
+// @Description RFC 8414 metadata listing the authorize, token, registration and revocation endpoints, PKCE S256, public clients and the one scope, mcp. Also served as openid-configuration for clients that look there. Public; any website may read it.
 // @Tags oauth
 // @Produce json
 // @Success 200 {object} ServerMetadata
@@ -149,15 +149,9 @@ func redirect(c *gin.Context, to string) {
 // @Failure 401 {object} ErrorResponse
 // @Router /oauth/token [post]
 func (h handler) token(c *gin.Context) {
-	c.Header("Cache-Control", "no-store")
-	c.Header("Pragma", "no-cache")
 	var req tokenRequest
-	if err := c.ShouldBindWith(&req, binding.FormPost); err != nil {
-		h.oauthFail(c, invalidRequest("send the token request as a form"))
+	if !h.bindForm(c, &req, &req.ClientID) {
 		return
-	}
-	if id, _, ok := c.Request.BasicAuth(); ok && req.ClientID == "" {
-		req.ClientID, _ = url.QueryUnescape(id)
 	}
 	out, err := h.svc.Token(c.Request.Context(), req)
 	if err != nil {
@@ -165,6 +159,45 @@ func (h handler) token(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, out)
+}
+
+// revoke ends the grant behind a token the client holds.
+// @Summary Revoke an MCP token
+// @Description RFC 7009 token revocation for public clients. Send token, either an access token or a refresh token, and client_id. Revoking either kind ends the whole grant at once: every access and refresh token issued from it stops working and the API key made at approval is revoked. The answer is 200 with an empty body whenever the request is well formed, also for a token that is unknown, expired, already swapped, already revoked or issued to another client, none of which changes anything, so the call is safe to repeat. token_type_hint is accepted and ignored: both kinds are always searched. Public; any website may call it.
+// @Tags oauth
+// @Accept x-www-form-urlencoded
+// @Produce json
+// @Param token formData string true "The access token or refresh token to revoke"
+// @Param client_id formData string true "Registered client id"
+// @Param token_type_hint formData string false "access_token or refresh_token; ignored"
+// @Success 200
+// @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse
+// @Router /oauth/revoke [post]
+func (h handler) revoke(c *gin.Context) {
+	var req revokeRequest
+	if !h.bindForm(c, &req, &req.ClientID) {
+		return
+	}
+	if err := h.svc.Revoke(c.Request.Context(), req); err != nil {
+		h.oauthFail(c, err)
+		return
+	}
+	c.Status(http.StatusOK)
+}
+
+// bindForm stops the reply being cached and reads a form into req, taking an empty client id from the Basic header; it answers a body that is no form itself and reports false.
+func (h handler) bindForm(c *gin.Context, req any, clientID *string) bool {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
+	if err := c.ShouldBindWith(req, binding.FormPost); err != nil {
+		h.oauthFail(c, invalidRequest("send the request as a form"))
+		return false
+	}
+	if id, _, ok := c.Request.BasicAuth(); ok && *clientID == "" {
+		*clientID, _ = url.QueryUnescape(id)
+	}
+	return true
 }
 
 // oauthFail answers an OAuth error in its own shape, and any other error as a server error in the same shape.
