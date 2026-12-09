@@ -3,6 +3,7 @@ package walletapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -32,6 +33,9 @@ const (
 	actionPayoutApproved     = "payout_approval.approved"
 	actionPayoutRejected     = "payout_approval.rejected"
 	targetPayout             = "payout"
+	actionDepositAddresses   = "deposit_addresses.created"
+	actionPayoutRequested    = "payout.requested"
+	targetDepositAddresses   = "deposit_addresses"
 )
 
 // service holds the database for the audit trail and the wallet clients for reads and for writes.
@@ -84,6 +88,29 @@ func CustomerWallets(ctx context.Context, c *upstream.Client, appID int, custome
 	return out.Items, err
 }
 
+// CustomerFigures reads the balances and 30-day volume of the given customers of an app, or none when the wallet service is not configured.
+func CustomerFigures(ctx context.Context, c *upstream.Client, appID int, customerIDs []uuid.UUID) ([]CustomerFiguresView, error) {
+	if !c.Configured() || len(customerIDs) == 0 {
+		return nil, nil
+	}
+	query := url.Values{}
+	for _, id := range customerIDs {
+		query.Add("customer_id", id.String())
+	}
+	out, err := list[CustomerFiguresView](ctx, c, appID, "/customer-figures", query)
+	return out.Items, err
+}
+
+// WebhookSamples reads the wallet's sample payload for each webhook event it sends, or none when the wallet service is not configured.
+func WebhookSamples(ctx context.Context, c *upstream.Client, appID int) (map[string]json.RawMessage, error) {
+	if !c.Configured() {
+		return map[string]json.RawMessage{}, nil
+	}
+	var out samplesView
+	err := c.JSON(ctx, upstream.Request{Method: http.MethodGet, Path: appPath(appID, "/webhook-samples")}, &out)
+	return out.Events, err
+}
+
 // Treasury reads the app's balances per unit from the wallet.
 func Treasury(ctx context.Context, c *upstream.Client, appID int) (TreasuryView, error) {
 	var out TreasuryView
@@ -114,6 +141,32 @@ func TradingActivity(ctx context.Context, c *upstream.Client, appID int, from, t
 // treasury reads the app's balances per unit.
 func (s *service) treasury(ctx context.Context, appID int) (TreasuryView, error) {
 	return Treasury(ctx, s.read, appID)
+}
+
+// activity reads one page of the transactions that changed the app's money.
+func (s *service) activity(ctx context.Context, appID int, query url.Values) (httpapi.List[TreasuryActivityView], error) {
+	return list[TreasuryActivityView](ctx, s.read, appID, "/treasury/activity", query)
+}
+
+// unattributed reads one page of the transfers that reached the app's addresses but were not credited.
+func (s *service) unattributed(ctx context.Context, appID int, query url.Values) (httpapi.List[UnattributedView], error) {
+	return list[UnattributedView](ctx, s.read, appID, "/unattributed", query)
+}
+
+// depositAddresses reads the app's deposit addresses without making any.
+func (s *service) depositAddresses(ctx context.Context, appID int) (DepositAddressesView, error) {
+	out, err := list[DepositAddressView](ctx, s.read, appID, "/deposit-addresses", nil)
+	return DepositAddressesView{Items: out.Items}, err
+}
+
+// createDepositAddresses asks the wallet to make the app's missing deposit addresses, then records who asked.
+func (s *service) createDepositAddresses(ctx context.Context, appID int, actor audit.Actor, key string) (DepositAddressesView, error) {
+	req := upstream.Request{Method: http.MethodPost, Path: appPath(appID, "/deposit-addresses"), IdempotencyKey: key}
+	out, err := send[DepositAddressesView](ctx, s, appID, actor, req, actionDepositAddresses, targetDepositAddresses, func(DepositAddressesView) string { return strconv.Itoa(appID) })
+	if out.Items == nil {
+		out.Items = []DepositAddressView{}
+	}
+	return out, err
 }
 
 // networks reads what the app holds per chain.
@@ -217,6 +270,12 @@ func (s *service) rewardAction(ctx context.Context, appID int, actor audit.Actor
 		IdempotencyKey: key,
 	}
 	return send[RewardView](ctx, s, appID, actor, req, w.action, targetReward, func(RewardView) string { return rewardID })
+}
+
+// requestPayout asks the wallet to make a payout for the console user, then records who asked for it.
+func (s *service) requestPayout(ctx context.Context, appID int, actor audit.Actor, body walletPayoutRequest, key string) (PayoutView, error) {
+	req := upstream.Request{Method: http.MethodPost, Path: appPath(appID, "/payouts"), Body: body, IdempotencyKey: key}
+	return send[PayoutView](ctx, s, appID, actor, req, actionPayoutRequested, targetPayout, func(p PayoutView) string { return p.ID })
 }
 
 // addDestination asks the wallet to add a payout destination for the console user, then records who added it.

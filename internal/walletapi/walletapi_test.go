@@ -46,6 +46,7 @@ type fakeWallet struct {
 	body      string
 	requester string
 	adminsMay bool
+	noWallets bool
 }
 
 // ServeHTTP records the call and answers like the wallet's internal routes would.
@@ -72,6 +73,11 @@ func (f *fakeWallet) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"items":[{"id":"p1","amount":"2000","status":"held","requested_by":"` + f.requester + `","proposal_status":"prepared","signatures":1,"threshold":2}]}`))
 	case strings.HasSuffix(r.URL.Path, "/treasury"):
 		_, _ = w.Write([]byte(`{"balances":[{"unit":"usdc","treasury":"10","fee_revenue":"2","held_for_payouts":"1","secret_field":"x"}]}`))
+	case strings.HasSuffix(r.URL.Path, "/deposit-addresses") && f.noWallets:
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":{"code":"not_configured","message":"platform wallets are not set up yet"}}`))
+	case strings.HasSuffix(r.URL.Path, "/deposit-addresses"):
+		_, _ = w.Write([]byte(`{"items":[{"id":"a1","chain_id":"8453","address":"0xabc","created_at":"2026-12-09T00:00:00Z","secret_field":"x"}]}`))
 	case strings.HasSuffix(r.URL.Path, "/payout-destinations") && r.Method == http.MethodPost:
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":"d1","kind":"usdc","label":"Main","status":"active","internal_only":"x"}`))
@@ -376,12 +382,100 @@ func TestDestinationWrites(t *testing.T) {
 	require.Equal(t, 1, s.trailCount(t, actionDestinationRemoved), "a refused removal is not audited")
 }
 
+// TestTreasuryActivityAndDeposits checks any member reads treasury activity with checked filters, unattributed deposits and deposit addresses, and only an admin with a second factor and a retry key makes addresses, once, with a missing platform wallet passed through as not_configured.
+func TestTreasuryActivityAndDeposits(t *testing.T) {
+	fake := &fakeWallet{}
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	s := newServer(t, upstream.New("wallet", srv.URL, srv.Client()))
+	viewer, operator, admin := s.session(t, authn.RoleViewer, false), s.session(t, authn.RoleOperator, true), s.session(t, authn.RoleAdmin, true)
+	prefix := "/internal/v1/apps/" + strconv.Itoa(s.app.AppID)
+
+	rec := s.call(t, viewer, http.MethodGet, s.path+"/treasury/activity?type=deposit&from=2026-12-01T00:00:00Z&to=2026-12-09T00:00:00Z&limit=10", "", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, prefix+"/treasury/activity", fake.last().URL.Path)
+	query := fake.last().URL.Query()
+	require.Equal(t, "deposit", query.Get("type"))
+	require.Equal(t, "2026-12-01T00:00:00Z", query.Get("from"))
+	require.Equal(t, "2026-12-09T00:00:00Z", query.Get("to"))
+	require.Equal(t, "10", query.Get("limit"))
+	require.NotContains(t, rec.Body.String(), "secret_field")
+	for _, bad := range []string{"?type=gas", "?from=yesterday", "?to=2026-13-01"} {
+		require.Equal(t, http.StatusBadRequest, s.call(t, viewer, http.MethodGet, s.path+"/treasury/activity"+bad, "", "").Code, bad)
+	}
+
+	rec = s.call(t, viewer, http.MethodGet, s.path+"/treasury/unattributed?limit=5", "", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, prefix+"/unattributed", fake.last().URL.Path)
+
+	addresses := s.path + "/treasury/deposit-addresses"
+	rec = s.call(t, viewer, http.MethodGet, addresses, "", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, prefix+"/deposit-addresses", fake.last().URL.Path)
+	require.JSONEq(t, `{"items":[{"id":"a1","chain_id":"8453","address":"0xabc","created_at":"2026-12-09T00:00:00Z"}]}`, rec.Body.String())
+
+	calls := len(fake.calls)
+	require.Equal(t, http.StatusForbidden, s.call(t, operator, http.MethodPost, addresses, "", uuid.NewString()).Code)
+	require.Equal(t, http.StatusBadRequest, s.call(t, admin, http.MethodPost, addresses, "", "").Code)
+	require.Len(t, fake.calls, calls, "refused writes never reach the wallet")
+	key := uuid.NewString()
+	first := s.call(t, admin, http.MethodPost, addresses, "", key)
+	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+	require.Equal(t, http.MethodPost, fake.last().Method)
+	require.Equal(t, prefix+"/deposit-addresses", fake.last().URL.Path)
+	require.JSONEq(t, first.Body.String(), s.call(t, admin, http.MethodPost, addresses, "", key).Body.String())
+	require.Len(t, fake.calls, calls+1, "a replay is answered here")
+	require.Equal(t, 1, s.trailCount(t, actionDepositAddresses))
+
+	fake.noWallets = true
+	rec = s.call(t, admin, http.MethodPost, addresses, "", uuid.NewString())
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	require.Equal(t, "not_configured", errorCode(t, rec))
+	require.Equal(t, 1, s.trailCount(t, actionDepositAddresses))
+}
+
+// TestPayoutRequest checks only an admin with a second factor and a retry key asks the wallet for a payout, once, for themselves, and a bad body never reaches the wallet.
+func TestPayoutRequest(t *testing.T) {
+	fake := &fakeWallet{}
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	s := newServer(t, upstream.New("wallet", srv.URL, srv.Client()))
+	viewer, operator := s.session(t, authn.RoleViewer, true), s.session(t, authn.RoleOperator, true)
+	adminNoMFA, admin := s.session(t, authn.RoleAdmin, false), s.session(t, authn.RoleAdmin, true)
+	pay := s.path + "/payouts"
+	destination := uuid.NewString()
+	body := `{"destination_id":"` + destination + `","source":"treasury","amount":"25000000"}`
+
+	require.Equal(t, http.StatusForbidden, s.call(t, viewer, http.MethodPost, pay, body, uuid.NewString()).Code)
+	require.Equal(t, http.StatusForbidden, s.call(t, operator, http.MethodPost, pay, body, uuid.NewString()).Code)
+	require.Equal(t, authn.CodeMFARequired, errorCode(t, s.call(t, adminNoMFA, http.MethodPost, pay, body, uuid.NewString())))
+	require.Equal(t, http.StatusBadRequest, s.call(t, admin, http.MethodPost, pay, body, "").Code)
+	for _, bad := range []string{`{"source":"treasury","amount":"1"}`, `{"destination_id":"` + destination + `","source":"elsewhere","amount":"1"}`, `{"destination_id":"` + destination + `","source":"treasury","amount":"ten"}`} {
+		require.Equal(t, http.StatusBadRequest, s.call(t, admin, http.MethodPost, pay, bad, uuid.NewString()).Code, bad)
+	}
+	require.Empty(t, fake.calls, "nothing reached the wallet yet")
+
+	key := uuid.NewString()
+	first := s.call(t, admin, http.MethodPost, pay, body, key)
+	require.Equal(t, http.StatusCreated, first.Code, first.Body.String())
+	require.Equal(t, "/internal/v1/apps/"+strconv.Itoa(s.app.AppID)+"/payouts", fake.last().URL.Path)
+	var sent map[string]any
+	require.NoError(t, json.Unmarshal([]byte(fake.body), &sent))
+	require.Equal(t, destination, sent["destination_id"])
+	require.Equal(t, "25000000", sent["amount"])
+	require.NotEmpty(t, sent["requested_by"])
+	require.NotEqual(t, key, fake.keys[0])
+	require.JSONEq(t, first.Body.String(), s.call(t, admin, http.MethodPost, pay, body, key).Body.String())
+	require.Len(t, fake.calls, 1, "a replay is answered here")
+	require.Equal(t, 1, s.trailCount(t, actionPayoutRequested))
+}
+
 // TestWalletNotConfigured checks every wallet route answers 503 wallet_not_configured without WALLET_URL.
 func TestWalletNotConfigured(t *testing.T) {
 	s := newServer(t, upstream.New("wallet", "", nil))
 	viewer := s.session(t, authn.RoleViewer, false)
 	operator := s.session(t, authn.RoleOperator, true)
-	for _, path := range []string{"/payouts", "/payout-destinations", "/referral-rewards", "/treasury", "/treasury/networks", "/payout-approvals", policyPath} {
+	for _, path := range []string{"/payouts", "/payout-destinations", "/referral-rewards", "/treasury", "/treasury/networks", "/treasury/activity", "/treasury/unattributed", "/treasury/deposit-addresses", "/payout-approvals", policyPath} {
 		rec := s.call(t, viewer, http.MethodGet, s.path+path, "", "")
 		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
 		require.Equal(t, "wallet_not_configured", errorCode(t, rec))

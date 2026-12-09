@@ -56,7 +56,7 @@ func (h handler) apiCreate(c *gin.Context) {
 // @Failure 502 {object} httperror.Response "The wallet service failed (upstream_error)"
 // @Router /v1/customers [get]
 func (h handler) apiList(c *gin.Context) {
-	h.list(c, true, true)
+	h.list(c, true, h.addWallets)
 }
 
 // apiGet returns one of the calling app's customers.
@@ -75,7 +75,7 @@ func (h handler) apiList(c *gin.Context) {
 // @Failure 502 {object} httperror.Response "The wallet service failed (upstream_error)"
 // @Router /v1/customers/{customer_id} [get]
 func (h handler) apiGet(c *gin.Context) {
-	h.get(c, true)
+	h.get(c, h.addWallets)
 }
 
 // apiUpdate changes the tier, the country or both of one of the calling app's customers.

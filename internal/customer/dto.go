@@ -1,6 +1,6 @@
 // Defines the JSON bodies this package accepts and the reply it sends. A customer reply never carries the
-// business's reference; an API key read also lists the customer's wallets. The helper functions copy database rows
-// into these shapes.
+// business's reference; an API key read also lists the customer's wallets, and a console read their money. The
+// helper functions copy database rows into these shapes.
 
 package customer
 
@@ -65,6 +65,14 @@ type CustomerView struct {
 	CreatedAt        time.Time     `json:"created_at"`
 	UpdatedAt        time.Time     `json:"updated_at"`
 	Wallets          *[]WalletView `json:"wallets,omitempty"`
+	Figures          *FiguresView  `json:"figures,omitempty"`
+}
+
+// FiguresView is a customer's money for console users, in USDC base units: what the business allocated, what sits in their venue accounts, and what they traded in the last 30 days, null when a fill did not record it.
+type FiguresView struct {
+	Allocated string  `json:"allocated" example:"250000000"`
+	Venue     string  `json:"venue" example:"248500000"`
+	Volume30d *string `json:"volume_30d" example:"1250000000"`
 }
 
 // WalletView is one of a customer's active wallets: its chain family (evm or solana) and the address to send to trading as account.
@@ -94,4 +102,20 @@ func toView(c model.Customer) CustomerView {
 // customerID returns the id of a customer row, used as the paging cursor.
 func customerID(c model.Customer) uuid.UUID {
 	return c.ID
+}
+
+// SampleEvents returns a realistic payload for each customer webhook, built the way the real ones are, for console test sends.
+func SampleEvents(uuid.UUID) map[string]any {
+	now := time.Now().UTC()
+	joined := now.Add(-72 * time.Hour)
+	active := model.Customer{ID: uuid.New(), Status: statusActive, RiskState: "clear", Tier: 1, FirstSeenAt: joined, CreatedAt: joined, UpdatedAt: joined}
+	frozen, closed := active, active
+	code := "console_freeze"
+	frozen.Status, frozen.FrozenAt, frozen.FrozenReasonCode, frozen.UpdatedAt = statusFrozen, &now, &code, now
+	closed.Status, closed.ClosedAt, closed.UpdatedAt = statusClosed, &now, now
+	return map[string]any{
+		actionCreated: toView(active),
+		actionFrozen:  toView(frozen),
+		actionClosed:  toView(closed),
+	}
 }

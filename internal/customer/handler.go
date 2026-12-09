@@ -13,6 +13,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
@@ -31,6 +32,9 @@ type handler struct {
 	svc     *Service
 	wallets *upstream.Client
 }
+
+// addition fills in more of each customer's reply from another service, such as their wallets or their money.
+type addition func(ctx context.Context, app model.App, views []CustomerView) error
 
 // transition is a customer change that needs nothing but the customer's id.
 type transition func(ctx context.Context, app model.App, actor audit.Actor, id uuid.UUID) (model.Customer, error)
@@ -82,14 +86,14 @@ func (h handler) create(c *gin.Context) {
 	c.JSON(httpapi.CreatedStatus(created), toView(row))
 }
 
-// get replies with one customer, with its wallets when withWallets is set.
-func (h handler) get(c *gin.Context, withWallets bool) {
+// get replies with one customer, with whatever the additions fill in.
+func (h handler) get(c *gin.Context, adds ...addition) {
 	app, id, err := h.target(c, customerParam)
 	if err != nil {
 		h.d.Fail(c, err)
 		return
 	}
-	view, err := h.one(c.Request.Context(), app, id, withWallets)
+	view, err := h.one(c.Request.Context(), app, id, adds...)
 	if err != nil {
 		h.d.Fail(c, err)
 		return
@@ -97,17 +101,24 @@ func (h handler) get(c *gin.Context, withWallets bool) {
 	c.JSON(http.StatusOK, view)
 }
 
-// one returns one of the app's customers in its reply shape, with its wallets when withWallets is set.
-func (h handler) one(ctx context.Context, app model.App, id uuid.UUID, withWallets bool) (CustomerView, error) {
+// one returns one of the app's customers in its reply shape, with whatever the additions fill in.
+func (h handler) one(ctx context.Context, app model.App, id uuid.UUID, adds ...addition) (CustomerView, error) {
 	row, err := h.svc.Get(ctx, app, id)
 	if err != nil {
 		return CustomerView{}, err
 	}
 	views := []CustomerView{toView(row)}
-	if withWallets {
-		err = h.addWallets(ctx, app, views)
+	return views[0], fill(ctx, app, views, adds)
+}
+
+// fill runs each addition over the customers' replies, stopping at the first that fails.
+func fill(ctx context.Context, app model.App, views []CustomerView, adds []addition) error {
+	for _, add := range adds {
+		if err := add(ctx, app, views); err != nil {
+			return err
+		}
 	}
-	return views[0], err
+	return nil
 }
 
 // addWallets fills in each customer's active wallets from the wallet service, an empty list for a customer with none yet.
@@ -134,8 +145,31 @@ func (h handler) addWallets(ctx context.Context, app model.App, views []Customer
 	return nil
 }
 
-// list replies with one page of customers, looking up by the business's reference only where byRef allows it, with their wallets when withWallets is set.
-func (h handler) list(c *gin.Context, byRef, withWallets bool) {
+// addFigures fills in each customer's balances and 30-day volume from the wallet service; when the wallet cannot answer they are left out and the list still loads.
+func (h handler) addFigures(ctx context.Context, app model.App, views []CustomerView) error {
+	ids := make([]uuid.UUID, len(views))
+	for i, v := range views {
+		ids[i] = v.ID
+	}
+	figures, err := walletapi.CustomerFigures(ctx, h.wallets, app.AppID, ids)
+	if err != nil {
+		h.d.Log.Warn("customer figures unavailable", zap.Error(err))
+		return nil
+	}
+	byCustomer := make(map[uuid.UUID]FiguresView, len(figures))
+	for _, f := range figures {
+		byCustomer[f.CustomerID] = FiguresView{Allocated: f.Allocated, Venue: f.Venue, Volume30d: f.Volume30d}
+	}
+	for i := range views {
+		if f, ok := byCustomer[views[i].ID]; ok {
+			views[i].Figures = &f
+		}
+	}
+	return nil
+}
+
+// list replies with one page of customers, looking up by the business's reference only where byRef allows it, with whatever the additions fill in.
+func (h handler) list(c *gin.Context, byRef bool, adds ...addition) {
 	app, err := h.app(c)
 	if err != nil {
 		h.d.Fail(c, err)
@@ -146,7 +180,7 @@ func (h handler) list(c *gin.Context, byRef, withWallets bool) {
 		h.d.Fail(c, err)
 		return
 	}
-	list, err := h.page(c.Request.Context(), app, filterOf(c, byRef), page, withWallets)
+	list, err := h.page(c.Request.Context(), app, filterOf(c, byRef), page, adds...)
 	if err != nil {
 		h.d.Fail(c, err)
 		return
@@ -154,17 +188,14 @@ func (h handler) list(c *gin.Context, byRef, withWallets bool) {
 	c.JSON(http.StatusOK, list)
 }
 
-// page returns one page of the app's customers that match the filter, in their reply shape, with their wallets when withWallets is set.
-func (h handler) page(ctx context.Context, app model.App, f Filter, page store.Page, withWallets bool) (httpapi.List[CustomerView], error) {
+// page returns one page of the app's customers that match the filter, in their reply shape, with whatever the additions fill in.
+func (h handler) page(ctx context.Context, app model.App, f Filter, page store.Page, adds ...addition) (httpapi.List[CustomerView], error) {
 	rows, err := h.svc.List(ctx, app, f, page)
 	if err != nil {
 		return httpapi.List[CustomerView]{}, err
 	}
 	list := httpapi.NewList(rows, page, customerID, toView)
-	if withWallets {
-		err = h.addWallets(ctx, app, list.Items)
-	}
-	return list, err
+	return list, fill(ctx, app, list.Items, adds)
 }
 
 // filterOf reads the status, risk state and, where byRef allows it, reference filters of a customer list.

@@ -40,7 +40,7 @@ func tools(h handler) []mcp.Tool {
 				if err != nil {
 					return nil, err
 				}
-				return h.page(ctx, app, filterOf(args, true), page, true)
+				return h.page(ctx, app, filterOf(args, true), page, h.addWallets)
 			},
 		},
 		{
@@ -53,7 +53,7 @@ func tools(h handler) []mcp.Tool {
 				if err != nil {
 					return nil, err
 				}
-				return h.one(ctx, app, id, true)
+				return h.one(ctx, app, id, h.addWallets)
 			},
 		},
 		mcp.OnID("set_customer_risk_state", "Sets a customer's risk state to clear, review or blocked and records the reason; setting the current state changes nothing.", apikey.ScopeCustomersWrite, customerParam,

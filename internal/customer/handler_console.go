@@ -12,7 +12,7 @@ import (
 
 // consoleList lists an app's customers for console users.
 // @Summary List customers
-// @Description Pages through the app's customers, newest first, for console users.
+// @Description Pages through the app's customers, newest first, for console users. Each carries figures from the wallet service: what the business allocated, what sits in their venue accounts and their 30-day volume, in USDC base units; figures is left out when the wallet cannot answer.
 // @Tags console customers
 // @Produce json
 // @Security SessionAuth
@@ -31,12 +31,12 @@ import (
 // @Failure 500 {object} httperror.Response "Internal error"
 // @Router /console/v1/organizations/{org_id}/apps/{app_id}/customers [get]
 func (h handler) consoleList(c *gin.Context) {
-	h.list(c, false, false)
+	h.list(c, false, h.addFigures)
 }
 
 // consoleGet returns one customer for console users.
 // @Summary Get a customer
-// @Description Returns one customer of the app for console users.
+// @Description Returns one customer of the app for console users, with figures from the wallet service as in the list.
 // @Tags console customers
 // @Produce json
 // @Security SessionAuth
@@ -51,7 +51,7 @@ func (h handler) consoleList(c *gin.Context) {
 // @Failure 500 {object} httperror.Response "Internal error"
 // @Router /console/v1/organizations/{org_id}/apps/{app_id}/customers/{customer_id} [get]
 func (h handler) consoleGet(c *gin.Context) {
-	h.get(c, false)
+	h.get(c, h.addFigures)
 }
 
 // consoleFreeze freezes a customer on behalf of console users.

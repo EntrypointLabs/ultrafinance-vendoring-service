@@ -1,12 +1,19 @@
-// The reply shapes of the wallet-backed routes, with the same fields as the wallet's /v1 replies, and the request
-// bodies of marking a reward paid and adding a payout destination.
+// The reply shapes of the wallet-backed routes, with the same fields as the wallet's /v1 and internal replies, and
+// the request bodies of marking a reward paid and adding a payout destination.
 
 package walletapi
 
-import "github.com/google/uuid"
+import (
+	"encoding/json"
+
+	"github.com/google/uuid"
+)
 
 // These are the referral reward statuses the list may be narrowed to.
 var rewardStatuses = []string{"pending", "payable", "paid", "released", "cancelled"}
+
+// These are the kinds of treasury activity the list may be narrowed to.
+var activityTypes = []string{"deposit", "allocation", "deallocation", "payout", "fee", "other"}
 
 // PayoutView is one payment to a payout destination from the treasury or from fee revenue; amount is in base units, approvals_required is how many members must approve before it is sent and approved_at when the last of them did.
 type PayoutView struct {
@@ -91,6 +98,20 @@ type destinationRequest struct {
 	Address            string `json:"address" binding:"omitempty,max=64"`
 	Provider           string `json:"provider" binding:"omitempty,max=64"`
 	ProviderAccountRef string `json:"provider_account_ref" binding:"omitempty,max=255"`
+}
+
+// payoutRequest is a payout asked for in the console: the destination, the balance it is paid from and the amount in USDC base units; asset_id may be left out for a USDC destination.
+type payoutRequest struct {
+	DestinationID uuid.UUID `json:"destination_id" binding:"required"`
+	Source        string    `json:"source" binding:"required,oneof=treasury fee_revenue" enums:"treasury,fee_revenue"`
+	AssetID       int       `json:"asset_id,omitempty" binding:"omitempty,min=1"`
+	Amount        string    `json:"amount" binding:"required,numeric,max=40" example:"25000000"`
+}
+
+// walletPayoutRequest is the payout sent to the wallet with the console user who asked for it.
+type walletPayoutRequest struct {
+	payoutRequest
+	RequestedBy uuid.UUID `json:"requested_by"`
 }
 
 // walletDestinationRequest is the destination sent to the wallet with the console user who asked for it.
@@ -207,4 +228,60 @@ type ActivityView struct {
 	Products []ProductActivity `json:"products"`
 	Venues   []VenueActivity   `json:"venues"`
 	Days     []ActivityDay     `json:"days"`
+}
+
+// TreasuryActivityView is one transaction that changed the app's money: what it added to the treasury, fee revenue and held-for-payout balances, negative when it took from them, in base units of unit.
+type TreasuryActivityView struct {
+	ID             string `json:"id"`
+	Type           string `json:"type" enums:"deposit,allocation,deallocation,payout,fee,other"`
+	Kind           string `json:"kind"`
+	CustomerID     string `json:"customer_id,omitempty"`
+	MovementID     string `json:"movement_id,omitempty"`
+	PayoutID       string `json:"payout_id,omitempty"`
+	Unit           string `json:"unit"`
+	Treasury       string `json:"treasury"`
+	FeeRevenue     string `json:"fee_revenue"`
+	HeldForPayouts string `json:"held_for_payouts"`
+	EffectiveAt    string `json:"effective_at"`
+}
+
+// DepositAddressView is one of the app's USDC deposit addresses on one chain.
+type DepositAddressView struct {
+	ID        string `json:"id"`
+	ChainID   string `json:"chain_id"`
+	Address   string `json:"address"`
+	CreatedAt string `json:"created_at"`
+}
+
+// DepositAddressesView lists the app's deposit addresses.
+type DepositAddressesView struct {
+	Items []DepositAddressView `json:"items"`
+}
+
+// UnattributedView is a transfer that reached one of the app's addresses but was not credited, such as an asset other than USDC; amount is in the asset's base units.
+type UnattributedView struct {
+	ID           string `json:"id"`
+	ChainID      string `json:"chain_id"`
+	TxHash       string `json:"tx_hash"`
+	FromAddress  string `json:"from_address"`
+	ToAddress    string `json:"to_address"`
+	TokenAddress string `json:"token_address,omitempty"`
+	AssetID      *int   `json:"asset_id,omitempty"`
+	Amount       string `json:"amount"`
+	Status       string `json:"status"`
+	SeenAt       string `json:"seen_at"`
+	ConfirmedAt  string `json:"confirmed_at,omitempty"`
+}
+
+// CustomerFiguresView is one customer's money in USDC base units: allocated by the business, in their venue accounts, and traded in the last 30 days, null when a fill did not record it.
+type CustomerFiguresView struct {
+	CustomerID uuid.UUID `json:"customer_id"`
+	Allocated  string    `json:"allocated"`
+	Venue      string    `json:"venue"`
+	Volume30d  *string   `json:"volume_30d"`
+}
+
+// samplesView is the wallet's sample payload for each webhook event it sends.
+type samplesView struct {
+	Events map[string]json.RawMessage `json:"events"`
 }

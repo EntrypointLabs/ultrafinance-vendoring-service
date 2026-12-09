@@ -63,10 +63,11 @@ type env struct {
 	wallet  *fakeWallet
 }
 
-// fakeWallet stands in for the wallet service's customer wallet lookup, answering from a fixed list or failing.
+// fakeWallet stands in for the wallet service's customer wallet and figures lookups, answering from fixed lists or failing.
 type fakeWallet struct {
 	mu      sync.Mutex
 	wallets []walletapi.CustomerWalletView
+	figures []walletapi.CustomerFiguresView
 	status  int
 	srv     *httptest.Server
 }
@@ -80,10 +81,21 @@ func newFakeWallet(t *testing.T) *fakeWallet {
 	return f
 }
 
-// serve answers the lookup with the known wallets of the customers named in the query, or with the set failure status.
+// serve answers a lookup with the known wallets or figures of the customers named in the query, or with the set failure status.
 func (f *fakeWallet) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	named := r.URL.Query()["customer_id"]
+	if strings.HasSuffix(r.URL.Path, "/customer-figures") && f.status == http.StatusOK {
+		items := []walletapi.CustomerFiguresView{}
+		for _, figures := range f.figures {
+			if slices.Contains(named, figures.CustomerID.String()) {
+				items = append(items, figures)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+		return
+	}
 	if !strings.HasSuffix(r.URL.Path, "/customer-wallets") || f.status != http.StatusOK {
 		w.WriteHeader(cmp.Or(f.status, http.StatusNotFound))
 		_, _ = w.Write([]byte(`{"error":{"code":"broken","message":"wallet down"}}`))
@@ -91,7 +103,7 @@ func (f *fakeWallet) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	items := []walletapi.CustomerWalletView{}
 	for _, wallet := range f.wallets {
-		if slices.Contains(r.URL.Query()["customer_id"], wallet.CustomerID.String()) {
+		if slices.Contains(named, wallet.CustomerID.String()) {
 			items = append(items, wallet)
 		}
 	}
@@ -103,6 +115,13 @@ func (f *fakeWallet) add(customerID, family, address string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.wallets = append(f.wallets, walletapi.CustomerWalletView{CustomerID: uuid.MustParse(customerID), ChainFamily: family, Address: address})
+}
+
+// addFigures gives a customer their balances and 30-day volume.
+func (f *fakeWallet) addFigures(customerID, allocated, venue string, volume *string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.figures = append(f.figures, walletapi.CustomerFiguresView{CustomerID: uuid.MustParse(customerID), Allocated: allocated, Venue: venue, Volume30d: volume})
 }
 
 // fail makes every later lookup answer the given status.
@@ -760,6 +779,36 @@ func TestWalletsOnAPIKeyReads(t *testing.T) {
 	e.want(t, http.StatusBadGateway, http.MethodGet, "/v1/customers", tn.key, nil)
 	e.want(t, http.StatusBadGateway, http.MethodGet, "/v1/customers/"+ann, tn.key, nil)
 	e.want(t, http.StatusOK, http.MethodGet, tn.console+"/customers/"+ann, e.session(t, tn.user), nil)
+}
+
+// TestFiguresOnConsoleReads checks console reads show each customer's balances and 30-day volume from one wallet call per page, API key reads leave them out, and a wallet failure only leaves them out.
+func TestFiguresOnConsoleReads(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tn := e.newTenant(t)
+	ann, bob := e.customer(t, tn, "user-1"), e.customer(t, tn, "user-2")
+	volume := "1250000000"
+	e.wallet.addFigures(ann, "500000000", "480000000", &volume)
+	e.wallet.addFigures(bob, "0", "0", nil)
+	session := e.session(t, tn.user)
+
+	annFigures := map[string]any{"allocated": "500000000", "venue": "480000000", "volume_30d": "1250000000"}
+	require.Equal(t, annFigures, e.want(t, http.StatusOK, http.MethodGet, tn.console+"/customers/"+ann, session, nil)["figures"])
+	items := e.want(t, http.StatusOK, http.MethodGet, tn.console+"/customers", session, nil)["items"].([]any)
+	require.Len(t, items, 2)
+	for _, item := range items {
+		view := item.(map[string]any)
+		if view["id"] == ann {
+			require.Equal(t, annFigures, view["figures"])
+		} else {
+			require.Equal(t, map[string]any{"allocated": "0", "venue": "0", "volume_30d": nil}, view["figures"], "a volume the wallet could not count stays null")
+		}
+	}
+	require.NotContains(t, e.want(t, http.StatusOK, http.MethodGet, "/v1/customers/"+ann, tn.key, nil), "figures")
+
+	e.wallet.fail(http.StatusInternalServerError)
+	require.NotContains(t, e.want(t, http.StatusOK, http.MethodGet, tn.console+"/customers/"+ann, session, nil), "figures")
+	e.want(t, http.StatusOK, http.MethodGet, tn.console+"/customers", session, nil)
 }
 
 // TestPublishableKeysCannotReadCustomers checks a publishable key is refused on the customer reads and the MCP customer tools even when an old key still carries customers:read.

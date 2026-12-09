@@ -154,6 +154,8 @@ var audited = map[string]string{
 	"POST /console/v1/organizations/:org_id/apps/:app_id/referral-rewards/:reward_id/paid":                    "referral_reward.marked_paid",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/referral-rewards/:reward_id/cancel":                  "referral_reward.cancelled",
 	"POST /console/v1/organizations/:org_id/apps/:app_id/payout-destinations":                                 "payout_destination.created",
+	"POST /console/v1/organizations/:org_id/apps/:app_id/payouts":                                             "payout.requested",
+	"POST /console/v1/organizations/:org_id/apps/:app_id/treasury/deposit-addresses":                          "deposit_addresses.created",
 	"DELETE /console/v1/organizations/:org_id/apps/:app_id/payout-destinations/:destination_id":               "payout_destination.removed",
 
 	"PATCH /v1/copy/traders/:trader_id":         "copy_trader.updated",

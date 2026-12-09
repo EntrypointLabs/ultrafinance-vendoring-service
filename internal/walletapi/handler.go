@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
@@ -234,6 +235,170 @@ func (h *handler) treasuryNetworks(c *gin.Context) {
 		return
 	}
 	out, err := h.svc.networks(c.Request.Context(), app.AppID)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// treasuryActivity lists the transactions that changed the app's money.
+// @Summary List treasury activity
+// @Description Lists, from the wallet service, the ledger transactions that changed the app's treasury, fee revenue or held-for-payout balances, newest first: deposits, allocations, deallocations, payouts, fees and other changes such as referral rewards and reversals. Each row gives what it added to each balance, negative when it took from it, in base units of unit. Read-only; any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.
+// @Tags wallet
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param type query string false "Only this kind of activity" Enums(deposit, allocation, deallocation, payout, fee, other)
+// @Param from query string false "Only activity at or after this time, RFC 3339"
+// @Param to query string false "Only activity before this time, RFC 3339"
+// @Param limit query int false "Page size, 1 to 200, default 50"
+// @Param after query string false "Cursor: the next value of the previous page"
+// @Success 200 {object} httpapi.List[TreasuryActivityView]
+// @Failure 400 {object} httperror.Response "Invalid type, time or paging value"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 502 {object} httperror.Response "The wallet failed"
+// @Failure 503 {object} httperror.Response "The wallet is not configured"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/treasury/activity [get]
+func (h *handler) treasuryActivity(c *gin.Context) {
+	app, err := appOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	q, err := pageQuery(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	if err := activityFilter(c, q); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	out, err := h.svc.activity(c.Request.Context(), app.AppID, q)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// activityFilter checks the type and time filters of a treasury activity read and adds the ones given to q.
+func activityFilter(c *gin.Context, q url.Values) error {
+	if kind := c.Query("type"); kind != "" {
+		if !slices.Contains(activityTypes, kind) {
+			return httperror.BadRequest("type must be deposit, allocation, deallocation, payout, fee or other")
+		}
+		q.Set("type", kind)
+	}
+	for _, name := range []string{"from", "to"} {
+		v := c.Query(name)
+		if v == "" {
+			continue
+		}
+		if _, err := time.Parse(time.RFC3339, v); err != nil {
+			return httperror.BadRequest(name + " must be an RFC 3339 time")
+		}
+		q.Set(name, v)
+	}
+	return nil
+}
+
+// listUnattributed lists the transfers that reached the app's addresses but were not credited.
+// @Summary List unattributed deposits
+// @Description Lists, from the wallet service, the transfers that reached one of the app's addresses but were not credited, newest first: anything other than USDC, or a deposit the wallet could not match. UltraFinance staff claim or return them. Read-only; any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.
+// @Tags wallet
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param limit query int false "Page size, 1 to 200, default 50"
+// @Param after query string false "Cursor: the next value of the previous page"
+// @Success 200 {object} httpapi.List[UnattributedView]
+// @Failure 400 {object} httperror.Response "Invalid paging value"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 502 {object} httperror.Response "The wallet failed"
+// @Failure 503 {object} httperror.Response "The wallet is not configured"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/treasury/unattributed [get]
+func (h *handler) listUnattributed(c *gin.Context) {
+	app, err := appOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	q, err := pageQuery(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	out, err := h.svc.unattributed(c.Request.Context(), app.AppID, q)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// listDepositAddresses lists the app's USDC deposit addresses without making any.
+// @Summary List deposit addresses
+// @Description Lists, from the wallet service, the app's USDC deposit addresses, one per chain (Base and Solana). Only USDC is credited automatically; anything else sent to them is held as unattributed. Read-only; any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.
+// @Tags wallet
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Success 200 {object} DepositAddressesView
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 502 {object} httperror.Response "The wallet failed"
+// @Failure 503 {object} httperror.Response "The wallet is not configured"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/treasury/deposit-addresses [get]
+func (h *handler) listDepositAddresses(c *gin.Context) {
+	app, err := appOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	out, err := h.svc.depositAddresses(c.Request.Context(), app.AppID)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// createDepositAddresses makes the app's missing deposit addresses and returns all of them.
+// @Summary Create deposit addresses
+// @Description Asks the wallet service to make the app's USDC deposit address on every offered chain that has none yet, and returns them all; an existing address is returned as it is, so repeating it is safe. Needs the admin role, a recent second factor and an Idempotency-Key. Answers 503 not_configured while UltraFinance's platform wallets are not set up, and 503 wallet_not_configured when this service has no WALLET_URL.
+// @Tags wallet
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Success 200 {object} DepositAddressesView
+// @Failure 400 {object} httperror.Response "Missing Idempotency-Key"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 403 {object} httperror.Response "Not an admin, or a recent second factor check is required"
+// @Failure 404 {object} httperror.Response "Unknown app"
+// @Failure 409 {object} httperror.Response "The Idempotency-Key is still running"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 502 {object} httperror.Response "The wallet failed"
+// @Failure 503 {object} httperror.Response "The platform wallets or the wallet service are not set up"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/treasury/deposit-addresses [post]
+func (h *handler) createDepositAddresses(c *gin.Context) {
+	app, err := appOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	out, err := h.svc.createDepositAddresses(c.Request.Context(), app.AppID, authn.Actor(c), forwardKey(c, app))
 	if err != nil {
 		h.d.Fail(c, err)
 		return
@@ -519,6 +684,54 @@ func (h *handler) rewardAction(c *gin.Context, w rewardWrite, body any) {
 		return
 	}
 	c.JSON(http.StatusOK, out)
+}
+
+// requestPayout asks for a payout to one of the app's active destinations.
+// @Summary Request a payout
+// @Description Pays the app out of its treasury or fee revenue to one of its active payout destinations, through the same wallet path as POST /v1/payouts: the destination must have passed its 24-hour wait, the amount and fee are held at once, the app's payout approval rule may hold it for its people's approval (the requester cannot approve their own), and a payout from the reserve waits for the signers. Without asset_id a payout to a USDC destination is made in USDC on its chain. Its status shows in the payouts list. Needs the admin role, a recent second factor and an Idempotency-Key; the same key returns the same payout. Answers 503 not_configured while the platform wallets are not set up, and 503 wallet_not_configured when this service has no WALLET_URL.
+// @Tags wallet
+// @Accept json
+// @Produce json
+// @Security SessionAuth
+// @Param org_id path string true "Organization id"
+// @Param app_id path string true "App id"
+// @Param Idempotency-Key header string true "Replay key, at most 255 bytes"
+// @Param request body payoutRequest true "The payout"
+// @Success 201 {object} PayoutView
+// @Failure 400 {object} httperror.Response "Invalid body or missing Idempotency-Key"
+// @Failure 401 {object} httperror.Response "Missing or invalid session"
+// @Failure 402 {object} httperror.Response "Treasury or fee revenue too small"
+// @Failure 403 {object} httperror.Response "Not an admin, or a recent second factor check is required"
+// @Failure 404 {object} httperror.Response "Unknown app or destination"
+// @Failure 409 {object} httperror.Response "Conflicts with the current state, or the Idempotency-Key was used for another body"
+// @Failure 422 {object} httperror.Response "The destination is not usable yet or the amount is not allowed"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Failure 502 {object} httperror.Response "The wallet failed"
+// @Failure 503 {object} httperror.Response "The platform wallets or the wallet service are not set up"
+// @Router /console/v1/organizations/{org_id}/apps/{app_id}/payouts [post]
+func (h *handler) requestPayout(c *gin.Context) {
+	var req payoutRequest
+	if err := httpapi.Bind(c, &req); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	app, err := appOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	user, ok := authn.Console(c)
+	if !ok {
+		h.d.Fail(c, httperror.Unauthorized("unauthorized"))
+		return
+	}
+	body := walletPayoutRequest{payoutRequest: req, RequestedBy: user.User.ID}
+	out, err := h.svc.requestPayout(c.Request.Context(), app.AppID, authn.Actor(c), body, forwardKey(c, app))
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, out)
 }
 
 // addDestination adds a bank account or USDC address the business can be paid out to.
