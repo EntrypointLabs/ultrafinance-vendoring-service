@@ -58,6 +58,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/credential"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/customer"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/dashboard"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/eventsample"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/identity"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/idp"
@@ -168,7 +169,7 @@ func modules(sync *marketsync.Syncer, policy *marketpolicy.Worker, up upstreams,
 		organization.Register,
 		application.Register,
 		application.RegisterClose(up.walletRead),
-		credential.Register(up.routing),
+		credential.Register(up.routing, eventsample.New(up.walletRead)),
 		customer.Register(up.walletRead),
 		copytrading.Register(up.routing),
 		referral.Register,

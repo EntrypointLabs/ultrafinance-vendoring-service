@@ -7,6 +7,7 @@ package credential
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -175,6 +176,21 @@ func (s *Service) ListDeliveries(ctx context.Context, appID int, endpointID uuid
 func (s *Service) TestWebhook(ctx context.Context, by Caller, id uuid.UUID, retryKey string) (QueuedEvent, error) {
 	payload := TestPingEvent{EndpointID: id, Message: testPingMessage, SentBy: by.UserID}
 	return s.queueForWebhook(ctx, by, id, TopicTestPing, id, retryKey, payload, actionWebhookTested)
+}
+
+// TestEvent queues one test of an event type the endpoint subscribes to, carrying data as the event's payload; the same retry key queues it only once.
+func (s *Service) TestEvent(ctx context.Context, by Caller, id uuid.UUID, retryKey, eventType string, data json.RawMessage) (QueuedEvent, error) {
+	endpoint, err := s.GetWebhook(ctx, by.AppID, id)
+	if err != nil {
+		return QueuedEvent{}, err
+	}
+	if !slices.Contains(endpoint.Events, eventType) && !slices.Contains(endpoint.Events, EventAll) {
+		return QueuedEvent{}, invalid("event_type", "must be an event this endpoint subscribes to")
+	}
+	payload := TestEvent{EndpointID: id, EventType: eventType, SentBy: by.UserID, Data: data}
+	queued, err := s.queueForWebhook(ctx, by, id, TopicTestEvent, id, retryKey, payload, actionWebhookTested)
+	queued.EventType = eventType
+	return queued, err
 }
 
 // ResendDelivery queues one fresh attempt of an earlier delivery's event to its endpoint; the same retry key queues it only once.

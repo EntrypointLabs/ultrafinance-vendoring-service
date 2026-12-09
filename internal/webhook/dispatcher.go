@@ -113,14 +113,14 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
-// Topics lists every outbox topic this package delivers: each webhook event name, the emails, test pings and resends.
+// Topics lists every outbox topic this package delivers: each webhook event name, the emails, test pings, test events and resends.
 func Topics() []string {
 	topics := slices.DeleteFunc(credential.EventTypes(), func(t string) bool { return t == credential.EventAll })
 	topics = append(topics, TopicPayoutDestinationAdded, TopicEndpointDisabled, credential.AccessEmailTopic, credential.TradingFeeEmailTopic)
 	topics = append(topics, credential.KeyCreatedEmailTopic, credential.KeyRevokedEmailTopic, credential.SigningPausedEmailTopic, credential.SigningResumedEmailTopic)
 	topics = append(topics, credential.SuspendedEmailTopic, credential.CapabilityEmailTopic, credential.StaffAccessEmailTopic)
 	topics = append(topics, TopicPayoutApprovalRequested, TopicPayoutApprovalDecided)
-	return append(topics, credential.TopicTestPing, credential.TopicDeliveryResend)
+	return append(topics, credential.TopicTestPing, credential.TopicTestEvent, credential.TopicDeliveryResend)
 }
 
 // Run delivers due rows on a timer until ctx ends.
@@ -269,6 +269,8 @@ func (d *Dispatcher) handle(ctx context.Context, row model.Outbox, lease *time.T
 			err = d.emailApprovalDecided(ctx, row)
 		case credential.TopicTestPing:
 			err = d.sendTestPing(ctx, row, lease)
+		case credential.TopicTestEvent:
+			err = d.sendTestEvent(ctx, row, lease)
 		case credential.TopicDeliveryResend:
 			err = d.sendResend(ctx, row, lease)
 		default:

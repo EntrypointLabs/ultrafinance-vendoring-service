@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/credential"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 )
 
@@ -212,5 +213,23 @@ func toReferralResponse(r model.Referral) referralResponse {
 		ID: r.ID, ReferrerCustomerID: r.ReferrerCustomerID, RefereeCustomerID: r.RefereeCustomerID, CodeID: r.CodeID,
 		SettingsVersion: r.SettingsVersion, Status: r.Status, ReviewReason: r.ReviewReason, LinkedAt: r.LinkedAt,
 		VoidedAt: r.VoidedAt, VoidReason: r.VoidReason,
+	}
+}
+
+// SampleEvents returns a realistic payload for each referral webhook this service sends, built the way the real ones are, for console test sends.
+func SampleEvents(uuid.UUID) map[string]any {
+	now := time.Now().UTC()
+	linked := model.Referral{
+		ID: uuid.New(), ReferrerCustomerID: uuid.New(), RefereeCustomerID: uuid.New(), CodeID: uuid.New(),
+		SettingsVersion: 1, Status: referralActive, LinkedAt: now,
+	}
+	flagged, voided := linked, linked
+	shared, voidReason := reasonShared, "business_void"
+	flagged.Status, flagged.ReviewReason = referralReview, &shared
+	voided.Status, voided.VoidedAt, voided.VoidReason = referralVoid, &now, &voidReason
+	return map[string]any{
+		credential.EventReferralLinked:  toReferralResponse(linked),
+		credential.EventReferralFlagged: toReferralResponse(flagged),
+		credential.EventReferralVoided:  toReferralResponse(voided),
 	}
 }

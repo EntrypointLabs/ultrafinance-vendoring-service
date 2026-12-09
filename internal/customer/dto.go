@@ -109,12 +109,14 @@ func SampleEvents(uuid.UUID) map[string]any {
 	now := time.Now().UTC()
 	joined := now.Add(-72 * time.Hour)
 	active := model.Customer{ID: uuid.New(), Status: statusActive, RiskState: "clear", Tier: 1, FirstSeenAt: joined, CreatedAt: joined, UpdatedAt: joined}
-	frozen, closed := active, active
-	code := "console_freeze"
+	frozen, closed, updated := active, active, active
+	code, country := "console_freeze", "US"
 	frozen.Status, frozen.FrozenAt, frozen.FrozenReasonCode, frozen.UpdatedAt = statusFrozen, &now, &code, now
 	closed.Status, closed.ClosedAt, closed.UpdatedAt = statusClosed, &now, now
+	updated.Tier, updated.Country, updated.UpdatedAt = 2, &country, now
 	return map[string]any{
 		actionCreated: toView(active),
+		actionUpdated: toView(updated),
 		actionFrozen:  toView(frozen),
 		actionClosed:  toView(closed),
 	}

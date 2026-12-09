@@ -146,8 +146,21 @@ func newSiteWith(t *testing.T, limits abuse.Settings) site {
 	spend := &fakeSpend{}
 	routing := httptest.NewServer(spend)
 	t.Cleanup(routing.Close)
-	httpapi.Register(engine, deps, guards, "{}", Register(upstream.New("routing", routing.URL, routing.Client())), probe)
+	httpapi.Register(engine, deps, guards, "{}", Register(upstream.New("routing", routing.URL, routing.Client()), fakeSamples{}), probe)
 	return site{db: db, sealer: sealer, engine: engine, service: service, spend: spend, a: newTenant(t, db), b: newTenant(t, db)}
+}
+
+// fakeSamples gives a fixed sample for customer.created and the app events, and none for anything else.
+type fakeSamples struct{}
+
+// Testable lists customer.created and app.signing_paused.
+func (fakeSamples) Testable() []string {
+	return []string{EventCustomerCreated, EventAppSigningPaused}
+}
+
+// Sample returns a small fixed payload for a testable event type.
+func (fakeSamples) Sample(_ context.Context, app model.App, eventType string) (json.RawMessage, error) {
+	return json.RawMessage(`{"event":"` + eventType + `","app":"` + app.PublicID.String() + `"}`), nil
 }
 
 // newVerifier returns a token checker that trusts a local, empty staff key set and the given service signer's keys.
@@ -1028,6 +1041,41 @@ func TestWebhookTestResendAndDelete(t *testing.T) {
 	} {
 		require.Equal(t, http.StatusNotFound, s.do(t, in).Code, in.path)
 	}
+}
+
+// TestWebhookTestOfOneEventType checks a sample of a subscribed, testable event is queued once per retry key with its type, and other types are refused.
+func TestWebhookTestOfOneEventType(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ctx := context.Background()
+	admin := s.signIn(t, s.a, authn.RoleAdmin, true)
+	hooksPath := base(s.a) + "/webhooks"
+	create := call{method: http.MethodPost, path: hooksPath, token: admin, retry: "hook-1", body: CreateWebhookRequest{URL: "https://hooks.example.com/in", Events: []string{EventCustomerCreated}}}
+	hook := fetch[WebhookSecretResponse](t, s, create, http.StatusCreated)
+	hookPath := hooksPath + "/" + hook.ID.String()
+
+	types := fetch[EventTypesResponse](t, s, call{method: http.MethodGet, path: hooksPath + "/event-types", token: admin}, http.StatusOK)
+	require.Equal(t, []string{EventCustomerCreated, EventAppSigningPaused}, types.Testable)
+
+	send := call{method: http.MethodPost, path: hookPath + "/test", token: admin, retry: "sample-1", body: TestEventRequest{EventType: EventCustomerCreated}}
+	first := fetch[QueuedEventResponse](t, s, send, http.StatusAccepted)
+	require.Equal(t, EventCustomerCreated, first.EventType)
+	require.Equal(t, first.EventID, fetch[QueuedEventResponse](t, s, send, http.StatusAccepted).EventID)
+	var rows []model.Outbox
+	require.NoError(t, s.db.NewSelect().Model(&rows).Where("app_id = ?", s.a.app.AppID).Where("topic = ?", TopicTestEvent).Scan(ctx))
+	require.Len(t, rows, 1)
+	var payload TestEvent
+	require.NoError(t, json.Unmarshal(rows[0].Payload, &payload))
+	require.Equal(t, EventCustomerCreated, payload.EventType)
+	require.Equal(t, hook.ID, payload.EndpointID)
+	require.JSONEq(t, `{"event":"customer.created","app":"`+s.a.app.PublicID.String()+`"}`, string(payload.Data))
+
+	for retry, eventType := range map[string]string{"sample-2": EventAppSigningPaused, "sample-3": EventDepositCredited, "sample-4": "nope"} {
+		refused := call{method: http.MethodPost, path: hookPath + "/test", token: admin, retry: retry, body: TestEventRequest{EventType: eventType}}
+		require.Equal(t, http.StatusUnprocessableEntity, s.do(t, refused).Code, eventType)
+	}
+	ping := call{method: http.MethodPost, path: hookPath + "/test", token: admin, retry: "ping-1", body: TestEventRequest{EventType: TopicTestPing}}
+	require.Equal(t, TopicTestPing, fetch[QueuedEventResponse](t, s, ping, http.StatusAccepted).EventType)
 }
 
 // TestNewAgentsMovedResponseNeverNull checks an empty bulk change is sent as an empty list, not null.

@@ -43,12 +43,13 @@ const (
 
 var errPrivateAddress = errors.New("webhook: endpoint resolves to a non-public address")
 
-// envelope is the JSON body of every webhook request.
+// envelope is the JSON body of every webhook request; test is set only on test sends.
 type envelope struct {
 	ID        uuid.UUID       `json:"id"`
 	Type      string          `json:"type"`
 	CreatedAt time.Time       `json:"created_at"`
 	Data      json.RawMessage `json:"data"`
+	Test      bool            `json:"test,omitempty"`
 }
 
 // sender posts webhook requests through a client that only dials public addresses.
@@ -98,7 +99,7 @@ func (d *Dispatcher) deliver(ctx context.Context, row model.Outbox, lease *time.
 	if err != nil {
 		return fmt.Errorf("webhook: listing endpoints: %w", err)
 	}
-	body, err := encode(row)
+	body, err := encode(row, false)
 	if err != nil {
 		return err
 	}
@@ -115,9 +116,9 @@ func (d *Dispatcher) deliver(ctx context.Context, row model.Outbox, lease *time.
 	return errors.Join(errs...)
 }
 
-// encode builds the JSON body sent for an event row.
-func encode(event model.Outbox) ([]byte, error) {
-	body, err := json.Marshal(envelope{ID: event.ID, Type: event.Topic, CreatedAt: event.CreatedAt.UTC(), Data: event.Payload})
+// encode builds the JSON body sent for an event row, marked as a test when test is set.
+func encode(event model.Outbox, test bool) ([]byte, error) {
+	body, err := json.Marshal(envelope{ID: event.ID, Type: event.Topic, CreatedAt: event.CreatedAt.UTC(), Data: event.Payload, Test: test})
 	if err != nil {
 		return nil, fmt.Errorf("webhook: encoding event: %w", err)
 	}

@@ -7,11 +7,13 @@ package credential
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 )
@@ -46,7 +48,7 @@ func (h handler) createWebhook(c *gin.Context) {
 
 // listEventTypes lists the event names an endpoint can subscribe to.
 // @Summary List webhook event types
-// @Description Lists every event name a webhook endpoint can subscribe to; "*" means all events. Any member of the organization may call it.
+// @Description Lists every event name a webhook endpoint can subscribe to; "*" means all events. testable lists the events a test send can send a sample of. Any member of the organization may call it.
 // @Tags webhooks
 // @Produce json
 // @Param org_id path string true "Organization id"
@@ -57,7 +59,7 @@ func (h handler) createWebhook(c *gin.Context) {
 // @Security SessionAuth
 // @Router /console/v1/organizations/{org_id}/apps/{app_id}/webhooks/event-types [get]
 func (h handler) listEventTypes(c *gin.Context) {
-	c.JSON(http.StatusOK, EventTypesResponse{Items: EventTypes()})
+	c.JSON(http.StatusOK, EventTypesResponse{Items: EventTypes(), Testable: h.samples.Testable()})
 }
 
 // listWebhooks lists the app's webhook endpoints.
@@ -192,20 +194,23 @@ func (h handler) deleteWebhook(c *gin.Context) {
 	h.moveWebhook(c, h.svc.DeleteWebhook)
 }
 
-// testWebhook queues a test.ping event for a webhook endpoint.
+// testWebhook queues a test.ping, or a sample of one event type the endpoint subscribes to, for a webhook endpoint.
 // @Summary Send a test event
-// @Description Queues one test.ping event for this endpoint, active or disabled, signed like every other event. It is sent once and its outcome shows up in the endpoint's deliveries. Needs the operator role. Retry safely with the same Idempotency-Key; a new key queues another ping.
+// @Description Queues one test event for this endpoint, active or disabled, signed like every other event: test.ping by default, or, with event_type, a realistic sample of that event built the same way as the real one, with made-up ids and amounts. A sample can be sent for any event the endpoint subscribes to that is in testable of the event types list. Every test send carries "test": true in the body next to type, so a receiver can tell it from a real event. It is sent once and its outcome shows up in the endpoint's deliveries. Needs the operator role. Retry safely with the same Idempotency-Key; a new key queues another test.
 // @Tags webhooks
+// @Accept json
 // @Produce json
 // @Param org_id path string true "Organization id"
 // @Param app_id path string true "App id"
 // @Param webhook_id path string true "Webhook endpoint id"
 // @Param Idempotency-Key header string true "Unique key for safe retries"
+// @Param request body TestEventRequest false "The event type to send a sample of; test.ping when left out"
 // @Success 202 {object} QueuedEventResponse
 // @Failure 400 {object} httperror.Response
 // @Failure 401 {object} httperror.Response
 // @Failure 403 {object} httperror.Response
 // @Failure 404 {object} httperror.Response
+// @Failure 422 {object} httperror.Response "event_type is not testable or the endpoint does not subscribe to it"
 // @Security SessionAuth
 // @Router /console/v1/organizations/{org_id}/apps/{app_id}/webhooks/{webhook_id}/test [post]
 func (h handler) testWebhook(c *gin.Context) {
@@ -213,7 +218,27 @@ func (h handler) testWebhook(c *gin.Context) {
 	if !ok {
 		return
 	}
-	row, err := h.svc.TestWebhook(c.Request.Context(), by, id, c.GetHeader(middleware.IdempotencyKeyHeader))
+	var req TestEventRequest
+	if !h.body(c, &req, true) {
+		return
+	}
+	key := c.GetHeader(middleware.IdempotencyKeyHeader)
+	if req.EventType == "" || req.EventType == TopicTestPing {
+		row, err := h.svc.TestWebhook(c.Request.Context(), by, id, key)
+		sendQueued(h, c, row, err)
+		return
+	}
+	if !slices.Contains(h.samples.Testable(), req.EventType) {
+		h.d.Fail(c, invalid("event_type", "must be test.ping or an event type listed as testable"))
+		return
+	}
+	app, _ := authn.App(c)
+	data, err := h.samples.Sample(c.Request.Context(), app, req.EventType)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	row, err := h.svc.TestEvent(c.Request.Context(), by, id, key, req.EventType, data)
 	sendQueued(h, c, row, err)
 }
 
@@ -333,7 +358,7 @@ func (h handler) keyListWebhooks(c *gin.Context) {
 
 // keyListEventTypes answers GET /v1/webhooks/event-types for an API key with the same rules as the console route.
 // @Summary List webhook event types
-// @Description Lists every event name a webhook endpoint can subscribe to; "*" means all events. With an API key it needs a secret key with the webhooks:read scope.
+// @Description Lists every event name a webhook endpoint can subscribe to; "*" means all events. testable lists the events a test send can send a sample of. With an API key it needs a secret key with the webhooks:read scope.
 // @Tags webhooks
 // @Produce json
 // @Success 200 {object} EventTypesResponse
@@ -455,16 +480,19 @@ func (h handler) keyDeleteWebhook(c *gin.Context) {
 
 // keyTestWebhook answers POST /v1/webhooks/{webhook_id}/test for an API key with the same rules as the console route.
 // @Summary Send a test event
-// @Description Queues one test.ping event for this endpoint, active or disabled, signed like every other event. It is sent once and its outcome shows up in the endpoint's deliveries. Retry safely with the same Idempotency-Key; a new key queues another ping. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay returns the first response.
+// @Description Queues one test event for this endpoint, active or disabled, signed like every other event: test.ping by default, or, with event_type, a realistic sample of an event the endpoint subscribes to (see testable in the event types list). Every test send carries "test": true in the body. It is sent once and its outcome shows up in the endpoint's deliveries. Retry safely with the same Idempotency-Key; a new key queues another test. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags webhooks
+// @Accept json
 // @Produce json
 // @Param webhook_id path string true "Webhook endpoint id"
 // @Param Idempotency-Key header string true "Unique key for safe retries"
+// @Param request body TestEventRequest false "The event type to send a sample of; test.ping when left out"
 // @Success 202 {object} QueuedEventResponse
 // @Failure 400 {object} httperror.Response
 // @Failure 401 {object} httperror.Response "Missing or invalid API key"
 // @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the webhooks:write scope"
 // @Failure 404 {object} httperror.Response
+// @Failure 422 {object} httperror.Response "event_type is not testable or the endpoint does not subscribe to it"
 // @Security APIKeyAuth
 // @Router /v1/webhooks/{webhook_id}/test [post]
 func (h handler) keyTestWebhook(c *gin.Context) {

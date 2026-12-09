@@ -40,6 +40,7 @@ type handler struct {
 	svc     *Service
 	guards  *authn.Guards
 	routing *upstream.Client
+	samples SampleSource
 }
 
 // caller reads the signed-in console user and the app in the URL, and answers the request itself when either is missing.

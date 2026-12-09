@@ -1049,6 +1049,10 @@ definitions:
         items:
           type: string
         type: array
+      testable:
+        items:
+          type: string
+        type: array
     type: object
   credential.QueuedEventResponse:
     properties:
@@ -1073,6 +1077,13 @@ definitions:
     properties:
       expire_old_in:
         example: 24h
+        type: string
+    type: object
+  credential.TestEventRequest:
+    properties:
+      event_type:
+        example: deposit.credited
+        maxLength: 64
         type: string
     type: object
   credential.UpdateAgentRequest:
@@ -1290,6 +1301,8 @@ definitions:
         type: string
       erased_at:
         type: string
+      figures:
+        $ref: '#/definitions/customer.FiguresView'
       first_seen_at:
         type: string
       frozen_at:
@@ -1310,6 +1323,18 @@ definitions:
         items:
           $ref: '#/definitions/customer.WalletView'
         type: array
+    type: object
+  customer.FiguresView:
+    properties:
+      allocated:
+        example: "250000000"
+        type: string
+      venue:
+        example: "248500000"
+        type: string
+      volume_30d:
+        example: "1250000000"
+        type: string
     type: object
   customer.FreezeRequest:
     properties:
@@ -1831,6 +1856,24 @@ definitions:
       items:
         items:
           $ref: '#/definitions/walletapi.RewardView'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-walletapi_TreasuryActivityView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/walletapi.TreasuryActivityView'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-walletapi_UnattributedView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/walletapi.UnattributedView'
         type: array
       next:
         type: string
@@ -3883,6 +3926,24 @@ definitions:
       decision:
         type: string
     type: object
+  walletapi.DepositAddressView:
+    properties:
+      address:
+        type: string
+      chain_id:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+    type: object
+  walletapi.DepositAddressesView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/walletapi.DepositAddressView'
+        type: array
+    type: object
   walletapi.DestinationView:
     properties:
       active_from:
@@ -4012,12 +4073,69 @@ definitions:
       updated_at:
         type: string
     type: object
+  walletapi.TreasuryActivityView:
+    properties:
+      customer_id:
+        type: string
+      effective_at:
+        type: string
+      fee_revenue:
+        type: string
+      held_for_payouts:
+        type: string
+      id:
+        type: string
+      kind:
+        type: string
+      movement_id:
+        type: string
+      payout_id:
+        type: string
+      treasury:
+        type: string
+      type:
+        enum:
+        - deposit
+        - allocation
+        - deallocation
+        - payout
+        - fee
+        - other
+        type: string
+      unit:
+        type: string
+    type: object
   walletapi.TreasuryView:
     properties:
       balances:
         items:
           $ref: '#/definitions/walletapi.BalanceView'
         type: array
+    type: object
+  walletapi.UnattributedView:
+    properties:
+      amount:
+        type: string
+      asset_id:
+        type: integer
+      chain_id:
+        type: string
+      confirmed_at:
+        type: string
+      from_address:
+        type: string
+      id:
+        type: string
+      seen_at:
+        type: string
+      status:
+        type: string
+      to_address:
+        type: string
+      token_address:
+        type: string
+      tx_hash:
+        type: string
     type: object
   walletapi.VenueActivity:
     properties:
@@ -4085,6 +4203,27 @@ definitions:
       reference:
         maxLength: 200
         type: string
+    type: object
+  walletapi.payoutRequest:
+    properties:
+      amount:
+        example: "25000000"
+        maxLength: 40
+        type: string
+      asset_id:
+        minimum: 1
+        type: integer
+      destination_id:
+        type: string
+      source:
+        enum:
+        - treasury
+        - fee_revenue
+        type: string
+    required:
+    - amount
+    - destination_id
+    - source
     type: object
   walletapi.rejectRequest:
     properties:
@@ -9341,7 +9480,10 @@ paths:
       - copy trading
   /console/v1/organizations/{org_id}/apps/{app_id}/customers:
     get:
-      description: Pages through the app's customers, newest first, for console users.
+      description: 'Pages through the app''s customers, newest first, for console
+        users. Each carries figures from the wallet service: what the business allocated,
+        what sits in their venue accounts and their 30-day volume, in USDC base units;
+        figures is left out when the wallet cannot answer.'
       parameters:
       - description: Organization id
         in: path
@@ -9415,7 +9557,8 @@ paths:
       - console customers
   /console/v1/organizations/{org_id}/apps/{app_id}/customers/{customer_id}:
     get:
-      description: Returns one customer of the app for console users.
+      description: Returns one customer of the app for console users, with figures
+        from the wallet service as in the list.
       parameters:
       - description: Organization id
         in: path
@@ -10906,6 +11049,94 @@ paths:
       security:
       - SessionAuth: []
       summary: List payouts
+      tags:
+      - wallet
+    post:
+      consumes:
+      - application/json
+      description: 'Pays the app out of its treasury or fee revenue to one of its
+        active payout destinations, through the same wallet path as POST /v1/payouts:
+        the destination must have passed its 24-hour wait, the amount and fee are
+        held at once, the app''s payout approval rule may hold it for its people''s
+        approval (the requester cannot approve their own), and a payout from the reserve
+        waits for the signers. Without asset_id a payout to a USDC destination is
+        made in USDC on its chain. Its status shows in the payouts list. Needs the
+        admin role, a recent second factor and an Idempotency-Key; the same key returns
+        the same payout. Answers 503 not_configured while the platform wallets are
+        not set up, and 503 wallet_not_configured when this service has no WALLET_URL.'
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      - description: Replay key, at most 255 bytes
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: The payout
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/walletapi.payoutRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/walletapi.PayoutView'
+        "400":
+          description: Invalid body or missing Idempotency-Key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "402":
+          description: Treasury or fee revenue too small
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not an admin, or a recent second factor check is required
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app or destination
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state, or the Idempotency-Key was
+            used for another body
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "422":
+          description: The destination is not usable yet or the amount is not allowed
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "502":
+          description: The wallet failed
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "503":
+          description: The platform wallets or the wallet service are not set up
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: Request a payout
       tags:
       - wallet
   /console/v1/organizations/{org_id}/apps/{app_id}/payouts/{payout_id}/approve:
@@ -13001,6 +13232,206 @@ paths:
       summary: Get treasury balances
       tags:
       - wallet
+  /console/v1/organizations/{org_id}/apps/{app_id}/treasury/activity:
+    get:
+      description: 'Lists, from the wallet service, the ledger transactions that changed
+        the app''s treasury, fee revenue or held-for-payout balances, newest first:
+        deposits, allocations, deallocations, payouts, fees and other changes such
+        as referral rewards and reversals. Each row gives what it added to each balance,
+        negative when it took from it, in base units of unit. Read-only; any member
+        may read. Answers 503 wallet_not_configured when this service has no WALLET_URL,
+        and 502 upstream_error when the wallet fails.'
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      - description: Only this kind of activity
+        enum:
+        - deposit
+        - allocation
+        - deallocation
+        - payout
+        - fee
+        - other
+        in: query
+        name: type
+        type: string
+      - description: Only activity at or after this time, RFC 3339
+        in: query
+        name: from
+        type: string
+      - description: Only activity before this time, RFC 3339
+        in: query
+        name: to
+        type: string
+      - description: Page size, 1 to 200, default 50
+        in: query
+        name: limit
+        type: integer
+      - description: 'Cursor: the next value of the previous page'
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-walletapi_TreasuryActivityView'
+        "400":
+          description: Invalid type, time or paging value
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "502":
+          description: The wallet failed
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "503":
+          description: The wallet is not configured
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: List treasury activity
+      tags:
+      - wallet
+  /console/v1/organizations/{org_id}/apps/{app_id}/treasury/deposit-addresses:
+    get:
+      description: Lists, from the wallet service, the app's USDC deposit addresses,
+        one per chain (Base and Solana). Only USDC is credited automatically; anything
+        else sent to them is held as unattributed. Read-only; any member may read.
+        Answers 503 wallet_not_configured when this service has no WALLET_URL, and
+        502 upstream_error when the wallet fails.
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/walletapi.DepositAddressesView'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "502":
+          description: The wallet failed
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "503":
+          description: The wallet is not configured
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: List deposit addresses
+      tags:
+      - wallet
+    post:
+      description: Asks the wallet service to make the app's USDC deposit address
+        on every offered chain that has none yet, and returns them all; an existing
+        address is returned as it is, so repeating it is safe. Needs the admin role,
+        a recent second factor and an Idempotency-Key. Answers 503 not_configured
+        while UltraFinance's platform wallets are not set up, and 503 wallet_not_configured
+        when this service has no WALLET_URL.
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      - description: Replay key, at most 255 bytes
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/walletapi.DepositAddressesView'
+        "400":
+          description: Missing Idempotency-Key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not an admin, or a recent second factor check is required
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: The Idempotency-Key is still running
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "502":
+          description: The wallet failed
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "503":
+          description: The platform wallets or the wallet service are not set up
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: Create deposit addresses
+      tags:
+      - wallet
   /console/v1/organizations/{org_id}/apps/{app_id}/treasury/networks:
     get:
       description: Returns, from the wallet service, what the app's customer wallets,
@@ -13050,6 +13481,69 @@ paths:
       security:
       - SessionAuth: []
       summary: Get holdings per network
+      tags:
+      - wallet
+  /console/v1/organizations/{org_id}/apps/{app_id}/treasury/unattributed:
+    get:
+      description: 'Lists, from the wallet service, the transfers that reached one
+        of the app''s addresses but were not credited, newest first: anything other
+        than USDC, or a deposit the wallet could not match. UltraFinance staff claim
+        or return them. Read-only; any member may read. Answers 503 wallet_not_configured
+        when this service has no WALLET_URL, and 502 upstream_error when the wallet
+        fails.'
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      - description: Page size, 1 to 200, default 50
+        in: query
+        name: limit
+        type: integer
+      - description: 'Cursor: the next value of the previous page'
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-walletapi_UnattributedView'
+        "400":
+          description: Invalid paging value
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid session
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "502":
+          description: The wallet failed
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "503":
+          description: The wallet is not configured
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: List unattributed deposits
       tags:
       - wallet
   /console/v1/organizations/{org_id}/apps/{app_id}/usage:
@@ -13609,10 +14103,17 @@ paths:
       - webhooks
   /console/v1/organizations/{org_id}/apps/{app_id}/webhooks/{webhook_id}/test:
     post:
-      description: Queues one test.ping event for this endpoint, active or disabled,
-        signed like every other event. It is sent once and its outcome shows up in
-        the endpoint's deliveries. Needs the operator role. Retry safely with the
-        same Idempotency-Key; a new key queues another ping.
+      consumes:
+      - application/json
+      description: 'Queues one test event for this endpoint, active or disabled, signed
+        like every other event: test.ping by default, or, with event_type, a realistic
+        sample of that event built the same way as the real one, with made-up ids
+        and amounts. A sample can be sent for any event the endpoint subscribes to
+        that is in testable of the event types list. Every test send carries "test":
+        true in the body next to type, so a receiver can tell it from a real event.
+        It is sent once and its outcome shows up in the endpoint''s deliveries. Needs
+        the operator role. Retry safely with the same Idempotency-Key; a new key queues
+        another test.'
       parameters:
       - description: Organization id
         in: path
@@ -13634,6 +14135,11 @@ paths:
         name: Idempotency-Key
         required: true
         type: string
+      - description: The event type to send a sample of; test.ping when left out
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/credential.TestEventRequest'
       produces:
       - application/json
       responses:
@@ -13657,6 +14163,11 @@ paths:
           description: Not Found
           schema:
             $ref: '#/definitions/httperror.Response'
+        "422":
+          description: event_type is not testable or the endpoint does not subscribe
+            to it
+          schema:
+            $ref: '#/definitions/httperror.Response'
       security:
       - SessionAuth: []
       summary: Send a test event
@@ -13665,7 +14176,8 @@ paths:
   /console/v1/organizations/{org_id}/apps/{app_id}/webhooks/event-types:
     get:
       description: Lists every event name a webhook endpoint can subscribe to; "*"
-        means all events. Any member of the organization may call it.
+        means all events. testable lists the events a test send can send a sample
+        of. Any member of the organization may call it.
       parameters:
       - description: Organization id
         in: path
@@ -20317,12 +20829,17 @@ paths:
       - webhooks
   /v1/webhooks/{webhook_id}/test:
     post:
-      description: Queues one test.ping event for this endpoint, active or disabled,
-        signed like every other event. It is sent once and its outcome shows up in
-        the endpoint's deliveries. Retry safely with the same Idempotency-Key; a new
-        key queues another ping. With an API key it needs a live secret server key
-        (agent, publishable and test keys are refused) with the webhooks:write scope,
-        and an Idempotency-Key; a replay returns the first response.
+      consumes:
+      - application/json
+      description: 'Queues one test event for this endpoint, active or disabled, signed
+        like every other event: test.ping by default, or, with event_type, a realistic
+        sample of an event the endpoint subscribes to (see testable in the event types
+        list). Every test send carries "test": true in the body. It is sent once and
+        its outcome shows up in the endpoint''s deliveries. Retry safely with the
+        same Idempotency-Key; a new key queues another test. With an API key it needs
+        a live secret server key (agent, publishable and test keys are refused) with
+        the webhooks:write scope, and an Idempotency-Key; a replay returns the first
+        response.'
       parameters:
       - description: Webhook endpoint id
         in: path
@@ -20334,6 +20851,11 @@ paths:
         name: Idempotency-Key
         required: true
         type: string
+      - description: The event type to send a sample of; test.ping when left out
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/credential.TestEventRequest'
       produces:
       - application/json
       responses:
@@ -20358,6 +20880,11 @@ paths:
           description: Not Found
           schema:
             $ref: '#/definitions/httperror.Response'
+        "422":
+          description: event_type is not testable or the endpoint does not subscribe
+            to it
+          schema:
+            $ref: '#/definitions/httperror.Response'
       security:
       - APIKeyAuth: []
       summary: Send a test event
@@ -20366,8 +20893,8 @@ paths:
   /v1/webhooks/event-types:
     get:
       description: Lists every event name a webhook endpoint can subscribe to; "*"
-        means all events. With an API key it needs a secret key with the webhooks:read
-        scope.
+        means all events. testable lists the events a test send can send a sample
+        of. With an API key it needs a secret key with the webhooks:read scope.
       produces:
       - application/json
       responses:

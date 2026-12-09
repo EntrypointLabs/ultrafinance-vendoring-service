@@ -7610,7 +7610,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Pages through the app's customers, newest first, for console users.",
+                "description": "Pages through the app's customers, newest first, for console users. Each carries figures from the wallet service: what the business allocated, what sits in their venue accounts and their 30-day volume, in USDC base units; figures is left out when the wallet cannot answer.",
                 "produces": [
                     "application/json"
                 ],
@@ -7721,7 +7721,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Returns one customer of the app for console users.",
+                "description": "Returns one customer of the app for console users, with figures from the wallet service as in the list.",
                 "produces": [
                     "application/json"
                 ],
@@ -9799,6 +9799,124 @@ const docTemplate = `{
                     },
                     "503": {
                         "description": "The wallet is not configured",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Pays the app out of its treasury or fee revenue to one of its active payout destinations, through the same wallet path as POST /v1/payouts: the destination must have passed its 24-hour wait, the amount and fee are held at once, the app's payout approval rule may hold it for its people's approval (the requester cannot approve their own), and a payout from the reserve waits for the signers. Without asset_id a payout to a USDC destination is made in USDC on its chain. Its status shows in the payouts list. Needs the admin role, a recent second factor and an Idempotency-Key; the same key returns the same payout. Answers 503 not_configured while the platform wallets are not set up, and 503 wallet_not_configured when this service has no WALLET_URL.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "wallet"
+                ],
+                "summary": "Request a payout",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Replay key, at most 255 bytes",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The payout",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/walletapi.payoutRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/walletapi.PayoutView"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid body or missing Idempotency-Key",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "402": {
+                        "description": "Treasury or fee revenue too small",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Not an admin, or a recent second factor check is required",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app or destination",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflicts with the current state, or the Idempotency-Key was used for another body",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "The destination is not usable yet or the amount is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet failed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The platform wallets or the wallet service are not set up",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -12807,6 +12925,286 @@ const docTemplate = `{
                 }
             }
         },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/treasury/activity": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Lists, from the wallet service, the ledger transactions that changed the app's treasury, fee revenue or held-for-payout balances, newest first: deposits, allocations, deallocations, payouts, fees and other changes such as referral rewards and reversals. Each row gives what it added to each balance, negative when it took from it, in base units of unit. Read-only; any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "wallet"
+                ],
+                "summary": "List treasury activity",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "deposit",
+                            "allocation",
+                            "deallocation",
+                            "payout",
+                            "fee",
+                            "other"
+                        ],
+                        "type": "string",
+                        "description": "Only this kind of activity",
+                        "name": "type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only activity at or after this time, RFC 3339",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only activity before this time, RFC 3339",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 200, default 50",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Cursor: the next value of the previous page",
+                        "name": "after",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-walletapi_TreasuryActivityView"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid type, time or paging value",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet failed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The wallet is not configured",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/treasury/deposit-addresses": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Lists, from the wallet service, the app's USDC deposit addresses, one per chain (Base and Solana). Only USDC is credited automatically; anything else sent to them is held as unattributed. Read-only; any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "wallet"
+                ],
+                "summary": "List deposit addresses",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/walletapi.DepositAddressesView"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet failed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The wallet is not configured",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Asks the wallet service to make the app's USDC deposit address on every offered chain that has none yet, and returns them all; an existing address is returned as it is, so repeating it is safe. Needs the admin role, a recent second factor and an Idempotency-Key. Answers 503 not_configured while UltraFinance's platform wallets are not set up, and 503 wallet_not_configured when this service has no WALLET_URL.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "wallet"
+                ],
+                "summary": "Create deposit addresses",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Replay key, at most 255 bytes",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/walletapi.DepositAddressesView"
+                        }
+                    },
+                    "400": {
+                        "description": "Missing Idempotency-Key",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Not an admin, or a recent second factor check is required",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "The Idempotency-Key is still running",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet failed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The platform wallets or the wallet service are not set up",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/console/v1/organizations/{org_id}/apps/{app_id}/treasury/networks": {
             "get": {
                 "security": [
@@ -12843,6 +13241,95 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/walletapi.NetworksView"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "The wallet failed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The wallet is not configured",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/treasury/unattributed": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Lists, from the wallet service, the transfers that reached one of the app's addresses but were not credited, newest first: anything other than USDC, or a deposit the wallet could not match. UltraFinance staff claim or return them. Read-only; any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "wallet"
+                ],
+                "summary": "List unattributed deposits",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 200, default 50",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Cursor: the next value of the previous page",
+                        "name": "after",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-walletapi_UnattributedView"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid paging value",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
                         }
                     },
                     "401": {
@@ -13109,7 +13596,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Lists every event name a webhook endpoint can subscribe to; \"*\" means all events. Any member of the organization may call it.",
+                "description": "Lists every event name a webhook endpoint can subscribe to; \"*\" means all events. testable lists the events a test send can send a sample of. Any member of the organization may call it.",
                 "produces": [
                     "application/json"
                 ],
@@ -13757,7 +14244,10 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Queues one test.ping event for this endpoint, active or disabled, signed like every other event. It is sent once and its outcome shows up in the endpoint's deliveries. Needs the operator role. Retry safely with the same Idempotency-Key; a new key queues another ping.",
+                "description": "Queues one test event for this endpoint, active or disabled, signed like every other event: test.ping by default, or, with event_type, a realistic sample of that event built the same way as the real one, with made-up ids and amounts. A sample can be sent for any event the endpoint subscribes to that is in testable of the event types list. Every test send carries \"test\": true in the body next to type, so a receiver can tell it from a real event. It is sent once and its outcome shows up in the endpoint's deliveries. Needs the operator role. Retry safely with the same Idempotency-Key; a new key queues another test.",
+                "consumes": [
+                    "application/json"
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -13793,6 +14283,14 @@ const docTemplate = `{
                         "name": "Idempotency-Key",
                         "in": "header",
                         "required": true
+                    },
+                    {
+                        "description": "The event type to send a sample of; test.ping when left out",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/credential.TestEventRequest"
+                        }
                     }
                 ],
                 "responses": {
@@ -13822,6 +14320,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "event_type is not testable or the endpoint does not subscribe to it",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -22692,7 +23196,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Lists every event name a webhook endpoint can subscribe to; \"*\" means all events. With an API key it needs a secret key with the webhooks:read scope.",
+                "description": "Lists every event name a webhook endpoint can subscribe to; \"*\" means all events. testable lists the events a test send can send a sample of. With an API key it needs a secret key with the webhooks:read scope.",
                 "produces": [
                     "application/json"
                 ],
@@ -23193,7 +23697,10 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Queues one test.ping event for this endpoint, active or disabled, signed like every other event. It is sent once and its outcome shows up in the endpoint's deliveries. Retry safely with the same Idempotency-Key; a new key queues another ping. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay returns the first response.",
+                "description": "Queues one test event for this endpoint, active or disabled, signed like every other event: test.ping by default, or, with event_type, a realistic sample of an event the endpoint subscribes to (see testable in the event types list). Every test send carries \"test\": true in the body. It is sent once and its outcome shows up in the endpoint's deliveries. Retry safely with the same Idempotency-Key; a new key queues another test. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the webhooks:write scope, and an Idempotency-Key; a replay returns the first response.",
+                "consumes": [
+                    "application/json"
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -23215,6 +23722,14 @@ const docTemplate = `{
                         "name": "Idempotency-Key",
                         "in": "header",
                         "required": true
+                    },
+                    {
+                        "description": "The event type to send a sample of; test.ping when left out",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/credential.TestEventRequest"
+                        }
                     }
                 ],
                 "responses": {
@@ -23244,6 +23759,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "event_type is not testable or the endpoint does not subscribe to it",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -24800,6 +25321,12 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "testable": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -24838,6 +25365,16 @@ const docTemplate = `{
                 "expire_old_in": {
                     "type": "string",
                     "example": "24h"
+                }
+            }
+        },
+        "credential.TestEventRequest": {
+            "type": "object",
+            "properties": {
+                "event_type": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "example": "deposit.credited"
                 }
             }
         },
@@ -25149,6 +25686,9 @@ const docTemplate = `{
                 "erased_at": {
                     "type": "string"
                 },
+                "figures": {
+                    "$ref": "#/definitions/customer.FiguresView"
+                },
                 "first_seen_at": {
                     "type": "string"
                 },
@@ -25178,6 +25718,23 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/customer.WalletView"
                     }
+                }
+            }
+        },
+        "customer.FiguresView": {
+            "type": "object",
+            "properties": {
+                "allocated": {
+                    "type": "string",
+                    "example": "250000000"
+                },
+                "venue": {
+                    "type": "string",
+                    "example": "248500000"
+                },
+                "volume_30d": {
+                    "type": "string",
+                    "example": "1250000000"
                 }
             }
         },
@@ -25982,6 +26539,34 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/walletapi.RewardView"
+                    }
+                },
+                "next": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpapi.List-walletapi_TreasuryActivityView": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.TreasuryActivityView"
+                    }
+                },
+                "next": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpapi.List-walletapi_UnattributedView": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.UnattributedView"
                     }
                 },
                 "next": {
@@ -29043,6 +29628,34 @@ const docTemplate = `{
                 }
             }
         },
+        "walletapi.DepositAddressView": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "chain_id": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                }
+            }
+        },
+        "walletapi.DepositAddressesView": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/walletapi.DepositAddressView"
+                    }
+                }
+            }
+        },
         "walletapi.DestinationView": {
             "type": "object",
             "properties": {
@@ -29239,6 +29852,52 @@ const docTemplate = `{
                 }
             }
         },
+        "walletapi.TreasuryActivityView": {
+            "type": "object",
+            "properties": {
+                "customer_id": {
+                    "type": "string"
+                },
+                "effective_at": {
+                    "type": "string"
+                },
+                "fee_revenue": {
+                    "type": "string"
+                },
+                "held_for_payouts": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "movement_id": {
+                    "type": "string"
+                },
+                "payout_id": {
+                    "type": "string"
+                },
+                "treasury": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "deposit",
+                        "allocation",
+                        "deallocation",
+                        "payout",
+                        "fee",
+                        "other"
+                    ]
+                },
+                "unit": {
+                    "type": "string"
+                }
+            }
+        },
         "walletapi.TreasuryView": {
             "type": "object",
             "properties": {
@@ -29247,6 +29906,44 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/walletapi.BalanceView"
                     }
+                }
+            }
+        },
+        "walletapi.UnattributedView": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string"
+                },
+                "asset_id": {
+                    "type": "integer"
+                },
+                "chain_id": {
+                    "type": "string"
+                },
+                "confirmed_at": {
+                    "type": "string"
+                },
+                "from_address": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "seen_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "to_address": {
+                    "type": "string"
+                },
+                "token_address": {
+                    "type": "string"
+                },
+                "tx_hash": {
+                    "type": "string"
                 }
             }
         },
@@ -29342,6 +30039,35 @@ const docTemplate = `{
                 "reference": {
                     "type": "string",
                     "maxLength": 200
+                }
+            }
+        },
+        "walletapi.payoutRequest": {
+            "type": "object",
+            "required": [
+                "amount",
+                "destination_id",
+                "source"
+            ],
+            "properties": {
+                "amount": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "example": "25000000"
+                },
+                "asset_id": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "destination_id": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string",
+                    "enum": [
+                        "treasury",
+                        "fee_revenue"
+                    ]
                 }
             }
         },

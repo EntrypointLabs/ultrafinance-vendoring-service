@@ -80,6 +80,21 @@ type DigestEvent struct {
 	Markets []DigestItem `json:"markets"`
 }
 
+// SampleEvents returns a realistic payload for each market webhook, built the way the real ones are, for console test sends.
+func SampleEvents(appID uuid.UUID) map[string]any {
+	now := time.Now().UTC()
+	leverage, volume, liquidity := decimal.NewFromInt(20), decimal.NewFromInt(18_500_000), decimal.NewFromInt(2_400_000)
+	market := newMarketView(model.Market{
+		ID: uuid.New(), Venue: "hyperliquid", Product: "perps", Symbol: "HYPE-USD", Status: "listed", VenueMaxLeverage: &leverage,
+		Volume24hUSD: &volume, LiquidityUSD: &liquidity, FirstSeenAt: &now, ProviderListedAt: &now, MetricsUpdatedAt: &now,
+	})
+	return map[string]any{
+		credential.EventMarketListed:       ListedEvent{AppID: appID, Reason: ReasonListed, Market: market},
+		credential.EventMarketTrending:     ListedEvent{AppID: appID, Reason: ReasonTrending, Market: market},
+		credential.EventMarketListedDigest: DigestEvent{AppID: appID, Total: 1, Markets: []DigestItem{{Reason: ReasonListed, Market: market}}},
+	}
+}
+
 // lockApp takes, until tx ends, the advisory lock that makes one app's policy work run one at a time across replicas.
 func lockApp(ctx context.Context, tx bun.IDB, appID int) error {
 	return lock.AdvisoryXact(ctx, tx, "vendoring:market-policy:app:"+strconv.Itoa(appID))

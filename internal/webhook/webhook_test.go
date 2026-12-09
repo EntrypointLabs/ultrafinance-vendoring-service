@@ -13,6 +13,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -609,6 +610,46 @@ func TestTestPingAndResendSendOnce(t *testing.T) {
 	require.Equal(t, []string{credential.TopicTestPing, "payout.completed"}, types)
 }
 
+// TestTestEventSendsSampleAsItsType checks a test of one event type reaches only its endpoint, as that type, with the sample as data and marked as a test, while a real event is not marked.
+func TestTestEventSendsSampleAsItsType(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	var bodies []map[string]any
+	var types []string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		types = append(types, r.Header.Get(HeaderEventType))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	hook := f.endpoint(t, srv.URL, "deposit.credited")
+	other := f.endpoint(t, srv.URL, "*")
+	test := f.enqueue(t, credential.TopicTestEvent, "sample-1", credential.TestEvent{EndpointID: hook.ID, EventType: "deposit.credited", Data: json.RawMessage(`{"amount":"250000000"}`)})
+
+	_, err := f.dispatcher(Config{}).RunOnce(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, f.row(t, credential.TopicTestEvent, "sample-1").DoneAt)
+	require.Empty(t, f.deliveries(t, other.ID))
+	attempts := f.deliveries(t, hook.ID)
+	require.Len(t, attempts, 1)
+	require.Equal(t, test.ID, attempts[0].EventID)
+	require.Equal(t, "deposit.credited", attempts[0].EventType)
+	require.Equal(t, []string{"deposit.credited"}, types)
+	require.Equal(t, true, bodies[0]["test"])
+	require.Equal(t, "deposit.credited", bodies[0]["type"])
+	require.Equal(t, map[string]any{"amount": "250000000"}, bodies[0]["data"])
+
+	f.enqueue(t, "deposit.credited", "real-1", map[string]string{"amount": "1"})
+	_, err = f.dispatcher(Config{}).RunOnce(ctx)
+	require.NoError(t, err)
+	require.Len(t, bodies, 3)
+	for _, body := range bodies[1:] {
+		require.NotContains(t, body, "test")
+	}
+}
+
 // TestEventEmails checks each email topic sends the right email to the right people through the kit's in-memory sender, and that running the row again emails nobody twice.
 func TestEventEmails(t *testing.T) {
 	f := newFixture(t)
@@ -762,8 +803,9 @@ func TestEventEmails(t *testing.T) {
 	}
 }
 
-// TestTopicsIncludeConsoleSends checks the dispatcher claims test pings and resends.
+// TestTopicsIncludeConsoleSends checks the dispatcher claims test pings, test events and resends.
 func TestTopicsIncludeConsoleSends(t *testing.T) {
 	require.Contains(t, Topics(), credential.TopicTestPing)
+	require.Contains(t, Topics(), credential.TopicTestEvent)
 	require.Contains(t, Topics(), credential.TopicDeliveryResend)
 }

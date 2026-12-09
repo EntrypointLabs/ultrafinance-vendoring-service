@@ -279,3 +279,21 @@ func toFollowResponse(f model.CopyFollow) followResponse {
 		UpdatedAt:                f.UpdatedAt,
 	}
 }
+
+// SampleEvents returns a realistic payload for each copy trading webhook this service sends, built the way the real ones are, for console test sends.
+func SampleEvents(uuid.UUID) map[string]any {
+	now := time.Now().UTC()
+	amount, leverage, slippage := decimal.NewFromInt(500), decimal.NewFromInt(5), 50
+	started := model.CopyFollow{
+		ID: uuid.New(), CopierCustomerID: uuid.New(), CopyTraderID: uuid.New(), SettingsVersion: 1, Mode: modeFixed,
+		AmountUSD: &amount, MaxLeverage: &leverage, MaxSlippageBps: &slippage, HighWaterMarkUSD: amount,
+		TermsVersion: "2026-12-01", RiskDisclosureAcceptedAt: now, Status: followActive, StartedAt: now, CreatedAt: now, UpdatedAt: now,
+	}
+	stopped := started
+	reason := "copier_stopped"
+	stopped.Status, stopped.StoppedAt, stopped.StopReasonCode = followStopped, &now, &reason
+	return map[string]any{
+		topicFollowStarted: toFollowResponse(started),
+		topicFollowStopped: toFollowResponse(stopped),
+	}
+}

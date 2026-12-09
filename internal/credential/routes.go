@@ -1,6 +1,6 @@
 // Lists every console route for an app's agents, API keys and webhook endpoints, each behind the role it needs, the
 // internal key check, and the webhook and agent routes open to API keys. Key, webhook and agent changes that widen
-// access need a second factor; creates, rotates, test pings and resends need an Idempotency-Key.
+// access need a second factor; creates, rotates, test sends and resends need an Idempotency-Key.
 
 package credential
 
@@ -12,10 +12,10 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
 )
 
-// Register returns the module that adds this package's routes, reading what agents spent today through the routing client.
-func Register(routing *upstream.Client) httpapi.Module {
+// Register returns the module that adds this package's routes, reading what agents spent today through the routing client and sending test events with the payloads samples gives.
+func Register(routing *upstream.Client, samples SampleSource) httpapi.Module {
 	return func(d httpapi.Deps, r httpapi.Routes) {
-		h := handler{d: d, svc: NewService(d.DB.DB, d.Sealer, d.Cfg.Secrets.WebhookSecretGrace), guards: r.Guards, routing: routing}
+		h := handler{d: d, svc: NewService(d.DB.DB, d.Sealer, d.Cfg.Secrets.WebhookSecretGrace), guards: r.Guards, routing: routing, samples: samples}
 		register(h, r)
 	}
 }

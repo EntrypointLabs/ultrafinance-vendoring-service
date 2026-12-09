@@ -62,6 +62,13 @@ type appStatusEvent struct {
 	ChangedAt      time.Time `json:"changed_at"`
 }
 
+// SampleEvents returns a realistic payload for each webhook this package sends, built the way the real ones are, for console test sends.
+func SampleEvents(appID uuid.UUID) map[string]any {
+	return map[string]any{
+		topicStatusChanged: appStatusEvent{AppID: appID, Status: statusSuspended, PreviousStatus: statusLive, Reason: "Paused while we review unusual activity", ChangedAt: time.Now().UTC()},
+	}
+}
+
 // applyAppChange makes one change to a locked app and describes it, or returns nothing when the app is already as wanted.
 type applyAppChange func(ctx context.Context, tx bun.Tx, app model.App, now time.Time) (*appChange, error)
 

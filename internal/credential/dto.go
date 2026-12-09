@@ -229,7 +229,8 @@ type WebhookSecretResponse struct {
 
 // EventTypesResponse lists the event names a webhook endpoint can subscribe to.
 type EventTypesResponse struct {
-	Items []string `json:"items"`
+	Items    []string `json:"items"`
+	Testable []string `json:"testable"`
 }
 
 // DeliveryResponse is one attempt to send an event to a webhook endpoint.
