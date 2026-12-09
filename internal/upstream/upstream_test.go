@@ -86,6 +86,7 @@ func TestErrorMapping(t *testing.T) {
 		http.StatusNotFound:            http.StatusNotFound,
 		http.StatusConflict:            http.StatusConflict,
 		http.StatusUnprocessableEntity: http.StatusUnprocessableEntity,
+		http.StatusLocked:              http.StatusLocked,
 		http.StatusNotImplemented:      http.StatusNotImplemented,
 		http.StatusServiceUnavailable:  http.StatusServiceUnavailable,
 		http.StatusUnauthorized:        http.StatusBadGateway,
@@ -102,6 +103,7 @@ func TestErrorMapping(t *testing.T) {
 		} else {
 			require.Equal(t, "some_code", he.Code)
 			require.Equal(t, "some message", he.Message)
+			require.True(t, he.Public, "a passed reply keeps its message, upstream %d", in)
 		}
 	}
 

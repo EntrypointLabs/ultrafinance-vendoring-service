@@ -31,6 +31,7 @@ var passed = map[int]bool{
 	http.StatusNotFound:            true,
 	http.StatusConflict:            true,
 	http.StatusUnprocessableEntity: true,
+	http.StatusLocked:              true,
 	http.StatusNotImplemented:      true,
 	http.StatusServiceUnavailable:  true,
 }
@@ -153,7 +154,7 @@ func (c *Client) build(ctx context.Context, r Request) (*http.Request, error) {
 	return req, nil
 }
 
-// mapStatus turns a failed upstream reply into the error the caller gets.
+// mapStatus turns a failed upstream reply into the error the caller gets; a passed reply keeps its message at any status, because the service upstream wrote it for the caller.
 func (c *Client) mapStatus(status int, body []byte) *httperror.Error {
 	if !passed[status] && (!c.forward || status < 400) {
 		return c.failed(fmt.Sprintf("answered %d", status))
@@ -169,7 +170,7 @@ func (c *Client) mapStatus(status int, body []byte) *httperror.Error {
 	if msg == "" {
 		msg = http.StatusText(status)
 	}
-	return httperror.New(status, code, msg)
+	return &httperror.Error{Status: status, Code: code, Message: msg, Public: true}
 }
 
 // failed is the 502 reply for an upstream failure, naming what went wrong for the log.

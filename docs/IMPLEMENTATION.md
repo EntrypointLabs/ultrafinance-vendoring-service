@@ -12,8 +12,9 @@ server-side, for the signed-in member's organization and app only.
 - A client built without an address refuses every call with `503` and the code `<service>_not_configured`
   (`wallet_not_configured`, `routing_not_configured`), so the console can tell a missing setting from a
   failure. No route ever answers made-up data.
-- Upstream `400`, `404`, `409` and `422` keep their status, code and message; `501` and `503` keep their
-  status. Everything else, including the upstream's `401`, `403` and `429` (about this service's own token and
+- Upstream `400`, `404`, `409`, `422`, `423`, `501` and `503` keep their status, code and message, a `503`
+  included (for example the wallet's `not_configured` while the platform wallets are not set up), because the
+  service upstream wrote the message for the caller. Everything else, including the upstream's `401`, `403` and `429` (about this service's own token and
   allowance, never the console session), becomes `502 upstream_error`. Replies over 32 MiB are refused.
 - `ForwardKey` derives the `Idempotency-Key` sent upstream as `sha256(caller \n app \n key)`, so a console
   retry is applied once here and once upstream, and two callers' keys never meet upstream.
