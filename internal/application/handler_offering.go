@@ -227,7 +227,7 @@ func (h *handler) listMarkets(c *gin.Context) {
 
 // setMarket lists or unlists one market for the app.
 // @Summary List or unlist a market
-// @Description Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out removes the cap. Needs the admin role. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling UltraFinance set for the app. Sending the same values again changes nothing.
+// @Description Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out keeps the current cap and sending null removes it. Needs the admin role. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling UltraFinance set for the app. Sending the same values again changes nothing.
 // @Tags markets
 // @Accept json
 // @Produce json
@@ -369,7 +369,7 @@ func (h *handler) keyListMarkets(c *gin.Context) {
 
 // keySetMarket answers PUT /v1/markets/{market_id} for an API key with the same rules as the console route.
 // @Summary List or unlist a market
-// @Description Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out removes the cap. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling UltraFinance set for the app. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.
+// @Description Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out keeps the current cap and sending null removes it. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling UltraFinance set for the app. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags markets
 // @Accept json
 // @Produce json

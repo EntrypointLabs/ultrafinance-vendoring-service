@@ -225,10 +225,14 @@ func (s *Service) Me(ctx context.Context, caller authn.ConsoleCaller) (MeView, e
 	if err != nil {
 		return MeView{}, fmt.Errorf("identity: list second factors: %w", err)
 	}
+	mfa, err := newMFAView(s.sealer, factors)
+	if err != nil {
+		return MeView{}, err
+	}
 	out := MeView{
 		User:        newUserView(caller.User),
 		Memberships: make([]MembershipView, 0, len(members)),
-		MFA:         newMFAView(factors),
+		MFA:         mfa,
 		Session:     sessionView(caller.Session, orgs, caller.Session.ID),
 	}
 	for _, m := range members {
@@ -405,20 +409,25 @@ func sessionView(session model.ConsoleSession, orgs map[int]model.Organization, 
 	return newSessionView(session, pinned, current)
 }
 
-// newMFAView summarises a user's live second factor rows.
-func newMFAView(rows []model.ConsoleMFA) MFAView {
+// newMFAView summarises a user's live second factor rows, opening the recovery codes row to count the codes not yet used.
+func newMFAView(sealer secret.Sealer, rows []model.ConsoleMFA) (MFAView, error) {
 	view := MFAView{TOTP: totpNone}
 	for _, row := range rows {
 		switch {
 		case row.Kind == kindRecoveryCodes:
+			var state recoveryState
+			if err := openJSON(sealer, row.SecretEnc, row.KMSKeyRef, &state); err != nil {
+				return MFAView{}, err
+			}
 			view.RecoveryCodes = true
+			view.RecoveryCodesLeft = len(state.Hashes)
 		case row.ConfirmedAt != nil:
 			view.TOTP = totpActive
 		default:
 			view.TOTP = totpPending
 		}
 	}
-	return view
+	return view, nil
 }
 
 // newPasskey builds the row for a freshly verified passkey with a trimmed label or the default one.

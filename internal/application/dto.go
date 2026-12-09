@@ -12,6 +12,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 )
 
@@ -85,10 +86,10 @@ type productRequest struct {
 	Enabled *bool `json:"enabled" binding:"required"`
 }
 
-// marketRequest is the body for listing a market in an app, with the app's own leverage cap if it wants one.
+// marketRequest is the body for listing a market in an app, with the app's own leverage cap: left out keeps the cap, null removes it.
 type marketRequest struct {
-	Enabled     *bool            `json:"enabled" binding:"required"`
-	MaxLeverage *decimal.Decimal `json:"max_leverage" swaggertype:"string"`
+	Enabled     *bool                             `json:"enabled" binding:"required"`
+	MaxLeverage httpapi.Nullable[decimal.Decimal] `json:"max_leverage" swaggertype:"string" extensions:"x-nullable"`
 }
 
 // tierLimitRequest is the body for saving a new version of one tier's limits; absent limits mean no limit and an absent product switch means on.

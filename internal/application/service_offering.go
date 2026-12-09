@@ -128,7 +128,7 @@ func (s *service) setMarketTx(ctx context.Context, tx bun.IDB, app model.App, ac
 	if err := httpapi.RequireOpen(app); err != nil {
 		return model.AppMarket{}, model.Market{}, err
 	}
-	if err := checkLeverage(req.MaxLeverage); err != nil {
+	if err := checkLeverage(req.MaxLeverage.Value); err != nil {
 		return model.AppMarket{}, model.Market{}, err
 	}
 	enabled := *req.Enabled
@@ -146,11 +146,15 @@ func (s *service) setMarketTx(ctx context.Context, tx bun.IDB, app model.App, ac
 	if !missing {
 		row = cur
 	}
-	if !missing && cur.Enabled == enabled && store.SameDecimal(cur.MaxLeverage, req.MaxLeverage) {
+	maxLeverage := req.MaxLeverage.Value
+	if !missing && !req.MaxLeverage.Set {
+		maxLeverage = cur.MaxLeverage
+	}
+	if !missing && cur.Enabled == enabled && store.SameDecimal(cur.MaxLeverage, maxLeverage) {
 		return cur, market, nil
 	}
 	row.Enabled = enabled
-	row.MaxLeverage = req.MaxLeverage
+	row.MaxLeverage = maxLeverage
 	row.UpdatedAt = now
 	if err := s.saveMarket(ctx, tx, row, missing); err != nil {
 		return model.AppMarket{}, market, err
@@ -175,11 +179,11 @@ func NewMarketEnabler(db *bun.DB) MarketEnabler {
 // EnableTx lists the market for the app with the given leverage cap inside tx, audited as actor; a refusal is the same error PUT answers.
 func (e MarketEnabler) EnableTx(ctx context.Context, tx bun.IDB, app model.App, actor audit.Actor, marketID uuid.UUID, maxLeverage *decimal.Decimal) (model.AppMarket, error) {
 	enabled := true
-	row, _, err := e.svc.setMarketTx(ctx, tx, app, actor, marketID, marketRequest{Enabled: &enabled, MaxLeverage: maxLeverage})
+	row, _, err := e.svc.setMarketTx(ctx, tx, app, actor, marketID, marketRequest{Enabled: &enabled, MaxLeverage: httpapi.Nullable[decimal.Decimal]{Set: true, Value: maxLeverage}})
 	return row, err
 }
 
-// marketForApp loads a catalog market and checks the app may list it with the asked leverage.
+// marketForApp loads a catalog market and checks the app may list it with the leverage cap the request sends, if any.
 func (s *service) marketForApp(ctx context.Context, tx bun.IDB, appID int, marketID uuid.UUID, req marketRequest) (model.Market, error) {
 	market, err := s.repo.market(ctx, tx, marketID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -198,13 +202,14 @@ func (s *service) marketForApp(ctx context.Context, tx bun.IDB, appID int, marke
 	if err != nil {
 		return market, err
 	}
-	if req.MaxLeverage == nil {
+	asked := req.MaxLeverage.Value
+	if asked == nil {
 		return market, nil
 	}
-	if market.VenueMaxLeverage != nil && req.MaxLeverage.GreaterThan(*market.VenueMaxLeverage) {
+	if market.VenueMaxLeverage != nil && asked.GreaterThan(*market.VenueMaxLeverage) {
 		return market, httperror.Unprocessable("max_leverage is above what the venue allows on this market (" + market.VenueMaxLeverage.String() + ")")
 	}
-	return market, s.withinCeiling(ctx, tx, appID, market.Product, *req.MaxLeverage)
+	return market, s.withinCeiling(ctx, tx, appID, market.Product, *asked)
 }
 
 // saveMarket writes an app's market row, as a new row when the app did not list the market yet.

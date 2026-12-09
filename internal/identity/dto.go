@@ -133,10 +133,11 @@ type MembershipView struct {
 	Role           string    `json:"role"`
 }
 
-// MFAView says which second factors the user has set up.
+// MFAView says which second factors the user has set up and how many of their recovery codes are still unused.
 type MFAView struct {
-	TOTP          string `json:"totp" enums:"none,pending,active"`
-	RecoveryCodes bool   `json:"recovery_codes"`
+	TOTP              string `json:"totp" enums:"none,pending,active"`
+	RecoveryCodes     bool   `json:"recovery_codes"`
+	RecoveryCodesLeft int    `json:"recovery_codes_left"`
 }
 
 // MeView is the signed-in user, their organizations, their second factors and the session they are using.

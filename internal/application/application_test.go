@@ -663,7 +663,11 @@ func TestOfferingLifecycle(t *testing.T) {
 
 	unlisted := w.must(t, http.StatusOK, http.MethodPut, marketPath, admin, "", off)
 	require.Equal(t, false, unlisted["enabled"])
-	require.Nil(t, unlisted["max_leverage"])
+	require.Equal(t, "15.5", unlisted["max_leverage"])
+	relisted := w.must(t, http.StatusOK, http.MethodPut, marketPath, admin, "", on)
+	require.Equal(t, "15.5", relisted["max_leverage"])
+	uncapped := w.must(t, http.StatusOK, http.MethodPut, marketPath, admin, "", map[string]any{"enabled": false, "max_leverage": nil})
+	require.Nil(t, uncapped["max_leverage"])
 	w.must(t, http.StatusOK, http.MethodPut, product, admin, "", off)
 	decide(t, w.db, w.app.AppID, capabilityPerps, "restricted", nil)
 	refused := w.must(t, http.StatusUnprocessableEntity, http.MethodPut, product, admin, "", on)
@@ -675,7 +679,7 @@ func TestOfferingLifecycle(t *testing.T) {
 	list = w.must(t, http.StatusOK, http.MethodGet, w.appPath+"/capabilities", viewer, "", nil)
 	require.Len(t, items(list), 1)
 	require.Equal(t, []string{
-		actionProductEnabled, actionMarketUpdated, actionMarketUpdated, actionProductDisabled, actionProductEnabled,
+		actionProductEnabled, actionMarketUpdated, actionMarketUpdated, actionMarketUpdated, actionMarketUpdated, actionProductDisabled, actionProductEnabled,
 	}, trail(t, w.db, audit.ScopeApp, w.app.AppID))
 }
 

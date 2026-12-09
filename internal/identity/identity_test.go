@@ -898,7 +898,7 @@ func TestSecondFactors(t *testing.T) {
 	require.NotContains(t, string(row.SecretEnc), codes.Codes[0])
 	var view MeView
 	require.Equal(t, http.StatusOK, w.do(t, "GET /me", me.Token, nil, &view))
-	require.Equal(t, MFAView{TOTP: totpActive, RecoveryCodes: true}, view.MFA)
+	require.Equal(t, MFAView{TOTP: totpActive, RecoveryCodes: true, RecoveryCodesLeft: testConsole().RecoveryCodes}, view.MFA)
 
 	w.clearMFA(t, me.Session.ID)
 	w.clearMFA(t, stranger.Session.ID)
@@ -912,6 +912,8 @@ func TestSecondFactors(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, verify(me.Token, VerifyRequest{Code: next}))
 	require.Equal(t, http.StatusOK, verify(me.Token, VerifyRequest{RecoveryCode: codes.Codes[0]}))
 	require.NotNil(t, w.session(t, me.Session.ID).MFASatisfiedAt)
+	require.Equal(t, http.StatusOK, w.do(t, "GET /me", me.Token, nil, &view))
+	require.Equal(t, testConsole().RecoveryCodes-1, view.MFA.RecoveryCodesLeft)
 	require.Equal(t, http.StatusUnprocessableEntity, verify(me.Token, VerifyRequest{RecoveryCode: codes.Codes[0]}))
 	want := []string{actionTOTPEnrolled, actionTOTPEnrolled, actionTOTPConfirmed, actionRecoveryRegenerated, actionRecoveryRegenerated, actionRecoveryUsed}
 	require.Equal(t, want, w.auditActions(t, org))

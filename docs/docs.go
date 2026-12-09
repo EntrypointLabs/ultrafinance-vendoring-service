@@ -8704,7 +8704,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out removes the cap. Needs the admin role. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling UltraFinance set for the app. Sending the same values again changes nothing.",
+                "description": "Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out keeps the current cap and sending null removes it. Needs the admin role. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling UltraFinance set for the app. Sending the same values again changes nothing.",
                 "consumes": [
                     "application/json"
                 ],
@@ -9120,7 +9120,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "The Overview page in one read. last_24h and previous_24h are the app's settled trades in the last 24 hours and the 24 before: distinct traders, and per product (perps, spot, predictions, other) trades, traders, volume, the business's fees and the venues' fees. days is every UTC day of the last 30, oldest first, empty days included; venues are those 30 days per venue. Trades are Hyperliquid and Phoenix fills as the ledger recorded them and Solana swaps; volume is the USDC traded and is null for perps, whose fills do not record it. Amounts are strings of USDC base units. treasury is the app's balances per unit now. health is the last 24 hours of API requests sent with the app's keys (count, server errors, server error rate and median time taken) and webhook delivery attempts that got no 2xx response. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.",
+                "description": "The Overview page in one read. last_24h and previous_24h are the app's settled trades in the last 24 hours and the 24 before: distinct traders, and per product (perps, spot, predictions, other) trades, traders, volume, the business's fees and the venues' fees. days is every UTC day of the last 30, oldest first, empty days included; venues are those 30 days per venue. Trades are Hyperliquid and Phoenix fills as the ledger recorded them and Solana swaps; volume is the USDC notional traded, recorded per fill, and is null only when none of the group's trades recorded it, such as fills settled before fill notionals were recorded. Amounts are strings of USDC base units. treasury is the app's balances per unit now. health is the last 24 hours of API requests sent with the app's keys (count, server errors, server error rate and median time taken) and webhook delivery attempts that got no 2xx response. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.",
                 "produces": [
                     "application/json"
                 ],
@@ -12360,7 +12360,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "The trading Analytics page for the last 7, 30, 90 or 365 UTC days ending today. current is the range and previous the same number of days just before it, each with distinct traders and, per product (perps, spot, predictions, other), trades, traders, volume, the business's fees and the venues' fees. venues are the range per venue, and days every UTC day of the range, oldest first, empty days included. Trades are Hyperliquid and Phoenix fills as the ledger recorded them and Solana swaps; volume is the USDC traded and is null for perps, whose fills do not record it. Amounts are strings of USDC base units. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.",
+                "description": "The trading Analytics page for the last 7, 30, 90 or 365 UTC days ending today. current is the range and previous the same number of days just before it, each with distinct traders and, per product (perps, spot, predictions, other), trades, traders, volume, the business's fees and the venues' fees. venues are the range per venue, and days every UTC day of the range, oldest first, empty days included. Trades are Hyperliquid and Phoenix fills as the ledger recorded them and Solana swaps; volume is the USDC notional traded, recorded per fill, and is null only when none of the group's trades recorded it, such as fills settled before fill notionals were recorded. Amounts are strings of USDC base units. Any member may read. Answers 503 wallet_not_configured when this service has no WALLET_URL, and 502 upstream_error when the wallet fails.",
                 "produces": [
                     "application/json"
                 ],
@@ -20997,7 +20997,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out removes the cap. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling UltraFinance set for the app. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.",
+                "description": "Sets whether the app lists a market and the app's own leverage cap for it; leaving max_leverage out keeps the current cap and sending null removes it. The market must exist and not be delisted to be enabled, the app must have the market's product set up, and max_leverage may not be above the venue's maximum or the ceiling UltraFinance set for the app. Sending the same values again changes nothing. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -24182,7 +24182,8 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "max_leverage": {
-                    "type": "string"
+                    "type": "string",
+                    "x-nullable": true
                 }
             }
         },
@@ -26740,6 +26741,9 @@ const docTemplate = `{
             "properties": {
                 "recovery_codes": {
                     "type": "boolean"
+                },
+                "recovery_codes_left": {
+                    "type": "integer"
                 },
                 "totp": {
                     "type": "string",

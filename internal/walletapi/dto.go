@@ -191,7 +191,7 @@ type walletDecisionRequest struct {
 	Reason    string    `json:"reason,omitempty"`
 }
 
-// ActivityFigures are the settled trades of one group: how many, by how many customers, the USDC traded (null when the group holds fills, which do not record it), the business's fees and the venue's fees, in USDC base units.
+// ActivityFigures are the settled trades of one group: how many, by how many customers, the USDC notional traded (null only when none of its trades recorded one), the business's fees and the venue's fees, in USDC base units.
 type ActivityFigures struct {
 	Trades    int     `json:"trades"`
 	Traders   int     `json:"traders"`
