@@ -9,19 +9,27 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 )
 
 // CreateRequest is what a business sends to register one of its customers.
 type CreateRequest struct {
-	Ref  string `json:"ref" binding:"required,max=255"`
-	Tier *int16 `json:"tier" binding:"omitempty,min=0,max=9"`
+	Ref     string  `json:"ref" binding:"required,max=255"`
+	Tier    *int16  `json:"tier" binding:"omitempty,min=0,max=9"`
+	Country *string `json:"country" example:"US"`
 }
 
-// UpdateRequest changes a customer's tier and may say why; the console must give the reason.
+// UpdateRequest changes a customer's tier, country or both and may say why; the console must give the reason. A field left out stays as it is and a null country clears it.
 type UpdateRequest struct {
-	Tier   *int16 `json:"tier" binding:"required,min=0,max=9"`
-	Reason string `json:"reason" binding:"max=500"`
+	Tier    *int16                   `json:"tier" binding:"omitempty,min=0,max=9"`
+	Country httpapi.Nullable[string] `json:"country" swaggertype:"string" example:"US"`
+	Reason  string                   `json:"reason" binding:"max=500"`
+}
+
+// CountryRequest sets the country a customer is in, or clears it with null.
+type CountryRequest struct {
+	Country *string `json:"country" example:"US"`
 }
 
 // FreezeRequest says why a customer is being frozen.
@@ -48,6 +56,7 @@ type CustomerView struct {
 	Status           string        `json:"status"`
 	RiskState        string        `json:"risk_state"`
 	Tier             int16         `json:"tier"`
+	Country          *string       `json:"country" example:"US"`
 	FirstSeenAt      time.Time     `json:"first_seen_at"`
 	FrozenAt         *time.Time    `json:"frozen_at"`
 	FrozenReasonCode *string       `json:"frozen_reason_code"`
@@ -71,6 +80,7 @@ func toView(c model.Customer) CustomerView {
 		Status:           c.Status,
 		RiskState:        c.RiskState,
 		Tier:             c.Tier,
+		Country:          c.Country,
 		FirstSeenAt:      c.FirstSeenAt,
 		FrozenAt:         c.FrozenAt,
 		FrozenReasonCode: c.FrozenReasonCode,

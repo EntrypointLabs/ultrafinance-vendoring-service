@@ -13,7 +13,7 @@ import (
 
 // apiCreate registers a customer for the calling app, or returns the open customer that already has the reference.
 // @Summary Create a customer
-// @Description Registers one of the business's customers under its own reference. Only a keyed fingerprint of ref is stored and ref is never returned. If an open customer with this ref exists it is returned with 200 instead of creating a second one. Needs a secret key with the customers:write scope.
+// @Description Registers one of the business's customers under its own reference. Only a keyed fingerprint of ref is stored and ref is never returned. If an open customer with this ref exists it is returned unchanged with 200 instead of creating a second one. country is an optional two-letter ISO code (stored in upper case); a country the app's trading policy blocks from everything answers 403 region_blocked. Needs a secret key with the customers:write scope.
 // @Tags customers
 // @Accept json
 // @Produce json
@@ -24,7 +24,7 @@ import (
 // @Success 201 {object} CustomerView "Created"
 // @Failure 400 {object} httperror.Response "Invalid input"
 // @Failure 401 {object} httperror.Response "Missing or invalid credentials"
-// @Failure 403 {object} httperror.Response "Caller may not do this, or the key is a test key (test_key_read_only)"
+// @Failure 403 {object} httperror.Response "Caller may not do this, the key is a test key (test_key_read_only), or the country is blocked (region_blocked)"
 // @Failure 404 {object} httperror.Response "Not found, or it belongs to another app"
 // @Failure 409 {object} httperror.Response "Clashes with the current state"
 // @Failure 422 {object} httperror.Response "Idempotency-Key reused with a different request"
@@ -78,9 +78,9 @@ func (h handler) apiGet(c *gin.Context) {
 	h.get(c, true)
 }
 
-// apiUpdate changes the tier of one of the calling app's customers.
+// apiUpdate changes the tier, the country or both of one of the calling app's customers.
 // @Summary Update a customer
-// @Description Changes the tier; an optional reason is kept in the audit trail. Sending the current tier changes nothing. A closed customer cannot be changed. Needs a secret key with the customers:write scope.
+// @Description Changes the tier, the country or both; send at least one. An optional reason is kept in the audit trail. country is a two-letter ISO code (stored in upper case) and null clears it; a country the app's trading policy blocks from everything answers 403 region_blocked. Sending the current values changes nothing. A closed customer cannot be changed. Needs a secret key with the customers:write scope.
 // @Tags customers
 // @Accept json
 // @Produce json
@@ -91,7 +91,7 @@ func (h handler) apiGet(c *gin.Context) {
 // @Success 200 {object} CustomerView
 // @Failure 400 {object} httperror.Response "Invalid input"
 // @Failure 401 {object} httperror.Response "Missing or invalid credentials"
-// @Failure 403 {object} httperror.Response "Caller may not do this, or the key is a test key (test_key_read_only)"
+// @Failure 403 {object} httperror.Response "Caller may not do this, the key is a test key (test_key_read_only), or the country is blocked (region_blocked)"
 // @Failure 404 {object} httperror.Response "Not found, or it belongs to another app"
 // @Failure 409 {object} httperror.Response "Clashes with the current state"
 // @Failure 422 {object} httperror.Response "Idempotency-Key reused with a different request"

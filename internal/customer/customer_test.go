@@ -457,6 +457,61 @@ func TestCustomerLifecycleByAPIKey(t *testing.T) {
 	require.NotContains(t, e.recorded(t, tn), ref)
 }
 
+// TestCustomerCountry sets, changes and clears a customer's country on create, update and the country route, checks a blocked country is refused everywhere and that erasing clears it.
+func TestCustomerCountry(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tn := e.newTenant(t)
+	code := func(status int, method, path, token string, body any) any {
+		return e.want(t, status, method, path, token, body)["error"].(map[string]any)["code"]
+	}
+	policy := model.AppTradingPolicy{AppID: tn.app.AppID, Version: 1, BlockedCountries: []string{"IR"}, BlockedPerpsCountries: []string{"US"}, ChangedByActor: "system", CreatedAt: store.Now()}
+	_, err := e.db.NewInsert().Model(&policy).Exec(context.Background())
+	require.NoError(t, err)
+
+	plain := e.want(t, http.StatusCreated, http.MethodPost, "/v1/customers", tn.key, map[string]any{"ref": "no-country"})
+	require.Contains(t, plain, "country")
+	require.Nil(t, plain["country"])
+	made := e.want(t, http.StatusCreated, http.MethodPost, "/v1/customers", tn.key, map[string]any{"ref": "with-country", "country": "us"})
+	require.Equal(t, "US", made["country"], "a country blocked from perps alone may still be a customer")
+	id := fmt.Sprint(made["id"])
+	base := "/v1/customers/" + id
+	require.Equal(t, "US", e.want(t, http.StatusOK, http.MethodGet, base, tn.key, nil)["country"])
+	require.Equal(t, "US", e.want(t, http.StatusOK, http.MethodPost, "/v1/customers", tn.key, map[string]any{"ref": "with-country", "country": "GB"})["country"], "an existing customer is returned unchanged")
+	for _, bad := range []string{"USA", "U", "1A", ""} {
+		e.want(t, http.StatusBadRequest, http.MethodPost, "/v1/customers", tn.key, map[string]any{"ref": "bad", "country": bad})
+		e.want(t, http.StatusBadRequest, http.MethodPatch, base, tn.key, map[string]any{"country": bad})
+	}
+	require.Equal(t, CodeRegionBlocked, code(http.StatusForbidden, http.MethodPost, "/v1/customers", tn.key, map[string]any{"ref": "blocked", "country": "ir"}))
+	require.Equal(t, CodeRegionBlocked, code(http.StatusForbidden, http.MethodPatch, base, tn.key, map[string]any{"country": "IR"}))
+	require.Equal(t, CodeRegionBlocked, code(http.StatusForbidden, http.MethodPut, base+"/country", tn.key, map[string]any{"country": "IR"}))
+	require.Equal(t, 2, e.count(t, (*model.Customer)(nil), "app_id = ?", tn.app.AppID))
+
+	for range 2 {
+		patched := e.want(t, http.StatusOK, http.MethodPatch, base, tn.key, map[string]any{"country": "gb", "tier": 3})
+		require.Equal(t, []any{"GB", 3.0}, []any{patched["country"], patched["tier"]})
+	}
+	require.Equal(t, "GB", e.want(t, http.StatusOK, http.MethodPatch, base, tn.key, map[string]any{"tier": 4})["country"], "a country left out stays")
+	require.Nil(t, e.want(t, http.StatusOK, http.MethodPatch, base, tn.key, map[string]any{"country": nil})["country"])
+
+	operator, viewer := e.member(t, tn, authn.RoleOperator), e.member(t, tn, authn.RoleViewer)
+	console := tn.console + "/customers/" + id + "/country"
+	e.want(t, http.StatusForbidden, http.MethodPut, console, viewer, map[string]any{"country": "NG"})
+	status, _, _ := e.do(t, http.MethodPut, console, operator, "", map[string]any{"country": "NG"})
+	require.Equal(t, http.StatusBadRequest, status, "the console route needs an Idempotency-Key")
+	require.Equal(t, CodeRegionBlocked, code(http.StatusForbidden, http.MethodPut, console, operator, map[string]any{"country": "IR"}))
+	for range 2 {
+		require.Equal(t, "NG", e.want(t, http.StatusOK, http.MethodPut, console, operator, map[string]any{"country": "ng"})["country"])
+	}
+	require.Equal(t, "NG", e.want(t, http.StatusOK, http.MethodGet, tn.console+"/customers/"+id, viewer, nil)["country"])
+	require.Equal(t, "ZA", e.want(t, http.StatusOK, http.MethodPut, base+"/country", tn.key, map[string]any{"country": "ZA"})["country"])
+	updates := slices.DeleteFunc(e.auditActions(t, tn), func(action string) bool { return action != actionUpdated })
+	require.Len(t, updates, 5, "a repeated change writes no second audit event")
+
+	require.Nil(t, e.want(t, http.StatusOK, http.MethodPost, base+"/erase", tn.key, nil)["country"])
+	require.Equal(t, 1, e.count(t, (*model.Customer)(nil), "id = ? and country is null", id))
+}
+
 // TestRacingCreatesMakeOneCustomer checks that creates of one reference at the same moment leave one customer, one audit event and one message.
 func TestRacingCreatesMakeOneCustomer(t *testing.T) {
 	t.Parallel()
@@ -492,8 +547,9 @@ func TestWrongCallersAreRefusedAndChangeNothing(t *testing.T) {
 	controls := func(base string) []string {
 		return []string{"POST " + base + "/freeze", "POST " + base + "/unfreeze", "PUT " + base + "/risk-state"}
 	}
+	country := "PUT " + a.console + one + "/country"
 	reads := []string{"GET /v1" + one, "GET " + a.console + one, "GET " + a.admin + one, "GET " + a.internal + one}
-	writes := []string{"PATCH /v1" + one, "POST /v1" + one + "/freeze", "POST /v1" + one + "/unfreeze", "POST /v1" + one + "/close", "POST /v1" + one + "/erase"}
+	writes := []string{"PATCH /v1" + one, "PUT /v1" + one + "/country", "POST /v1" + one + "/freeze", "POST /v1" + one + "/unfreeze", "POST /v1" + one + "/close", "POST /v1" + one + "/erase"}
 	crossed := strings.Replace(a.console, a.org.PublicID.String(), b.org.PublicID.String(), 1) + one
 	owner, viewer, outsider := e.session(t, a.user), e.member(t, a, authn.RoleViewer), e.session(t, b.user)
 	_, noGrant := e.staffToken(t, authn.StaffRisk, a, "")
@@ -507,7 +563,7 @@ func TestWrongCallersAreRefusedAndChangeNothing(t *testing.T) {
 		{"api key off the api", a.key, unauthorized, reads[1:]},
 		{"console session off the console", owner, unauthorized, []string{reads[0], reads[2], reads[3]}},
 		{"key without the scope", e.apiKey(t, a, apikey.ScopeCustomersRead), forbidden, slices.Concat(writes, []string{"POST /v1/customers"})},
-		{"console viewer", viewer, forbidden, controls(a.console + one)},
+		{"console viewer", viewer, forbidden, append(controls(a.console+one), country)},
 		{"staff without a grant", noGrant, forbidden, reads[2:3]},
 		{"staff with a read grant", readGrant, forbidden, controls(a.admin + one)},
 		{"staff with the wrong role", support, forbidden, controls(a.admin + one)},
@@ -569,7 +625,7 @@ func TestConsoleAndStaffFreezeAndSetRisk(t *testing.T) {
 	require.Equal(t, 1, e.count(t, (*model.AuditEvent)(nil), "scope_id = ? and action = ? and reason = ?", tn.app.AppID, actionRiskStateSet, "sanctions hit"))
 }
 
-// TestConsoleChangesTier checks only an admin with a reason may change a customer's tier from the console, once, and that it is audited with the reason.
+// TestConsoleChangesTier checks only an admin with a reason may change a customer's tier or country from the console, once each, and that it is audited with the reason.
 func TestConsoleChangesTier(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -586,6 +642,17 @@ func TestConsoleChangesTier(t *testing.T) {
 	require.Equal(t, []string{actionCreated, actionUpdated}, e.auditActions(t, tn))
 	require.Equal(t, 1, e.count(t, (*model.AuditEvent)(nil), "scope_id = ? and action = ? and reason = ?", tn.app.AppID, actionUpdated, "passed enhanced checks"))
 	require.Equal(t, 1, e.count(t, (*model.Customer)(nil), "app_id = ? and tier = 2", tn.app.AppID))
+
+	moved := map[string]any{"country": "ng", "reason": "moved home"}
+	e.want(t, http.StatusBadRequest, http.MethodPatch, one, admin, map[string]any{"country": "NG"})
+	e.want(t, http.StatusBadRequest, http.MethodPatch, one, admin, map[string]any{"reason": "nothing to change"})
+	for range 2 {
+		patched := e.want(t, http.StatusOK, http.MethodPatch, one, admin, moved)
+		require.Equal(t, "NG", patched["country"])
+		require.EqualValues(t, 2, patched["tier"], "a tier left out stays")
+	}
+	require.Equal(t, []string{actionCreated, actionUpdated, actionUpdated}, e.auditActions(t, tn))
+	require.Equal(t, 1, e.count(t, (*model.AuditEvent)(nil), "scope_id = ? and action = ? and reason = ?", tn.app.AppID, actionUpdated, "moved home"))
 }
 
 // convert turns every row into another shape, keeping the order.

@@ -53,6 +53,8 @@ const (
 
 var errDenied = httperror.Unauthorized("unauthorized")
 
+var errChannelDenied = httperror.New(http.StatusForbidden, apikey.CodeAgentAccessDenied, "this agent's keys cannot be used on this channel")
+
 var errNotAllowed = httperror.Forbidden("forbidden")
 
 var errNotStaff = httperror.Forbidden("not an active staff member")
@@ -462,7 +464,7 @@ func (g *Guards) OrgApp() gin.HandlerFunc {
 	}
 }
 
-// APIKey lets a request through only if it carries a live API key that may be used from where the request came.
+// APIKey lets a request through only if it carries a live API key that may be used from where the request came and whose agent, if it has one, may use the REST API.
 func (g *Guards) APIKey() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		req, ok := apikey.FromHTTP(c.Request, c.ClientIP())
@@ -470,7 +472,7 @@ func (g *Guards) APIKey() gin.HandlerFunc {
 			deny(c, errDenied)
 			return
 		}
-		g.admitKey(c, req, (*gin.Context).Next, deny)
+		g.admitKey(c, req, false, (*gin.Context).Next, deny)
 	}
 }
 
@@ -480,7 +482,7 @@ type TokenResolver interface {
 	KeyToken(ctx context.Context, token string) (keyToken string, ok bool, err error)
 }
 
-// MCP lets a request through with a live API key, or with a token the resolver owns and turns into one, adds a WWW-Authenticate challenge naming the resource metadata to every 401, and remembers each token it let in for MCPRateLimit.
+// MCP lets a request through with a live API key whose agent, if it has one, may use MCP, or with a token the resolver owns and turns into one, adds a WWW-Authenticate challenge naming the resource metadata to every 401, and remembers each token it let in for MCPRateLimit.
 func (g *Guards) MCP(tokens TokenResolver, metadataURL string) gin.HandlerFunc {
 	challenge := `Bearer resource_metadata="` + metadataURL + `"`
 	return func(c *gin.Context) {
@@ -513,15 +515,15 @@ func (g *Guards) MCP(tokens TokenResolver, metadataURL string) gin.HandlerFunc {
 			}
 			req.Token = keyToken
 		}
-		g.admitKey(c, req, func(c *gin.Context) {
+		g.admitKey(c, req, true, func(c *gin.Context) {
 			g.known.add(digest)
 			c.Next()
 		}, refuse)
 	}
 }
 
-// admitKey checks the API key of a request, answers a refusal with refuse, and otherwise saves the key's caller and app on the request and carries on with next.
-func (g *Guards) admitKey(c *gin.Context, req apikey.Request, next func(*gin.Context), refuse func(*gin.Context, *httperror.Error)) {
+// admitKey checks the API key of a request and that its agent may use this channel (MCP when mcp is set, the REST API otherwise), answers a refusal with refuse, and otherwise saves the key's caller and app on the request and carries on with next.
+func (g *Guards) admitKey(c *gin.Context, req apikey.Request, mcp bool, next func(*gin.Context), refuse func(*gin.Context, *httperror.Error)) {
 	app, key, err := g.VerifyKey(c.Request.Context(), req)
 	if he := apikey.Refusal(err); he != nil {
 		refuse(c, he)
@@ -529,6 +531,10 @@ func (g *Guards) admitKey(c *gin.Context, req apikey.Request, next func(*gin.Con
 	}
 	if err != nil {
 		httperror.Handle(c, err, nil)
+		return
+	}
+	if !key.AllowsChannel(mcp) {
+		refuse(c, errChannelDenied)
 		return
 	}
 	caller := KeyCaller{App: app, Key: key, Token: req.Token, Method: c.Request.Method, Path: c.FullPath()}

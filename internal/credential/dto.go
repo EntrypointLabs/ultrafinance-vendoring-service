@@ -1,13 +1,10 @@
 // Defines the states of agents, keys and webhook endpoints, the JSON bodies and replies of this package, and
 // the snapshots written to the audit trail, which never hold a key id, token, hash or signing secret.
-// nullable tells a field that was left out from one sent as null. A key's status is worked out from its
-// revoked and expiry times, and its mode is read out of its key id.
+// A key's status is worked out from its revoked and expiry times, and its mode is read out of its key id.
 
 package credential
 
 import (
-	"encoding/json"
-	"fmt"
 	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
@@ -15,6 +12,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 )
 
@@ -44,44 +42,33 @@ type Caller struct {
 	Actor  audit.Actor
 }
 
-// nullable tells a field that was left out apart from one that was sent as null.
-type nullable[T any] struct {
-	Set   bool
-	Value *T
-}
-
-// UnmarshalJSON remembers that the field was sent and reads its value unless it is null.
-func (n *nullable[T]) UnmarshalJSON(raw []byte) error {
-	n.Set = true
-	n.Value = nil
-	if string(raw) == "null" {
-		return nil
-	}
-	var value T
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return fmt.Errorf("credential: reading optional field: %w", err)
-	}
-	n.Value = &value
-	return nil
-}
-
-// CreateAgentRequest is the body for creating an agent.
+// CreateAgentRequest is the body for creating an agent; limits, markets and expiry left out or null mean none, every market and never.
 type CreateAgentRequest struct {
 	Name             string           `json:"name" binding:"required,max=100"`
 	Purpose          *string          `json:"purpose" binding:"omitempty,max=500"`
 	AllowedTools     []string         `json:"allowed_tools" binding:"max=100,dive,min=1,max=100"`
 	SpendLimitUSDDay *decimal.Decimal `json:"spend_limit_usd_day" swaggertype:"string" example:"250.00"`
+	OrderLimitUSD    *decimal.Decimal `json:"order_limit_usd" swaggertype:"string" example:"500.00"`
+	MaxLeverage      *decimal.Decimal `json:"max_leverage" swaggertype:"string" example:"10"`
+	AllowedMarkets   *[]string        `json:"allowed_markets" example:"BTC-PERP,ETH-PERP"`
+	Access           string           `json:"access" binding:"omitempty,oneof=api mcp both" enums:"api,mcp,both" default:"both"`
+	ExpiresAt        *time.Time       `json:"expires_at"`
 }
 
-// UpdateAgentRequest is the body for changing an agent; fields left out stay as they are and a null spend limit removes it.
+// UpdateAgentRequest is the body for changing an agent; fields left out stay as they are and a null limit, market list or expiry removes it.
 type UpdateAgentRequest struct {
-	Name             *string                   `json:"name" binding:"omitempty,max=100"`
-	Purpose          *string                   `json:"purpose" binding:"omitempty,max=500"`
-	AllowedTools     *[]string                 `json:"allowed_tools" binding:"omitempty,max=100,dive,min=1,max=100"`
-	SpendLimitUSDDay nullable[decimal.Decimal] `json:"spend_limit_usd_day" swaggertype:"string" example:"250.00"`
+	Name             *string                           `json:"name" binding:"omitempty,max=100"`
+	Purpose          *string                           `json:"purpose" binding:"omitempty,max=500"`
+	AllowedTools     *[]string                         `json:"allowed_tools" binding:"omitempty,max=100,dive,min=1,max=100"`
+	SpendLimitUSDDay httpapi.Nullable[decimal.Decimal] `json:"spend_limit_usd_day" swaggertype:"string" example:"250.00"`
+	OrderLimitUSD    httpapi.Nullable[decimal.Decimal] `json:"order_limit_usd" swaggertype:"string" example:"500.00"`
+	MaxLeverage      httpapi.Nullable[decimal.Decimal] `json:"max_leverage" swaggertype:"string" example:"10"`
+	AllowedMarkets   httpapi.Nullable[[]string]        `json:"allowed_markets" swaggertype:"array,string" example:"BTC-PERP,ETH-PERP"`
+	Access           *string                           `json:"access" binding:"omitempty,oneof=api mcp both" enums:"api,mcp,both"`
+	ExpiresAt        httpapi.Nullable[time.Time]       `json:"expires_at" swaggertype:"string" format:"date-time"`
 }
 
-// AgentResponse is an agent as shown in the console.
+// AgentResponse is an agent as shown in the console; null limits, markets and expiry mean none, all and never, and spent_usd_today is only filled on reads when routing answers.
 type AgentResponse struct {
 	ID               uuid.UUID        `json:"id"`
 	Name             string           `json:"name"`
@@ -89,10 +76,27 @@ type AgentResponse struct {
 	Status           string           `json:"status"`
 	AllowedTools     []string         `json:"allowed_tools"`
 	SpendLimitUSDDay *decimal.Decimal `json:"spend_limit_usd_day" swaggertype:"string"`
+	OrderLimitUSD    *decimal.Decimal `json:"order_limit_usd" swaggertype:"string" example:"500"`
+	MaxLeverage      *decimal.Decimal `json:"max_leverage" swaggertype:"string" example:"10"`
+	AllowedMarkets   []string         `json:"allowed_markets"`
+	Access           string           `json:"access" enums:"api,mcp,both"`
+	ExpiresAt        *time.Time       `json:"expires_at"`
+	SpentUSDToday    *string          `json:"spent_usd_today" example:"12.50"`
 	CreatedBy        uuid.UUID        `json:"created_by"`
 	PausedAt         *time.Time       `json:"paused_at"`
 	CreatedAt        time.Time        `json:"created_at"`
 	UpdatedAt        time.Time        `json:"updated_at"`
+}
+
+// agentSpendReply is routing's answer about what agents spent today; agents with no spend are left out.
+type agentSpendReply struct {
+	Items []agentSpendItem `json:"items"`
+}
+
+// agentSpendItem is what one agent spent today in USD.
+type agentSpendItem struct {
+	AgentID  uuid.UUID `json:"agent_id"`
+	SpentUSD string    `json:"spent_usd"`
 }
 
 // CreateAPIKeyRequest is the body for creating an API key.
@@ -154,7 +158,7 @@ type VerifyAPIKeyRequest struct {
 	BundleID string `json:"bundle_id" binding:"max=155" example:""`
 }
 
-// VerifiedAPIKeyResponse is a key another service may accept: its id, its app, its kind, live or test mode, its permissions and, for an agent key, its agent and that agent's daily spend limit in USD, left out when the agent has none.
+// VerifiedAPIKeyResponse is a key another service may accept: its id, its app, its kind, live or test mode, its permissions and, for an agent key, its agent, that agent's limits and allowed markets, each left out when the agent has none, and the channel its keys may be used on.
 type VerifiedAPIKeyResponse struct {
 	KeyID                 string     `json:"key_id" example:"uf_sk_live_abc"`
 	AppID                 int        `json:"app_id" example:"12"`
@@ -164,6 +168,10 @@ type VerifiedAPIKeyResponse struct {
 	Scopes                []string   `json:"scopes"`
 	AgentID               *uuid.UUID `json:"agent_id,omitempty"`
 	AgentSpendLimitUSDDay *string    `json:"agent_spend_limit_usd_day,omitempty" example:"250.00"`
+	AgentOrderLimitUSD    *string    `json:"agent_order_limit_usd,omitempty" example:"500.00"`
+	AgentMaxLeverage      *string    `json:"agent_max_leverage,omitempty" example:"10.0"`
+	AgentAllowedMarkets   []string   `json:"agent_allowed_markets,omitempty"`
+	AgentAccess           string     `json:"agent_access,omitempty" enums:"api,mcp,both"`
 }
 
 // newVerifiedAPIKeyResponse shows a verified key and its app to the service that asked.
@@ -177,6 +185,10 @@ func newVerifiedAPIKeyResponse(app model.App, key model.APIKey) VerifiedAPIKeyRe
 		Scopes:                listOrEmpty(key.Scopes),
 		AgentID:               key.AgentID,
 		AgentSpendLimitUSDDay: key.AgentSpendLimitUSDDay,
+		AgentOrderLimitUSD:    key.AgentOrderLimitUSD,
+		AgentMaxLeverage:      key.AgentMaxLeverage,
+		AgentAllowedMarkets:   key.AgentAllowedMarkets,
+		AgentAccess:           key.AgentAccess,
 	}
 }
 
@@ -253,6 +265,11 @@ type agentSnapshot struct {
 	Status           string           `json:"status"`
 	AllowedTools     []string         `json:"allowed_tools"`
 	SpendLimitUSDDay *decimal.Decimal `json:"spend_limit_usd_day"`
+	OrderLimitUSD    *decimal.Decimal `json:"order_limit_usd"`
+	MaxLeverage      *decimal.Decimal `json:"max_leverage"`
+	AllowedMarkets   []string         `json:"allowed_markets"`
+	Access           string           `json:"access"`
+	ExpiresAt        *time.Time       `json:"expires_at"`
 	RevokedKeyIDs    []uuid.UUID      `json:"revoked_key_ids,omitempty"`
 }
 
@@ -289,6 +306,11 @@ func newAgentResponse(row model.Agent) AgentResponse {
 		Status:           row.Status,
 		AllowedTools:     listOrEmpty(row.AllowedTools),
 		SpendLimitUSDDay: row.SpendLimitUSDDay,
+		OrderLimitUSD:    row.OrderLimitUSD,
+		MaxLeverage:      row.MaxLeverage,
+		AllowedMarkets:   row.AllowedMarkets,
+		Access:           row.Access,
+		ExpiresAt:        row.ExpiresAt,
 		CreatedBy:        row.CreatedBy,
 		PausedAt:         row.PausedAt,
 		CreatedAt:        row.CreatedAt,
@@ -375,6 +397,11 @@ func snapshotAgent(row model.Agent) agentSnapshot {
 		Status:           row.Status,
 		AllowedTools:     listOrEmpty(row.AllowedTools),
 		SpendLimitUSDDay: row.SpendLimitUSDDay,
+		OrderLimitUSD:    row.OrderLimitUSD,
+		MaxLeverage:      row.MaxLeverage,
+		AllowedMarkets:   row.AllowedMarkets,
+		Access:           row.Access,
+		ExpiresAt:        row.ExpiresAt,
 	}
 }
 

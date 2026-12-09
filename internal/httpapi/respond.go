@@ -6,7 +6,9 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -33,6 +35,7 @@ const (
 	MaxLimit           = 200
 	reasonMinLen       = 2
 	reasonMaxLen       = 64
+	maxLeverage        = 100
 )
 
 // CodeSignInUnavailable is the error code sent when the identity provider is switched off or cannot be reached.
@@ -180,6 +183,43 @@ func CreatedStatus(created bool) int {
 	return http.StatusOK
 }
 
+// Nullable tells a body field that was left out apart from one that was sent as null.
+type Nullable[T any] struct {
+	Set   bool
+	Value *T
+}
+
+// UnmarshalJSON remembers that the field was sent and reads its value unless it is null.
+func (n *Nullable[T]) UnmarshalJSON(raw []byte) error {
+	n.Set = true
+	n.Value = nil
+	if string(raw) == "null" {
+		return nil
+	}
+	var value T
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return fmt.Errorf("httpapi: reading optional field: %w", err)
+	}
+	n.Value = &value
+	return nil
+}
+
+// SameText reports whether two optional texts are both missing or hold the same text.
+func SameText(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// SameAmount reports whether two optional amounts are both missing or hold the same number.
+func SameAmount(a, b *decimal.Decimal) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
+}
+
 // DecimalRule names one number and the range and decimal places its column allows; a nil value is skipped.
 type DecimalRule struct {
 	Name   string
@@ -192,6 +232,11 @@ type DecimalRule struct {
 // PctRule builds the check for a percentage between zero and the given maximum with two decimal places.
 func PctRule(name string, value *decimal.Decimal, maxPct int64) DecimalRule {
 	return DecimalRule{Name: name, Value: value, Min: decimal.Zero, Max: decimal.NewFromInt(maxPct), Places: 2}
+}
+
+// LeverageRule builds the check for a leverage cap between 1 and 100 with one decimal place.
+func LeverageRule(name string, value *decimal.Decimal) DecimalRule {
+	return DecimalRule{Name: name, Value: value, Min: decimal.NewFromInt(1), Max: decimal.NewFromInt(maxLeverage), Places: 1}
 }
 
 // CheckDecimals makes sure every given number is inside its range and rounds it to the form its column stores.

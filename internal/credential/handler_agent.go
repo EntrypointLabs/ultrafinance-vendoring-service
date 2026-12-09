@@ -7,17 +7,20 @@ package credential
 import (
 	"context"
 	"net/http"
+	"net/url"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 
-	_ "github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
 )
 
 // createAgent adds an agent to the app.
 // @Summary Create an agent
-// @Description Adds an active agent to the app. Needs the admin role. Retry safely with the same Idempotency-Key.
+// @Description Adds an active agent to the app. Optional limits: spend_limit_usd_day, order_limit_usd (above 0, two decimals), max_leverage (1 to 100, one decimal), allowed_markets (1 to 200 market symbols of 1 to 64 characters, kept as given; null or left out means every market), access (api, mcp or both, default both: the channel its keys may be used on) and expires_at (a future time after which its keys answer 401 agent_expired). spent_usd_today is null on this reply. Needs the admin role. Retry safely with the same Idempotency-Key.
 // @Tags agents
 // @Accept json
 // @Produce json
@@ -45,7 +48,7 @@ func (h handler) createAgent(c *gin.Context) {
 
 // listAgents lists the app's agents.
 // @Summary List agents
-// @Description Lists the app's agents, newest first. Any member of the organization may call it.
+// @Description Lists the app's agents, newest first. spent_usd_today is what each agent spent today (UTC) as routing counts it, "0.00" when nothing, and null when routing is not configured or did not answer. Any member of the organization may call it.
 // @Tags agents
 // @Produce json
 // @Param org_id path string true "Organization id"
@@ -70,12 +73,47 @@ func (h handler) listAgents(c *gin.Context) {
 		return
 	}
 	rows, err := h.svc.ListAgents(c.Request.Context(), by.AppID, page, c.Query(statusQuery))
-	sendList(h, c, rows, page, err, func(r model.Agent) uuid.UUID { return r.ID }, newAgentResponse)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	list := httpapi.NewList(rows, page, func(r model.Agent) uuid.UUID { return r.ID }, newAgentResponse)
+	h.addSpend(c.Request.Context(), list.Items)
+	c.JSON(http.StatusOK, list)
+}
+
+// addSpend fills in what each agent spent today from routing, "0.00" for an agent with no spend; when routing is not configured or fails every value stays null.
+func (h handler) addSpend(ctx context.Context, agents []AgentResponse) {
+	if !h.routing.Configured() || len(agents) == 0 {
+		return
+	}
+	query := url.Values{}
+	for _, agent := range agents {
+		query.Add("agent_id", agent.ID.String())
+	}
+	ctx, cancel := context.WithTimeout(ctx, spendTimeout)
+	defer cancel()
+	var reply agentSpendReply
+	if err := h.routing.JSON(ctx, upstream.Request{Method: http.MethodGet, Path: agentSpendPath, Query: query}, &reply); err != nil {
+		h.d.Log.Warn("reading agent spend from routing failed", zap.Error(err))
+		return
+	}
+	spent := make(map[uuid.UUID]string, len(reply.Items))
+	for _, item := range reply.Items {
+		spent[item.AgentID] = item.SpentUSD
+	}
+	for i := range agents {
+		amount := noSpend
+		if found, ok := spent[agents[i].ID]; ok {
+			amount = found
+		}
+		agents[i].SpentUSDToday = &amount
+	}
 }
 
 // getAgent shows one agent.
 // @Summary Get an agent
-// @Description Shows one agent of the app. Any member of the organization may call it.
+// @Description Shows one agent of the app. spent_usd_today is what the agent spent today (UTC) as routing counts it, "0.00" when nothing, and null when routing is not configured or did not answer. Any member of the organization may call it.
 // @Tags agents
 // @Produce json
 // @Param org_id path string true "Organization id"
@@ -92,12 +130,18 @@ func (h handler) getAgent(c *gin.Context) {
 		return
 	}
 	row, err := h.svc.GetAgent(c.Request.Context(), by.AppID, id)
-	send(h, c, http.StatusOK, row, err, newAgentResponse)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	out := []AgentResponse{newAgentResponse(row)}
+	h.addSpend(c.Request.Context(), out)
+	c.JSON(http.StatusOK, out[0])
 }
 
 // updateAgent changes an agent's details.
 // @Summary Update an agent
-// @Description Changes the name, purpose, allowed tools or daily spend limit of an agent that is not retired. Fields left out stay as they are; a null spend limit removes it. Needs the admin role. Sending the same values again changes nothing.
+// @Description Changes the name, purpose, allowed tools, daily spend limit, order_limit_usd, max_leverage, allowed_markets, access or expires_at of an agent that is not retired. Fields left out stay as they are; null removes a limit, the market list (every market again) or the expiry. A new expires_at must be in the future. spent_usd_today is null on this reply. Needs the admin role. Sending the same values again changes nothing.
 // @Tags agents
 // @Accept json
 // @Produce json
@@ -236,7 +280,7 @@ func (h handler) moveAllAgents(c *gin.Context, move func(context.Context, Caller
 
 // keyListAgents answers GET /v1/agents for an API key with the same rules as the console route.
 // @Summary List agents
-// @Description Lists the app's agents, newest first. With an API key it needs a secret key with the agents:read scope.
+// @Description Lists the app's agents, newest first, each with what it spent today in spent_usd_today (null when routing did not answer). With an API key it needs a secret key with the agents:read scope.
 // @Tags agents
 // @Produce json
 // @Param status query string false "Only agents in this status" Enums(active, paused, retired)
@@ -256,7 +300,7 @@ func (h handler) keyListAgents(c *gin.Context) {
 
 // keyGetAgent answers GET /v1/agents/{agent_id} for an API key with the same rules as the console route.
 // @Summary Get an agent
-// @Description Shows one agent of the app. With an API key it needs a secret key with the agents:read scope.
+// @Description Shows one agent of the app with what it spent today in spent_usd_today (null when routing did not answer). With an API key it needs a secret key with the agents:read scope.
 // @Tags agents
 // @Produce json
 // @Param agent_id path string true "Agent id"

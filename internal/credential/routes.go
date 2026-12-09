@@ -9,11 +9,19 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
 )
 
-// Register adds this package's routes to the service.
-func Register(d httpapi.Deps, r httpapi.Routes) {
-	h := handler{d: d, svc: NewService(d.DB.DB, d.Sealer, d.Cfg.Secrets.WebhookSecretGrace), guards: r.Guards}
+// Register returns the module that adds this package's routes, reading what agents spent today through the routing client.
+func Register(routing *upstream.Client) httpapi.Module {
+	return func(d httpapi.Deps, r httpapi.Routes) {
+		h := handler{d: d, svc: NewService(d.DB.DB, d.Sealer, d.Cfg.Secrets.WebhookSecretGrace), guards: r.Guards, routing: routing}
+		register(h, r)
+	}
+}
+
+// register adds the console routes, the internal key check and the API key routes.
+func register(h handler, r httpapi.Routes) {
 	g := r.Guards
 	admin, operator := g.Role(authn.RoleAdmin), g.Role(authn.RoleOperator)
 

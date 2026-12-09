@@ -5125,7 +5125,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Lists the app's agents, newest first. Any member of the organization may call it.",
+                "description": "Lists the app's agents, newest first. spent_usd_today is what each agent spent today (UTC) as routing counts it, \"0.00\" when nothing, and null when routing is not configured or did not answer. Any member of the organization may call it.",
                 "produces": [
                     "application/json"
                 ],
@@ -5211,7 +5211,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Adds an active agent to the app. Needs the admin role. Retry safely with the same Idempotency-Key.",
+                "description": "Adds an active agent to the app. Optional limits: spend_limit_usd_day, order_limit_usd (above 0, two decimals), max_leverage (1 to 100, one decimal), allowed_markets (1 to 200 market symbols of 1 to 64 characters, kept as given; null or left out means every market), access (api, mcp or both, default both: the channel its keys may be used on) and expires_at (a future time after which its keys answer 401 agent_expired). spent_usd_today is null on this reply. Needs the admin role. Retry safely with the same Idempotency-Key.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5419,7 +5419,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Shows one agent of the app. Any member of the organization may call it.",
+                "description": "Shows one agent of the app. spent_usd_today is what the agent spent today (UTC) as routing counts it, \"0.00\" when nothing, and null when routing is not configured or did not answer. Any member of the organization may call it.",
                 "produces": [
                     "application/json"
                 ],
@@ -5477,7 +5477,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Changes the name, purpose, allowed tools or daily spend limit of an agent that is not retired. Fields left out stay as they are; a null spend limit removes it. Needs the admin role. Sending the same values again changes nothing.",
+                "description": "Changes the name, purpose, allowed tools, daily spend limit, order_limit_usd, max_leverage, allowed_markets, access or expires_at of an agent that is not retired. Fields left out stay as they are; null removes a limit, the market list (every market again) or the expiry. A new expires_at must be in the future. spent_usd_today is null on this reply. Needs the admin role. Sending the same values again changes nothing.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7708,7 +7708,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Changes the customer's KYC tier (0 to 9) and records the reason in the audit trail as customer.updated. The new tier applies from the customer's next order: the wallet service reads it each time it checks the tier's limits. Sending the current tier changes nothing; a closed customer answers 409. Needs the admin role or higher and a recent second factor check.",
+                "description": "Changes the customer's KYC tier (0 to 9), country or both (send at least one) and records the reason in the audit trail as customer.updated. The new tier applies from the customer's next order: the wallet service reads it each time it checks the tier's limits. country is a two-letter ISO code (stored in upper case) and null clears it; a country the app's trading policy blocks from everything answers 403 region_blocked. Sending the current values changes nothing; a closed customer answers 409. Needs the admin role or higher and a recent second factor check.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7718,7 +7718,7 @@ const docTemplate = `{
                 "tags": [
                     "console customers"
                 ],
-                "summary": "Change a customer's tier",
+                "summary": "Change a customer's tier or country",
                 "parameters": [
                     {
                         "type": "string",
@@ -7742,7 +7742,7 @@ const docTemplate = `{
                         "required": true
                     },
                     {
-                        "description": "New tier and the reason, which is required here",
+                        "description": "New tier, country or both and the reason, which is required here",
                         "name": "request",
                         "in": "body",
                         "required": true,
@@ -7771,7 +7771,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Admin role or second factor needed",
+                        "description": "Admin role or second factor needed, or the country is blocked (region_blocked)",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -7784,6 +7784,115 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "The customer is closed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/customers/{customer_id}/country": {
+            "put": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Sets the country the customer is in as a two-letter ISO code (stored in upper case), or clears it with null. A country the app's trading policy blocks from everything answers 403 region_blocked. Setting the current country changes nothing; a closed customer answers 409. Audited as customer.updated. Needs the operator role or higher, a recent second factor check and an Idempotency-Key.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "console customers"
+                ],
+                "summary": "Set a customer's country",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Customer id",
+                        "name": "customer_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Replay key, at most 255 bytes",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The country, or null to clear it",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/customer.CountryRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/customer.CustomerView"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid input or missing Idempotency-Key",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid credentials",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Caller may not do this, a recent second factor check is required, or the country is blocked (region_blocked)",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not found, or it belongs to another app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Clashes with the current state, or the Idempotency-Key is still running",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -16021,7 +16130,7 @@ const docTemplate = `{
                         "ServiceAuth": []
                     }
                 ],
-                "description": "Checks an API key another service's caller presented, exactly as the /v1 key guard does: the secret, expiry, revocation, the app accepting the key, an agent key's agent being active, and the caller's address (secret and agent keys) or website or mobile app (publishable keys). An agent key also returns its agent_id and the agent's daily spend limit in USD, agent_spend_limit_usd_day, which is left out when the agent has no limit. Records the key's last use. Needs a service token with the vendoring:read scope. Read-only, so no Idempotency-Key. Failed checks here never lock the calling service out.",
+                "description": "Checks an API key another service's caller presented, exactly as the /v1 key guard does: the secret, expiry, revocation, the app accepting the key, an agent key's agent being active, and the caller's address (secret and agent keys) or website or mobile app (publishable keys). An agent key also returns its agent_id, the agent's limits (agent_spend_limit_usd_day, agent_order_limit_usd, agent_max_leverage) and agent_allowed_markets, each left out when the agent has none, and agent_access (api, mcp or both), the channel its keys may be used on; the caller enforces these. An agent past its expires_at answers 401 agent_expired. Records the key's last use. Needs a service token with the vendoring:read scope. Read-only, so no Idempotency-Key. Failed checks here never lock the calling service out.",
                 "consumes": [
                     "application/json"
                 ],
@@ -16057,7 +16166,7 @@ const docTemplate = `{
                         }
                     },
                     "401": {
-                        "description": "invalid_api_key: unknown, wrong, expired or revoked key, or the app does not accept it; or a missing or invalid service token",
+                        "description": "invalid_api_key: unknown, wrong, expired or revoked key, or the app does not accept it; agent_expired: the key's agent is past its expiry; or a missing or invalid service token",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -16598,7 +16707,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Lists the app's agents, newest first. With an API key it needs a secret key with the agents:read scope.",
+                "description": "Lists the app's agents, newest first, each with what it spent today in spent_usd_today (null when routing did not answer). With an API key it needs a secret key with the agents:read scope.",
                 "produces": [
                     "application/json"
                 ],
@@ -16730,7 +16839,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Shows one agent of the app. With an API key it needs a secret key with the agents:read scope.",
+                "description": "Shows one agent of the app with what it spent today in spent_usd_today (null when routing did not answer). With an API key it needs a secret key with the agents:read scope.",
                 "produces": [
                     "application/json"
                 ],
@@ -18941,7 +19050,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Registers one of the business's customers under its own reference. Only a keyed fingerprint of ref is stored and ref is never returned. If an open customer with this ref exists it is returned with 200 instead of creating a second one. Needs a secret key with the customers:write scope.",
+                "description": "Registers one of the business's customers under its own reference. Only a keyed fingerprint of ref is stored and ref is never returned. If an open customer with this ref exists it is returned unchanged with 200 instead of creating a second one. country is an optional two-letter ISO code (stored in upper case); a country the app's trading policy blocks from everything answers 403 region_blocked. Needs a secret key with the customers:write scope.",
                 "consumes": [
                     "application/json"
                 ],
@@ -18996,7 +19105,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Caller may not do this, or the key is a test key (test_key_read_only)",
+                        "description": "Caller may not do this, the key is a test key (test_key_read_only), or the country is blocked (region_blocked)",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -19109,7 +19218,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Changes the tier; an optional reason is kept in the audit trail. Sending the current tier changes nothing. A closed customer cannot be changed. Needs a secret key with the customers:write scope.",
+                "description": "Changes the tier, the country or both; send at least one. An optional reason is kept in the audit trail. country is a two-letter ISO code (stored in upper case) and null clears it; a country the app's trading policy blocks from everything answers 403 region_blocked. Sending the current values changes nothing. A closed customer cannot be changed. Needs a secret key with the customers:write scope.",
                 "consumes": [
                     "application/json"
                 ],
@@ -19165,7 +19274,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Caller may not do this, or the key is a test key (test_key_read_only)",
+                        "description": "Caller may not do this, the key is a test key (test_key_read_only), or the country is blocked (region_blocked)",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -19273,6 +19382,101 @@ const docTemplate = `{
                     },
                     "422": {
                         "description": "Idempotency-Key reused with a different request",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/customers/{customer_id}/country": {
+            "put": {
+                "security": [
+                    {
+                        "APIKeyAuth": []
+                    }
+                ],
+                "description": "Sets the country the customer is in as a two-letter ISO code (stored in upper case), or clears it with null. A country the app's trading policy blocks from everything answers 403 region_blocked. Setting the current country changes nothing; a closed customer answers 409. Audited as customer.updated. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the customers:write scope, and an Idempotency-Key; a replay returns the first response.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "console customers"
+                ],
+                "summary": "Set a customer's country",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Customer id",
+                        "name": "customer_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The country, or null to clear it",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/customer.CountryRequest"
+                        }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Replay key, at most 255 bytes",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/customer.CustomerView"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid input",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Not a live secret server key, the key lacks the customers:write scope, or the country is blocked (region_blocked)",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not found, or it belongs to another app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Clashes with the current state",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -24075,6 +24279,20 @@ const docTemplate = `{
         "credential.AgentResponse": {
             "type": "object",
             "properties": {
+                "access": {
+                    "type": "string",
+                    "enum": [
+                        "api",
+                        "mcp",
+                        "both"
+                    ]
+                },
+                "allowed_markets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "allowed_tools": {
                     "type": "array",
                     "items": {
@@ -24087,11 +24305,22 @@ const docTemplate = `{
                 "created_by": {
                     "type": "string"
                 },
+                "expires_at": {
+                    "type": "string"
+                },
                 "id": {
                     "type": "string"
                 },
+                "max_leverage": {
+                    "type": "string",
+                    "example": "10"
+                },
                 "name": {
                     "type": "string"
+                },
+                "order_limit_usd": {
+                    "type": "string",
+                    "example": "500"
                 },
                 "paused_at": {
                     "type": "string"
@@ -24101,6 +24330,10 @@ const docTemplate = `{
                 },
                 "spend_limit_usd_day": {
                     "type": "string"
+                },
+                "spent_usd_today": {
+                    "type": "string",
+                    "example": "12.50"
                 },
                 "status": {
                     "type": "string"
@@ -24195,6 +24428,25 @@ const docTemplate = `{
                 "name"
             ],
             "properties": {
+                "access": {
+                    "type": "string",
+                    "default": "both",
+                    "enum": [
+                        "api",
+                        "mcp",
+                        "both"
+                    ]
+                },
+                "allowed_markets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "BTC-PERP",
+                        "ETH-PERP"
+                    ]
+                },
                 "allowed_tools": {
                     "type": "array",
                     "maxItems": 100,
@@ -24202,9 +24454,20 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "expires_at": {
+                    "type": "string"
+                },
+                "max_leverage": {
+                    "type": "string",
+                    "example": "10"
+                },
                 "name": {
                     "type": "string",
                     "maxLength": 100
+                },
+                "order_limit_usd": {
+                    "type": "string",
+                    "example": "500.00"
                 },
                 "purpose": {
                     "type": "string",
@@ -24392,6 +24655,24 @@ const docTemplate = `{
         "credential.UpdateAgentRequest": {
             "type": "object",
             "properties": {
+                "access": {
+                    "type": "string",
+                    "enum": [
+                        "api",
+                        "mcp",
+                        "both"
+                    ]
+                },
+                "allowed_markets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "BTC-PERP",
+                        "ETH-PERP"
+                    ]
+                },
                 "allowed_tools": {
                     "type": "array",
                     "maxItems": 100,
@@ -24399,9 +24680,21 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "max_leverage": {
+                    "type": "string",
+                    "example": "10"
+                },
                 "name": {
                     "type": "string",
                     "maxLength": 100
+                },
+                "order_limit_usd": {
+                    "type": "string",
+                    "example": "500.00"
                 },
                 "purpose": {
                     "type": "string",
@@ -24433,8 +24726,30 @@ const docTemplate = `{
         "credential.VerifiedAPIKeyResponse": {
             "type": "object",
             "properties": {
+                "agent_access": {
+                    "type": "string",
+                    "enum": [
+                        "api",
+                        "mcp",
+                        "both"
+                    ]
+                },
+                "agent_allowed_markets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "agent_id": {
                     "type": "string"
+                },
+                "agent_max_leverage": {
+                    "type": "string",
+                    "example": "10.0"
+                },
+                "agent_order_limit_usd": {
+                    "type": "string",
+                    "example": "500.00"
                 },
                 "agent_spend_limit_usd_day": {
                     "type": "string",
@@ -24599,12 +24914,25 @@ const docTemplate = `{
                 }
             }
         },
+        "customer.CountryRequest": {
+            "type": "object",
+            "properties": {
+                "country": {
+                    "type": "string",
+                    "example": "US"
+                }
+            }
+        },
         "customer.CreateRequest": {
             "type": "object",
             "required": [
                 "ref"
             ],
             "properties": {
+                "country": {
+                    "type": "string",
+                    "example": "US"
+                },
                 "ref": {
                     "type": "string",
                     "maxLength": 255
@@ -24621,6 +24949,10 @@ const docTemplate = `{
             "properties": {
                 "closed_at": {
                     "type": "string"
+                },
+                "country": {
+                    "type": "string",
+                    "example": "US"
                 },
                 "created_at": {
                     "type": "string"
@@ -24695,10 +25027,11 @@ const docTemplate = `{
         },
         "customer.UpdateRequest": {
             "type": "object",
-            "required": [
-                "tier"
-            ],
             "properties": {
+                "country": {
+                    "type": "string",
+                    "example": "US"
+                },
                 "reason": {
                     "type": "string",
                     "maxLength": 500

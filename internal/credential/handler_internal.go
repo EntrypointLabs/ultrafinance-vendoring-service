@@ -19,7 +19,7 @@ const CodeInvalidAPIKey = "invalid_api_key"
 
 // verifyAPIKey checks an API key for another backend service.
 // @Summary Verify an API key (internal)
-// @Description Checks an API key another service's caller presented, exactly as the /v1 key guard does: the secret, expiry, revocation, the app accepting the key, an agent key's agent being active, and the caller's address (secret and agent keys) or website or mobile app (publishable keys). An agent key also returns its agent_id and the agent's daily spend limit in USD, agent_spend_limit_usd_day, which is left out when the agent has no limit. Records the key's last use. Needs a service token with the vendoring:read scope. Read-only, so no Idempotency-Key. Failed checks here never lock the calling service out.
+// @Description Checks an API key another service's caller presented, exactly as the /v1 key guard does: the secret, expiry, revocation, the app accepting the key, an agent key's agent being active, and the caller's address (secret and agent keys) or website or mobile app (publishable keys). An agent key also returns its agent_id, the agent's limits (agent_spend_limit_usd_day, agent_order_limit_usd, agent_max_leverage) and agent_allowed_markets, each left out when the agent has none, and agent_access (api, mcp or both), the channel its keys may be used on; the caller enforces these. An agent past its expires_at answers 401 agent_expired. Records the key's last use. Needs a service token with the vendoring:read scope. Read-only, so no Idempotency-Key. Failed checks here never lock the calling service out.
 // @Tags internal api-keys
 // @Accept json
 // @Produce json
@@ -27,7 +27,7 @@ const CodeInvalidAPIKey = "invalid_api_key"
 // @Param body body VerifyAPIKeyRequest true "The caller's token and where the caller came from"
 // @Success 200 {object} VerifiedAPIKeyResponse
 // @Failure 400 {object} httperror.Response "Bad body"
-// @Failure 401 {object} httperror.Response "invalid_api_key: unknown, wrong, expired or revoked key, or the app does not accept it; or a missing or invalid service token"
+// @Failure 401 {object} httperror.Response "invalid_api_key: unknown, wrong, expired or revoked key, or the app does not accept it; agent_expired: the key's agent is past its expiry; or a missing or invalid service token"
 // @Failure 403 {object} httperror.Response "ip_not_allowed or origin_not_allowed; or the service token lacks the scope"
 // @Failure 422 {object} httperror.Response "Bad field"
 // @Failure 429 {object} httperror.Response "Rate limit exceeded"

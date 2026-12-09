@@ -7,6 +7,7 @@ package customer
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -118,6 +119,24 @@ func saveCustomer(ctx context.Context, db bun.IDB, row *model.Customer, fromStat
 		return fmt.Errorf("customer: update customer: %w", err)
 	}
 	return nil
+}
+
+// blockedCountries returns the countries the app's newest trading policy blocks from everything, or none when no policy was saved.
+func blockedCountries(ctx context.Context, db bun.IDB, appID int) ([]string, error) {
+	var policy model.AppTradingPolicy
+	err := db.NewSelect().Model(&policy).
+		Column("blocked_countries").
+		Where("app_id = ?", appID).
+		Order("version desc").
+		Limit(1).
+		Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("customer: reading blocked countries: %w", err)
+	}
+	return policy.BlockedCountries, nil
 }
 
 // clearTraderName removes the public name a customer chose as a copy trader, because it is personal data.

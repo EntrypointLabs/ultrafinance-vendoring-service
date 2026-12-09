@@ -6,6 +6,7 @@ package credential
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/gin-gonic/gin"
@@ -14,9 +15,10 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
 )
 
-// These are the URL parameter and query names this package reads, and the header that stops secrets being cached.
+// These are the URL parameter and query names this package reads, the header that stops secrets being cached, and where and how long routing is asked what agents spent today.
 const (
 	agentParam         = "agent_id"
 	apiKeyParam        = "api_key_id"
@@ -27,13 +29,17 @@ const (
 	includeRevokedFlag = "include_revoked"
 	cacheControl       = "Cache-Control"
 	noStore            = "no-store"
+	agentSpendPath     = "/v1/internal/agent-spend"
+	noSpend            = "0.00"
+	spendTimeout       = 3 * time.Second
 )
 
-// handler serves the console routes for agents, API keys and webhook endpoints.
+// handler serves the console routes for agents, API keys and webhook endpoints, reading what agents spent today through the routing client.
 type handler struct {
-	d      httpapi.Deps
-	svc    *Service
-	guards *authn.Guards
+	d       httpapi.Deps
+	svc     *Service
+	guards  *authn.Guards
+	routing *upstream.Client
 }
 
 // caller reads the signed-in console user and the app in the URL, and answers the request itself when either is missing.

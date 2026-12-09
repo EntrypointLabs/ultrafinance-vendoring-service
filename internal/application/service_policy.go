@@ -16,7 +16,6 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/uptrace/bun"
 
-	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/credential"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
@@ -28,7 +27,6 @@ const (
 	scopePerps          = "perps"
 	productSpot         = "spot"
 	maxBlockedCountries = 250
-	maxPolicyLeverage   = 100
 )
 
 // countryPattern is the shape of an ISO 3166-1 alpha-2 country code, the same as the database rule.
@@ -90,16 +88,12 @@ func (s *service) saveTradingPolicy(ctx context.Context, app model.App, by calle
 
 // newTradingPolicy checks a policy request and turns it into the row to save.
 func newTradingPolicy(appID int, by caller, req tradingPolicyRequest) (model.AppTradingPolicy, error) {
-	top := decimal.NewFromInt(maxPolicyLeverage)
-	leverage := func(name string, v *decimal.Decimal) httpapi.DecimalRule {
-		return httpapi.DecimalRule{Name: name, Value: v, Min: decimal.NewFromInt(1), Max: top, Places: 1}
-	}
 	err := httpapi.CheckDecimals(
-		leverage("max_leverage", req.MaxLeverage),
-		leverage("leverage_caps.crypto", req.LeverageCaps.Crypto),
-		leverage("leverage_caps.stocks", req.LeverageCaps.Stocks),
-		leverage("leverage_caps.commodities", req.LeverageCaps.Commodities),
-		leverage("leverage_caps.forex", req.LeverageCaps.Forex),
+		httpapi.LeverageRule("max_leverage", req.MaxLeverage),
+		httpapi.LeverageRule("leverage_caps.crypto", req.LeverageCaps.Crypto),
+		httpapi.LeverageRule("leverage_caps.stocks", req.LeverageCaps.Stocks),
+		httpapi.LeverageRule("leverage_caps.commodities", req.LeverageCaps.Commodities),
+		httpapi.LeverageRule("leverage_caps.forex", req.LeverageCaps.Forex),
 	)
 	if err != nil {
 		return model.AppTradingPolicy{}, err
@@ -194,11 +188,11 @@ func samePolicy(a, b model.AppTradingPolicy) bool {
 		{a.MaxLeverageForex, b.MaxLeverageForex},
 	}
 	for _, pair := range amounts {
-		if !credential.SameAmount(pair[0], pair[1]) {
+		if !httpapi.SameAmount(pair[0], pair[1]) {
 			return false
 		}
 	}
 	sameLists := slices.Equal(a.BlockedCountries, b.BlockedCountries) && slices.Equal(a.BlockedPerpsCountries, b.BlockedPerpsCountries)
-	samePins := credential.SameText(a.PinnedPerpsVenue, b.PinnedPerpsVenue) && credential.SameText(a.PinnedSpotVenue, b.PinnedSpotVenue)
+	samePins := httpapi.SameText(a.PinnedPerpsVenue, b.PinnedPerpsVenue) && httpapi.SameText(a.PinnedSpotVenue, b.PinnedSpotVenue)
 	return sameLists && samePins
 }

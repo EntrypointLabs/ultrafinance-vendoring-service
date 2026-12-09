@@ -1,4 +1,4 @@
-// Holds the agent rules. Create and update check the name, tools and daily spend limit; an unchanged update writes
+// Holds the agent rules. Create and update check the name, tools, limits, markets, channel and expiry; an unchanged update writes
 // nothing. Pause, resume and retire share moveAgent, which locks the row, skips a status already held and never brings
 // back a retired agent; retiring revokes the agent's keys in the same transaction. Pause all and resume all move every
 // agent still in the old status in one guarded update and audit each one.
@@ -11,10 +11,13 @@ import (
 	"slices"
 	"time"
 
+	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"github.com/uptrace/bun"
 
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 )
@@ -25,9 +28,20 @@ func (s *Service) CreateAgent(ctx context.Context, by Caller, req CreateAgentReq
 	if err != nil {
 		return model.Agent{}, err
 	}
-	row := model.Agent{AppID: by.AppID, ID: store.NewID(), Status: AgentActive, CreatedBy: creator}
-	patch := UpdateAgentRequest{Name: &req.Name, Purpose: req.Purpose, AllowedTools: &req.AllowedTools}
-	patch.SpendLimitUSDDay.Set, patch.SpendLimitUSDDay.Value = true, req.SpendLimitUSDDay
+	row := model.Agent{AppID: by.AppID, ID: store.NewID(), Status: AgentActive, Access: apikey.AgentAccessBoth, CreatedBy: creator}
+	patch := UpdateAgentRequest{
+		Name:             &req.Name,
+		Purpose:          req.Purpose,
+		AllowedTools:     &req.AllowedTools,
+		SpendLimitUSDDay: httpapi.Nullable[decimal.Decimal]{Set: true, Value: req.SpendLimitUSDDay},
+		OrderLimitUSD:    httpapi.Nullable[decimal.Decimal]{Set: true, Value: req.OrderLimitUSD},
+		MaxLeverage:      httpapi.Nullable[decimal.Decimal]{Set: true, Value: req.MaxLeverage},
+		AllowedMarkets:   httpapi.Nullable[[]string]{Set: true, Value: req.AllowedMarkets},
+		ExpiresAt:        httpapi.Nullable[time.Time]{Set: true, Value: req.ExpiresAt},
+	}
+	if req.Access != "" {
+		patch.Access = &req.Access
+	}
 	if err := applyAgentDetails(&row, patch); err != nil {
 		return model.Agent{}, err
 	}
@@ -192,6 +206,40 @@ func applyAgentDetails(row *model.Agent, req UpdateAgentRequest) error {
 			return err
 		}
 		row.SpendLimitUSDDay = req.SpendLimitUSDDay.Value
+	}
+	if req.Access != nil {
+		row.Access = *req.Access
+	}
+	return applyAgentLimits(row, req)
+}
+
+// applyAgentLimits checks the order limit, leverage cap, market list and expiry that were sent and copies them onto the agent.
+func applyAgentLimits(row *model.Agent, req UpdateAgentRequest) error {
+	if req.OrderLimitUSD.Set {
+		if err := checkOrderLimit(req.OrderLimitUSD.Value); err != nil {
+			return err
+		}
+		row.OrderLimitUSD = req.OrderLimitUSD.Value
+	}
+	if req.MaxLeverage.Set {
+		if err := httpapi.CheckDecimals(httpapi.LeverageRule("max_leverage", req.MaxLeverage.Value)); err != nil {
+			return err
+		}
+		row.MaxLeverage = req.MaxLeverage.Value
+	}
+	if req.AllowedMarkets.Set {
+		markets, err := checkMarkets(req.AllowedMarkets.Value)
+		if err != nil {
+			return err
+		}
+		row.AllowedMarkets = markets
+	}
+	if req.ExpiresAt.Set {
+		expires, err := checkExpiry(req.ExpiresAt.Value, row.ExpiresAt)
+		if err != nil {
+			return err
+		}
+		row.ExpiresAt = expires
 	}
 	return nil
 }

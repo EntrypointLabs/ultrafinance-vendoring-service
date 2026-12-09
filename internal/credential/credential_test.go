@@ -11,10 +11,13 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,6 +41,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/testdb"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/upstream"
 )
 
 // These are the probe route behind the real API key guard, the names the test guards are built with and the webhook secret grace time.
@@ -57,13 +61,48 @@ type tenant struct {
 	app  model.App
 }
 
-// site is the service's real routes and guards on a fresh database holding two separate tenants.
+// site is the service's real routes and guards on a fresh database holding two separate tenants, with a stand-in for routing's agent spend route.
 type site struct {
 	db      *postgres.DB
 	sealer  secret.Sealer
 	engine  *gin.Engine
 	service *auth.Signer
+	spend   *fakeSpend
 	a, b    tenant
+}
+
+// fakeSpend stands in for routing's agent spend route: it answers what each agent spent today, or fails when told to.
+type fakeSpend struct {
+	mu     sync.Mutex
+	spent  map[string]string
+	failed bool
+	asked  []string
+}
+
+// ServeHTTP answers the spend of the agents asked about, leaving out those with none.
+func (f *fakeSpend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failed || r.URL.Path != agentSpendPath {
+		http.Error(w, "down", http.StatusInternalServerError)
+		return
+	}
+	f.asked = r.URL.Query()["agent_id"]
+	items := []agentSpendItem{}
+	for _, id := range f.asked {
+		if amount, ok := f.spent[id]; ok {
+			items = append(items, agentSpendItem{AgentID: uuid.MustParse(id), SpentUSD: amount})
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"day": "2026-12-09", "items": items})
+}
+
+// set changes what the stand-in answers: the spend per agent id and whether it fails.
+func (f *fakeSpend) set(spent map[string]string, failed bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.spent, f.failed = spent, failed
 }
 
 // call describes one HTTP request made in a test.
@@ -104,8 +143,11 @@ func newSiteWith(t *testing.T, limits abuse.Settings) site {
 	})
 	deps := httpapi.Deps{DB: db, Log: zap.NewNop(), Sealer: sealer, Cfg: cfg, Errors: httpapi.NewErrorMapper()}
 	engine := gin.New()
-	httpapi.Register(engine, deps, guards, "{}", Register, probe)
-	return site{db: db, sealer: sealer, engine: engine, service: service, a: newTenant(t, db), b: newTenant(t, db)}
+	spend := &fakeSpend{}
+	routing := httptest.NewServer(spend)
+	t.Cleanup(routing.Close)
+	httpapi.Register(engine, deps, guards, "{}", Register(upstream.New("routing", routing.URL, routing.Client())), probe)
+	return site{db: db, sealer: sealer, engine: engine, service: service, spend: spend, a: newTenant(t, db), b: newTenant(t, db)}
 }
 
 // newVerifier returns a token checker that trusts a local, empty staff key set and the given service signer's keys.
@@ -516,6 +558,126 @@ func TestAgentLifecycle(t *testing.T) {
 	require.Equal(t, http.StatusConflict, s.do(t, patch).Code)
 	in := call{method: http.MethodPost, path: base(s.a) + "/api-keys", token: admin, retry: "late-bot", body: botReq}
 	require.Equal(t, http.StatusUnprocessableEntity, s.do(t, in).Code)
+}
+
+// TestAgentLimits checks an agent's order limit, leverage cap, markets, channel and expiry round trip on create and update, each validation rule, that a repeat writes nothing, and what the agent spent today on reads.
+func TestAgentLimits(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	admin := s.signIn(t, s.a, authn.RoleAdmin, true)
+	agentsPath := base(s.a) + "/agents"
+	expires := store.Now().Add(48 * time.Hour).Truncate(time.Second)
+	body := map[string]any{
+		"name": "Trader", "order_limit_usd": "500.00", "max_leverage": "20", "allowed_markets": []string{" BTC-PERP ", "eth-perp", "BTC-PERP"},
+		"access": "mcp", "expires_at": expires.Format(time.RFC3339),
+	}
+	create := call{method: http.MethodPost, path: agentsPath, token: admin, retry: "limits-1", body: body}
+	raw := fetch[map[string]any](t, s, create, http.StatusCreated)
+	require.Equal(t, []any{"500", "20", []any{"BTC-PERP", "eth-perp"}, "mcp", nil}, []any{raw["order_limit_usd"], raw["max_leverage"], raw["allowed_markets"], raw["access"], raw["spent_usd_today"]})
+	agent := fetch[AgentResponse](t, s, create, http.StatusCreated)
+	require.True(t, expires.Equal(*agent.ExpiresAt))
+	require.Equal(t, 1, s.auditCount(t, s.a.app.AppID, actionAgentCreated))
+	agentPath := agentsPath + "/" + agent.ID.String()
+
+	plain := fetch[map[string]any](t, s, call{method: http.MethodPost, path: agentsPath, token: admin, retry: "limits-2", body: map[string]any{"name": "Plain"}}, http.StatusCreated)
+	require.Equal(t, []any{nil, nil, nil, "both", nil}, []any{plain["order_limit_usd"], plain["max_leverage"], plain["allowed_markets"], plain["access"], plain["expires_at"]})
+
+	long := strings.Repeat("m", 65)
+	many := make([]string, 201)
+	for i := range many {
+		many[i] = "M" + strconv.Itoa(i)
+	}
+	for name, bad := range map[string]map[string]any{
+		"zero order limit":         {"order_limit_usd": "0"},
+		"order limit three places": {"order_limit_usd": "1.001"},
+		"leverage below 1":         {"max_leverage": "0.9"},
+		"leverage above 100":       {"max_leverage": "100.5"},
+		"leverage two places":      {"max_leverage": "2.25"},
+		"no markets":               {"allowed_markets": []string{}},
+		"blank market":             {"allowed_markets": []string{" "}},
+		"long market":              {"allowed_markets": []string{long}},
+		"too many markets":         {"allowed_markets": many},
+		"past expiry":              {"expires_at": store.Now().Add(-time.Hour).Format(time.RFC3339)},
+	} {
+		in := map[string]any{"name": "Bad"}
+		maps.Copy(in, bad)
+		require.Equal(t, http.StatusUnprocessableEntity, s.do(t, call{method: http.MethodPost, path: agentsPath, token: admin, retry: uuid.NewString(), body: in}).Code, name)
+		require.Equal(t, http.StatusUnprocessableEntity, s.do(t, call{method: http.MethodPatch, path: agentPath, token: admin, body: bad}).Code, name)
+	}
+	require.Equal(t, http.StatusBadRequest, s.do(t, call{method: http.MethodPatch, path: agentPath, token: admin, body: map[string]any{"access": "web"}}).Code)
+	require.Zero(t, s.auditCount(t, s.a.app.AppID, actionAgentUpdated))
+
+	same := call{method: http.MethodPatch, path: agentPath, token: admin, body: body}
+	require.Equal(t, "mcp", fetch[AgentResponse](t, s, same, http.StatusOK).Access)
+	require.Zero(t, s.auditCount(t, s.a.app.AppID, actionAgentUpdated), "the same details write nothing")
+	patch := call{method: http.MethodPatch, path: agentPath, token: admin, body: map[string]any{"order_limit_usd": "750.5", "max_leverage": nil, "allowed_markets": nil, "access": "api", "expires_at": nil}}
+	for range 2 {
+		updated := fetch[map[string]any](t, s, patch, http.StatusOK)
+		require.Equal(t, []any{"750.5", nil, nil, "api", nil}, []any{updated["order_limit_usd"], updated["max_leverage"], updated["allowed_markets"], updated["access"], updated["expires_at"]})
+	}
+	require.Equal(t, 1, s.auditCount(t, s.a.app.AppID, actionAgentUpdated))
+	kept := fetch[AgentResponse](t, s, call{method: http.MethodPatch, path: agentPath, token: admin, body: map[string]any{"name": "Renamed"}}, http.StatusOK)
+	require.Equal(t, []any{"Renamed", "api", "750.5"}, []any{kept.Name, kept.Access, kept.OrderLimitUSD.String()}, "fields left out stay")
+	trail := s.auditText(t, s.a.app.AppID)
+	require.Contains(t, trail, `"order_limit_usd":"750.5"`)
+	require.Contains(t, trail, `"access":"api"`)
+
+	s.spend.set(map[string]string{agent.ID.String(): "12.50"}, false)
+	one := fetch[map[string]any](t, s, call{method: http.MethodGet, path: agentPath, token: admin}, http.StatusOK)
+	require.Equal(t, "12.50", one["spent_usd_today"])
+	list := fetch[httpapi.List[AgentResponse]](t, s, call{method: http.MethodGet, path: agentsPath, token: admin}, http.StatusOK)
+	require.Len(t, list.Items, 2)
+	require.Equal(t, []string{"0.00", "12.50"}, []string{*list.Items[0].SpentUSDToday, *list.Items[1].SpentUSDToday})
+	require.Len(t, s.spend.asked, 2)
+	s.spend.set(nil, true)
+	down := fetch[httpapi.List[AgentResponse]](t, s, call{method: http.MethodGet, path: agentsPath, token: admin}, http.StatusOK)
+	require.Len(t, down.Items, 2)
+	require.Nil(t, down.Items[0].SpentUSDToday, "routing failing leaves the spend out and the list still answers")
+	off := []AgentResponse{{ID: agent.ID}}
+	handler{routing: upstream.New("routing", "", nil)}.addSpend(context.Background(), off)
+	require.Nil(t, off[0].SpentUSDToday, "routing not configured leaves the spend out")
+}
+
+// TestAgentChannelAndExpiry checks the internal key check returns an agent's limits, markets and channel, that the REST key guard refuses an MCP-only agent, and that an expired agent's key answers 401 agent_expired.
+func TestAgentChannelAndExpiry(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	admin := s.signIn(t, s.a, authn.RoleAdmin, true)
+	service, err := s.service.ServiceTokenWithScopes(testAudience, httpapi.ScopeInternalRead)
+	require.NoError(t, err)
+	agentsPath := base(s.a) + "/agents"
+	body := map[string]any{"name": "Trader", "order_limit_usd": "500", "max_leverage": "20", "allowed_markets": []string{"BTC-PERP", "ETH-PERP"}, "access": "mcp"}
+	agent := fetch[AgentResponse](t, s, call{method: http.MethodPost, path: agentsPath, token: admin, retry: "channel-agent", body: body}, http.StatusCreated)
+	bot := s.mint(t, admin, CreateAPIKeyRequest{Kind: apikey.KindAgent, Mode: ModeTest, Label: "bot", Scopes: []string{apikey.ScopeTradingWrite}, AgentID: &agent.ID})
+	ask := VerifyAPIKeyRequest{Token: bot.Token, IP: "203.0.113.7"}
+
+	got := fetch[map[string]any](t, s, call{method: http.MethodPost, path: verifyPath, token: service, body: ask}, http.StatusOK)
+	require.Equal(t, []any{"500.00", "20.0", []any{"BTC-PERP", "ETH-PERP"}, "mcp"}, []any{got["agent_order_limit_usd"], got["agent_max_leverage"], got["agent_allowed_markets"], got["agent_access"]})
+	require.NotContains(t, got, "agent_spend_limit_usd_day")
+	probe := s.do(t, call{method: http.MethodGet, path: probePath, token: bot.Token})
+	require.Equal(t, http.StatusForbidden, probe.Code)
+	require.Equal(t, apikey.CodeAgentAccessDenied, errorCode(t, probe))
+
+	clear := map[string]any{"order_limit_usd": nil, "max_leverage": nil, "allowed_markets": nil, "access": "both"}
+	fetch[AgentResponse](t, s, call{method: http.MethodPatch, path: agentsPath + "/" + agent.ID.String(), token: admin, body: clear}, http.StatusOK)
+	got = fetch[map[string]any](t, s, call{method: http.MethodPost, path: verifyPath, token: service, body: ask}, http.StatusOK)
+	require.Equal(t, "both", got["agent_access"])
+	for _, field := range []string{"agent_order_limit_usd", "agent_max_leverage", "agent_allowed_markets"} {
+		require.NotContains(t, got, field)
+	}
+	require.Equal(t, http.StatusOK, s.probeStatus(t, bot.Token, ""))
+	server := s.mint(t, admin, secretKey())
+	plain := fetch[map[string]any](t, s, call{method: http.MethodPost, path: verifyPath, token: service, body: VerifyAPIKeyRequest{Token: server.Token, IP: "203.0.113.7"}}, http.StatusOK)
+	require.NotContains(t, plain, "agent_access")
+
+	_, err = s.db.NewUpdate().Model((*model.Agent)(nil)).Set("expires_at = ?", store.Now().Add(-time.Minute)).Where("id = ?", agent.ID).Exec(context.Background())
+	require.NoError(t, err)
+	expired := s.verify(t, service, ask)
+	require.Equal(t, http.StatusUnauthorized, expired.Code)
+	require.Equal(t, apikey.CodeAgentExpired, errorCode(t, expired))
+	probe = s.do(t, call{method: http.MethodGet, path: probePath, token: bot.Token})
+	require.Equal(t, http.StatusUnauthorized, probe.Code)
+	require.Equal(t, apikey.CodeAgentExpired, errorCode(t, probe))
 }
 
 // TestWebhookLifecycle walks an endpoint through create, update, disable, enable and secret rotation, then lists its deliveries.

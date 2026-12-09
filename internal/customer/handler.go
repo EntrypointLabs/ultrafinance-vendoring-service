@@ -1,4 +1,4 @@
-// Holds the handlers every kind of caller shares: create, get, list, update, freeze and risk state. The app comes from the sign-in checks, or, for another backend service, from the app id in
+// Holds the handlers every kind of caller shares: create, get, list, update, country, freeze and risk state. The app comes from the sign-in checks, or, for another backend service, from the app id in
 // the URL. Each handler reads the id and body, calls the one shared service and writes the customer back.
 
 package customer
@@ -176,7 +176,7 @@ func filterOf(q httpapi.Query, byRef bool) Filter {
 	return f
 }
 
-// update changes a customer's tier, refusing a request without a reason when one is needed.
+// update changes a customer's tier, country or both, refusing a request without a reason when one is needed.
 func (h handler) update(c *gin.Context, needsReason bool) {
 	var req UpdateRequest
 	if err := httpapi.Bind(c, &req); err != nil {
@@ -190,6 +190,19 @@ func (h handler) update(c *gin.Context, needsReason bool) {
 	}
 	h.change(c, func(ctx context.Context, app model.App, actor audit.Actor, id uuid.UUID) (model.Customer, error) {
 		return h.svc.Update(ctx, app, actor, id, req)
+	})
+}
+
+// country sets or clears the country a customer is in.
+func (h handler) country(c *gin.Context) {
+	var req CountryRequest
+	if err := httpapi.Bind(c, &req); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	h.change(c, func(ctx context.Context, app model.App, actor audit.Actor, id uuid.UUID) (model.Customer, error) {
+		update := UpdateRequest{Country: httpapi.Nullable[string]{Set: true, Value: req.Country}}
+		return h.svc.Update(ctx, app, actor, id, update)
 	})
 }
 

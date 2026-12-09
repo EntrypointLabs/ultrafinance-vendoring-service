@@ -9,7 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
@@ -18,6 +21,7 @@ import (
 	"github.com/uptrace/bun"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/config"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
@@ -49,7 +53,15 @@ const (
 	actionRiskStateSet = "customer.risk_state_set"
 )
 
+// CodeRegionBlocked is the error code sent when a customer's country is blocked by the app's trading policy.
+const CodeRegionBlocked = "region_blocked"
+
+// countryPattern is the shape of an ISO 3166-1 alpha-2 country code, the same as the database rule.
+var countryPattern = regexp.MustCompile(`^[A-Z]{2}$`)
+
 var errClosed = httperror.Conflict("customer is closed")
+
+var errRegionBlocked = httperror.New(http.StatusForbidden, CodeRegionBlocked, "the app's trading policy blocks customers from this country")
 
 // Service holds the rules for customers, shared by every kind of caller.
 type Service struct {
@@ -84,6 +96,11 @@ func (s *Service) Create(ctx context.Context, app model.App, actor audit.Actor, 
 	if err := validateTier(req.Tier); err != nil {
 		return model.Customer{}, false, err
 	}
+	country, err := s.allowedCountry(ctx, app.AppID, req.Country)
+	if err != nil {
+		return model.Customer{}, false, err
+	}
+	req.Country = country
 	macs, err := s.refMACs(req.Ref)
 	if err != nil {
 		return model.Customer{}, false, err
@@ -138,6 +155,7 @@ func (s *Service) newCustomer(appID int, req CreateRequest) (model.Customer, err
 		HMACKeyVersion: version,
 		Status:         statusActive,
 		RiskState:      riskClear,
+		Country:        req.Country,
 		FirstSeenAt:    now,
 		CreatedAt:      now,
 		UpdatedAt:      now,
@@ -188,24 +206,55 @@ func (s *Service) List(ctx context.Context, app model.App, f Filter, page store.
 	return listCustomers(ctx, s.db, app.AppID, f, macs, page)
 }
 
-// Update changes the tier of a customer that is not closed and records the reason when one is given.
+// Update changes the tier, the country or both of a customer that is not closed and records the reason when one is given; sending what it already has changes nothing.
 func (s *Service) Update(ctx context.Context, app model.App, actor audit.Actor, id uuid.UUID, req UpdateRequest) (model.Customer, error) {
-	if req.Tier == nil {
-		return model.Customer{}, httperror.BadRequest("tier is required")
+	if req.Tier == nil && !req.Country.Set {
+		return model.Customer{}, httperror.BadRequest("tier or country is required")
 	}
 	if err := validateTier(req.Tier); err != nil {
+		return model.Customer{}, err
+	}
+	country, err := s.allowedCountry(ctx, app.AppID, req.Country.Value)
+	if err != nil {
 		return model.Customer{}, err
 	}
 	return s.apply(ctx, app, actor, id, func(c *model.Customer) (*change, error) {
 		if c.Status == statusClosed {
 			return nil, errClosed
 		}
-		if *req.Tier == c.Tier {
+		columns := []string{}
+		if req.Tier != nil && *req.Tier != c.Tier {
+			c.Tier = *req.Tier
+			columns = append(columns, "tier")
+		}
+		if req.Country.Set && !httpapi.SameText(country, c.Country) {
+			c.Country = country
+			columns = append(columns, "country")
+		}
+		if len(columns) == 0 {
 			return nil, nil
 		}
-		c.Tier = *req.Tier
-		return &change{action: actionUpdated, reason: req.Reason, columns: []string{"tier"}}, nil
+		return &change{action: actionUpdated, reason: req.Reason, columns: columns}, nil
 	})
+}
+
+// allowedCountry returns a country code in upper case, refusing one that is not two letters or that the app's trading policy in force blocks.
+func (s *Service) allowedCountry(ctx context.Context, appID int, country *string) (*string, error) {
+	if country == nil {
+		return nil, nil
+	}
+	code := strings.ToUpper(strings.TrimSpace(*country))
+	if !countryPattern.MatchString(code) {
+		return nil, httperror.BadRequest("country must be a two-letter country code such as US")
+	}
+	blocked, err := blockedCountries(ctx, s.db, appID)
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains(blocked, code) {
+		return nil, errRegionBlocked
+	}
+	return &code, nil
 }
 
 // Freeze stops an active customer; freezing a frozen customer again changes nothing.
@@ -255,21 +304,21 @@ func (s *Service) Close(ctx context.Context, app model.App, actor audit.Actor, i
 	})
 }
 
-// Erase forgets who a customer is: it drops the reference fingerprint, the public name they chose as a copy trader and the sign-up fingerprints of their referral.
+// Erase forgets who a customer is: it drops the reference fingerprint, the country, the public name they chose as a copy trader and the sign-up fingerprints of their referral.
 func (s *Service) Erase(ctx context.Context, app model.App, actor audit.Actor, id uuid.UUID) (model.Customer, error) {
 	return s.apply(ctx, app, actor, id, func(c *model.Customer) (*change, error) {
 		if c.ShreddedAt != nil {
 			return nil, nil
 		}
 		now := store.Now()
-		c.RefHMAC, c.ShreddedAt = nil, &now
+		c.RefHMAC, c.Country, c.ShreddedAt = nil, nil, &now
 		also := func(ctx context.Context, tx bun.Tx) error {
 			if err := clearTraderName(ctx, tx, app.AppID, id); err != nil {
 				return err
 			}
 			return clearReferralSignals(ctx, tx, app.AppID, id)
 		}
-		return &change{action: actionErased, columns: []string{"ref_hmac", "shredded_at"}, also: also}, nil
+		return &change{action: actionErased, columns: []string{"ref_hmac", "country", "shredded_at"}, also: also}, nil
 	})
 }
 

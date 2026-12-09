@@ -801,6 +801,16 @@ definitions:
     type: object
   credential.AgentResponse:
     properties:
+      access:
+        enum:
+        - api
+        - mcp
+        - both
+        type: string
+      allowed_markets:
+        items:
+          type: string
+        type: array
       allowed_tools:
         items:
           type: string
@@ -809,15 +819,26 @@ definitions:
         type: string
       created_by:
         type: string
+      expires_at:
+        type: string
       id:
         type: string
+      max_leverage:
+        example: "10"
+        type: string
       name:
+        type: string
+      order_limit_usd:
+        example: "500"
         type: string
       paused_at:
         type: string
       purpose:
         type: string
       spend_limit_usd_day:
+        type: string
+      spent_usd_today:
+        example: "12.50"
         type: string
       status:
         type: string
@@ -882,13 +903,35 @@ definitions:
     type: object
   credential.CreateAgentRequest:
     properties:
+      access:
+        default: both
+        enum:
+        - api
+        - mcp
+        - both
+        type: string
+      allowed_markets:
+        example:
+        - BTC-PERP
+        - ETH-PERP
+        items:
+          type: string
+        type: array
       allowed_tools:
         items:
           type: string
         maxItems: 100
         type: array
+      expires_at:
+        type: string
+      max_leverage:
+        example: "10"
+        type: string
       name:
         maxLength: 100
+        type: string
+      order_limit_usd:
+        example: "500.00"
         type: string
       purpose:
         maxLength: 500
@@ -1016,13 +1059,35 @@ definitions:
     type: object
   credential.UpdateAgentRequest:
     properties:
+      access:
+        enum:
+        - api
+        - mcp
+        - both
+        type: string
+      allowed_markets:
+        example:
+        - BTC-PERP
+        - ETH-PERP
+        items:
+          type: string
+        type: array
       allowed_tools:
         items:
           type: string
         maxItems: 100
         type: array
+      expires_at:
+        format: date-time
+        type: string
+      max_leverage:
+        example: "10"
+        type: string
       name:
         maxLength: 100
+        type: string
+      order_limit_usd:
+        example: "500.00"
         type: string
       purpose:
         maxLength: 500
@@ -1045,7 +1110,23 @@ definitions:
     type: object
   credential.VerifiedAPIKeyResponse:
     properties:
+      agent_access:
+        enum:
+        - api
+        - mcp
+        - both
+        type: string
+      agent_allowed_markets:
+        items:
+          type: string
+        type: array
       agent_id:
+        type: string
+      agent_max_leverage:
+        example: "10.0"
+        type: string
+      agent_order_limit_usd:
+        example: "500.00"
         type: string
       agent_spend_limit_usd_day:
         example: "250.00"
@@ -1159,8 +1240,17 @@ definitions:
       url:
         type: string
     type: object
+  customer.CountryRequest:
+    properties:
+      country:
+        example: US
+        type: string
+    type: object
   customer.CreateRequest:
     properties:
+      country:
+        example: US
+        type: string
       ref:
         maxLength: 255
         type: string
@@ -1174,6 +1264,9 @@ definitions:
   customer.CustomerView:
     properties:
       closed_at:
+        type: string
+      country:
+        example: US
         type: string
       created_at:
         type: string
@@ -1225,6 +1318,9 @@ definitions:
     type: object
   customer.UpdateRequest:
     properties:
+      country:
+        example: US
+        type: string
       reason:
         maxLength: 500
         type: string
@@ -1232,8 +1328,6 @@ definitions:
         maximum: 9
         minimum: 0
         type: integer
-    required:
-    - tier
     type: object
   customer.WalletView:
     properties:
@@ -7513,7 +7607,9 @@ paths:
       - access grants
   /console/v1/organizations/{org_id}/apps/{app_id}/agents:
     get:
-      description: Lists the app's agents, newest first. Any member of the organization
+      description: Lists the app's agents, newest first. spent_usd_today is what each
+        agent spent today (UTC) as routing counts it, "0.00" when nothing, and null
+        when routing is not configured or did not answer. Any member of the organization
         may call it.
       parameters:
       - description: Organization id
@@ -7573,8 +7669,13 @@ paths:
     post:
       consumes:
       - application/json
-      description: Adds an active agent to the app. Needs the admin role. Retry safely
-        with the same Idempotency-Key.
+      description: 'Adds an active agent to the app. Optional limits: spend_limit_usd_day,
+        order_limit_usd (above 0, two decimals), max_leverage (1 to 100, one decimal),
+        allowed_markets (1 to 200 market symbols of 1 to 64 characters, kept as given;
+        null or left out means every market), access (api, mcp or both, default both:
+        the channel its keys may be used on) and expires_at (a future time after which
+        its keys answer 401 agent_expired). spent_usd_today is null on this reply.
+        Needs the admin role. Retry safely with the same Idempotency-Key.'
       parameters:
       - description: Organization id
         in: path
@@ -7631,8 +7732,10 @@ paths:
       - agents
   /console/v1/organizations/{org_id}/apps/{app_id}/agents/{agent_id}:
     get:
-      description: Shows one agent of the app. Any member of the organization may
-        call it.
+      description: Shows one agent of the app. spent_usd_today is what the agent spent
+        today (UTC) as routing counts it, "0.00" when nothing, and null when routing
+        is not configured or did not answer. Any member of the organization may call
+        it.
       parameters:
       - description: Organization id
         in: path
@@ -7672,10 +7775,12 @@ paths:
     patch:
       consumes:
       - application/json
-      description: Changes the name, purpose, allowed tools or daily spend limit of
-        an agent that is not retired. Fields left out stay as they are; a null spend
-        limit removes it. Needs the admin role. Sending the same values again changes
-        nothing.
+      description: Changes the name, purpose, allowed tools, daily spend limit, order_limit_usd,
+        max_leverage, allowed_markets, access or expires_at of an agent that is not
+        retired. Fields left out stay as they are; null removes a limit, the market
+        list (every market again) or the expiry. A new expires_at must be in the future.
+        spent_usd_today is null on this reply. Needs the admin role. Sending the same
+        values again changes nothing.
       parameters:
       - description: Organization id
         in: path
@@ -9275,11 +9380,14 @@ paths:
     patch:
       consumes:
       - application/json
-      description: 'Changes the customer''s KYC tier (0 to 9) and records the reason
-        in the audit trail as customer.updated. The new tier applies from the customer''s
-        next order: the wallet service reads it each time it checks the tier''s limits.
-        Sending the current tier changes nothing; a closed customer answers 409. Needs
-        the admin role or higher and a recent second factor check.'
+      description: 'Changes the customer''s KYC tier (0 to 9), country or both (send
+        at least one) and records the reason in the audit trail as customer.updated.
+        The new tier applies from the customer''s next order: the wallet service reads
+        it each time it checks the tier''s limits. country is a two-letter ISO code
+        (stored in upper case) and null clears it; a country the app''s trading policy
+        blocks from everything answers 403 region_blocked. Sending the current values
+        changes nothing; a closed customer answers 409. Needs the admin role or higher
+        and a recent second factor check.'
       parameters:
       - description: Organization id
         in: path
@@ -9296,7 +9404,7 @@ paths:
         name: customer_id
         required: true
         type: string
-      - description: New tier and the reason, which is required here
+      - description: New tier, country or both and the reason, which is required here
         in: body
         name: request
         required: true
@@ -9318,7 +9426,8 @@ paths:
           schema:
             $ref: '#/definitions/httperror.Response'
         "403":
-          description: Admin role or second factor needed
+          description: Admin role or second factor needed, or the country is blocked
+            (region_blocked)
           schema:
             $ref: '#/definitions/httperror.Response'
         "404":
@@ -9339,7 +9448,85 @@ paths:
             $ref: '#/definitions/httperror.Response'
       security:
       - SessionAuth: []
-      summary: Change a customer's tier
+      summary: Change a customer's tier or country
+      tags:
+      - console customers
+  /console/v1/organizations/{org_id}/apps/{app_id}/customers/{customer_id}/country:
+    put:
+      consumes:
+      - application/json
+      description: Sets the country the customer is in as a two-letter ISO code (stored
+        in upper case), or clears it with null. A country the app's trading policy
+        blocks from everything answers 403 region_blocked. Setting the current country
+        changes nothing; a closed customer answers 409. Audited as customer.updated.
+        Needs the operator role or higher, a recent second factor check and an Idempotency-Key.
+      parameters:
+      - description: Organization id
+        in: path
+        name: org_id
+        required: true
+        type: string
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: string
+      - description: Customer id
+        in: path
+        name: customer_id
+        required: true
+        type: string
+      - description: Replay key, at most 255 bytes
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: The country, or null to clear it
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/customer.CountryRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/customer.CustomerView'
+        "400":
+          description: Invalid input or missing Idempotency-Key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid credentials
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Caller may not do this, a recent second factor check is required,
+            or the country is blocked (region_blocked)
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found, or it belongs to another app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Clashes with the current state, or the Idempotency-Key is still
+            running
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - SessionAuth: []
+      summary: Set a customer's country
       tags:
       - console customers
   /console/v1/organizations/{org_id}/apps/{app_id}/customers/{customer_id}/freeze:
@@ -15149,9 +15336,12 @@ paths:
         as the /v1 key guard does: the secret, expiry, revocation, the app accepting
         the key, an agent key''s agent being active, and the caller''s address (secret
         and agent keys) or website or mobile app (publishable keys). An agent key
-        also returns its agent_id and the agent''s daily spend limit in USD, agent_spend_limit_usd_day,
-        which is left out when the agent has no limit. Records the key''s last use.
-        Needs a service token with the vendoring:read scope. Read-only, so no Idempotency-Key.
+        also returns its agent_id, the agent''s limits (agent_spend_limit_usd_day,
+        agent_order_limit_usd, agent_max_leverage) and agent_allowed_markets, each
+        left out when the agent has none, and agent_access (api, mcp or both), the
+        channel its keys may be used on; the caller enforces these. An agent past
+        its expires_at answers 401 agent_expired. Records the key''s last use. Needs
+        a service token with the vendoring:read scope. Read-only, so no Idempotency-Key.
         Failed checks here never lock the calling service out.'
       parameters:
       - description: The caller's token and where the caller came from
@@ -15173,7 +15363,8 @@ paths:
             $ref: '#/definitions/httperror.Response'
         "401":
           description: 'invalid_api_key: unknown, wrong, expired or revoked key, or
-            the app does not accept it; or a missing or invalid service token'
+            the app does not accept it; agent_expired: the key''s agent is past its
+            expiry; or a missing or invalid service token'
           schema:
             $ref: '#/definitions/httperror.Response'
         "403":
@@ -15563,8 +15754,9 @@ paths:
       - access grants
   /v1/agents:
     get:
-      description: Lists the app's agents, newest first. With an API key it needs
-        a secret key with the agents:read scope.
+      description: Lists the app's agents, newest first, each with what it spent today
+        in spent_usd_today (null when routing did not answer). With an API key it
+        needs a secret key with the agents:read scope.
       parameters:
       - description: Only agents in this status
         enum:
@@ -15616,7 +15808,8 @@ paths:
       - agents
   /v1/agents/{agent_id}:
     get:
-      description: Shows one agent of the app. With an API key it needs a secret key
+      description: Shows one agent of the app with what it spent today in spent_usd_today
+        (null when routing did not answer). With an API key it needs a secret key
         with the agents:read scope.
       parameters:
       - description: Agent id
@@ -17212,8 +17405,10 @@ paths:
       - application/json
       description: Registers one of the business's customers under its own reference.
         Only a keyed fingerprint of ref is stored and ref is never returned. If an
-        open customer with this ref exists it is returned with 200 instead of creating
-        a second one. Needs a secret key with the customers:write scope.
+        open customer with this ref exists it is returned unchanged with 200 instead
+        of creating a second one. country is an optional two-letter ISO code (stored
+        in upper case); a country the app's trading policy blocks from everything
+        answers 403 region_blocked. Needs a secret key with the customers:write scope.
       parameters:
       - description: 'Retry key; a replay returns the stored answer with Idempotent-Replayed:
           true'
@@ -17247,7 +17442,8 @@ paths:
           schema:
             $ref: '#/definitions/httperror.Response'
         "403":
-          description: Caller may not do this, or the key is a test key (test_key_read_only)
+          description: Caller may not do this, the key is a test key (test_key_read_only),
+            or the country is blocked (region_blocked)
           schema:
             $ref: '#/definitions/httperror.Response'
         "404":
@@ -17328,9 +17524,12 @@ paths:
     patch:
       consumes:
       - application/json
-      description: Changes the tier; an optional reason is kept in the audit trail.
-        Sending the current tier changes nothing. A closed customer cannot be changed.
-        Needs a secret key with the customers:write scope.
+      description: Changes the tier, the country or both; send at least one. An optional
+        reason is kept in the audit trail. country is a two-letter ISO code (stored
+        in upper case) and null clears it; a country the app's trading policy blocks
+        from everything answers 403 region_blocked. Sending the current values changes
+        nothing. A closed customer cannot be changed. Needs a secret key with the
+        customers:write scope.
       parameters:
       - description: Customer id
         in: path
@@ -17365,7 +17564,8 @@ paths:
           schema:
             $ref: '#/definitions/httperror.Response'
         "403":
-          description: Caller may not do this, or the key is a test key (test_key_read_only)
+          description: Caller may not do this, the key is a test key (test_key_read_only),
+            or the country is blocked (region_blocked)
           schema:
             $ref: '#/definitions/httperror.Response'
         "404":
@@ -17454,6 +17654,75 @@ paths:
       summary: Close a customer
       tags:
       - customers
+  /v1/customers/{customer_id}/country:
+    put:
+      consumes:
+      - application/json
+      description: Sets the country the customer is in as a two-letter ISO code (stored
+        in upper case), or clears it with null. A country the app's trading policy
+        blocks from everything answers 403 region_blocked. Setting the current country
+        changes nothing; a closed customer answers 409. Audited as customer.updated.
+        With an API key it needs a live secret server key (agent, publishable and
+        test keys are refused) with the customers:write scope, and an Idempotency-Key;
+        a replay returns the first response.
+      parameters:
+      - description: Customer id
+        in: path
+        name: customer_id
+        required: true
+        type: string
+      - description: The country, or null to clear it
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/customer.CountryRequest'
+      - description: Replay key, at most 255 bytes
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/customer.CustomerView'
+        "400":
+          description: Invalid input
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid API key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not a live secret server key, the key lacks the customers:write
+            scope, or the country is blocked (region_blocked)
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found, or it belongs to another app
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Clashes with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: Set a customer's country
+      tags:
+      - console customers
   /v1/customers/{customer_id}/erase:
     post:
       description: 'Right to erasure: drops the stored fingerprint of the business''s

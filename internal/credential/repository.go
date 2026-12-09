@@ -57,10 +57,10 @@ func insertRow(ctx context.Context, db bun.IDB, row any) error {
 	return store.Wrap(err)
 }
 
-// saveAgentDetails writes an agent's name, purpose, tools and spend limit unless the agent is retired.
+// saveAgentDetails writes an agent's name, purpose, tools, limits, markets, channel and expiry unless the agent is retired.
 func saveAgentDetails(ctx context.Context, db bun.IDB, row *model.Agent) error {
 	return store.Affected(db.NewUpdate().Model(row).
-		Column("name", "purpose", "spend_limit_usd_day", "updated_at").
+		Column("name", "purpose", "spend_limit_usd_day", "order_limit_usd", "max_leverage", "allowed_markets", "access", "expires_at", "updated_at").
 		Set("allowed_tools = ?", pgdialect.Array(row.AllowedTools)).
 		Where("app_id = ?", row.AppID).
 		Where("id = ?", row.ID).

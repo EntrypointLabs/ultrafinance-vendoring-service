@@ -14,11 +14,14 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 )
 
 // These are the event names a webhook endpoint can subscribe to; EventAll means every event.
@@ -59,6 +62,8 @@ const (
 	maxRotationGrace  = 7 * 24 * time.Hour
 	maxBundleIDLength = 155
 	maxSpendLimitExp  = 18
+	maxAllowedMarkets = 200
+	maxMarketNameLen  = 64
 	spendLimitPlaces  = 2
 	httpsDefaultPort  = "443"
 	localhostName     = "localhost"
@@ -238,6 +243,55 @@ func checkSpendLimit(limit *decimal.Decimal) error {
 		return invalid("spend_limit_usd_day", "must be a non-negative amount with at most two decimals")
 	}
 	return nil
+}
+
+// checkOrderLimit makes sure a per-order limit is above zero, has at most two decimals and fits the column.
+func checkOrderLimit(limit *decimal.Decimal) error {
+	if limit == nil {
+		return nil
+	}
+	if !limit.IsPositive() || !limit.Equal(limit.Round(spendLimitPlaces)) || limit.GreaterThanOrEqual(decimal.New(1, maxSpendLimitExp)) {
+		return invalid("order_limit_usd", "must be an amount above zero with at most two decimals")
+	}
+	return nil
+}
+
+// checkMarkets trims a list of allowed markets and drops repeats; no list means every market and an empty one is refused.
+func checkMarkets(markets *[]string) ([]string, error) {
+	if markets == nil {
+		return nil, nil
+	}
+	out, err := cleanList("allowed_markets", *markets, marketName)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 || len(out) > maxAllowedMarkets {
+		return nil, invalid("allowed_markets", "must name between 1 and "+strconv.Itoa(maxAllowedMarkets)+" markets, or be null for every market")
+	}
+	return out, nil
+}
+
+// marketName is a check that accepts a market symbol of 1 to 64 characters.
+func marketName(item string) (string, error) {
+	if item == "" || utf8.RuneCountInString(item) > maxMarketNameLen {
+		return "", errors.New("must be 1 to " + strconv.Itoa(maxMarketNameLen) + " characters")
+	}
+	return item, nil
+}
+
+// checkExpiry makes sure a new expiry time is still ahead and returns it as the database stores it; the time already stored is kept as it is.
+func checkExpiry(expires, stored *time.Time) (*time.Time, error) {
+	if expires == nil {
+		return nil, nil
+	}
+	at := expires.UTC().Truncate(time.Microsecond)
+	if stored != nil && stored.Equal(at) {
+		return stored, nil
+	}
+	if !at.After(store.Now()) {
+		return nil, invalid("expires_at", "must be in the future")
+	}
+	return &at, nil
 }
 
 // checkEvents makes sure every event name is known and collapses the list to "*" when it is present.

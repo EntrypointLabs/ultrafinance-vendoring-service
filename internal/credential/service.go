@@ -14,9 +14,9 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/google/uuid"
-	"github.com/shopspring/decimal"
 	"github.com/uptrace/bun"
 
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
@@ -101,25 +101,13 @@ func cleanOptional(value *string) *string {
 	return &trimmed
 }
 
-// SameText reports whether two optional texts are both missing or hold the same text.
-func SameText(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
-// SameAmount reports whether two optional amounts are both missing or hold the same number.
-func SameAmount(a, b *decimal.Decimal) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return a.Equal(*b)
-}
-
 // sameAgentDetails reports whether two versions of an agent have the same editable details.
 func sameAgentDetails(a, b model.Agent) bool {
-	return a.Name == b.Name && SameText(a.Purpose, b.Purpose) && slices.Equal(a.AllowedTools, b.AllowedTools) && SameAmount(a.SpendLimitUSDDay, b.SpendLimitUSDDay)
+	sameText := a.Name == b.Name && httpapi.SameText(a.Purpose, b.Purpose) && a.Access == b.Access
+	sameLists := slices.Equal(a.AllowedTools, b.AllowedTools) && slices.Equal(a.AllowedMarkets, b.AllowedMarkets)
+	sameLimits := httpapi.SameAmount(a.SpendLimitUSDDay, b.SpendLimitUSDDay) && httpapi.SameAmount(a.OrderLimitUSD, b.OrderLimitUSD) && httpapi.SameAmount(a.MaxLeverage, b.MaxLeverage)
+	sameExpiry := a.ExpiresAt == b.ExpiresAt || (a.ExpiresAt != nil && b.ExpiresAt != nil && a.ExpiresAt.Equal(*b.ExpiresAt))
+	return sameText && sameLists && sameLimits && sameExpiry
 }
 
 // conflict builds the error sent when a row's current state does not allow the change.

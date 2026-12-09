@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
+	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/EntrypointLabs/ultrafinance-kit/idempotency"
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
 	"github.com/EntrypointLabs/ultrafinance-kit/postgres"
@@ -292,7 +294,7 @@ func TestSessionKinds(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, call(t, r, http.MethodGet, base, stranger).Code)
 }
 
-// TestAPIKey checks key sign-in: the secret, expiry, revocation, address and origin lists, scopes, app status and retry keys.
+// TestAPIKey checks key sign-in: the secret, expiry, revocation, address and origin lists, scopes, an agent's channel and expiry, app status and retry keys.
 func TestAPIKey(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -369,10 +371,38 @@ func TestAPIKey(t *testing.T) {
 	agentKey := model.APIKey{AppID: app.AppID, ID: store.NewID(), Kind: apikey.KindAgent, KeyID: "uf_ak_test_" + secret.Token(24), SecretHash: secret.Hash("agentsecret"), AgentID: &agent.ID, Label: "a", Scopes: apikey.Scopes, CreatedBy: user.ID}
 	_, err = f.db.NewInsert().Model(&agentKey).Exec(ctx)
 	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, call(t, r, http.MethodGet, "/v1/read", agentKey.KeyID+".agentsecret").Code)
+	agentToken := agentKey.KeyID + ".agentsecret"
+	r.GET("/mcp", g.MCP(nil, "https://api.example/.well-known/oauth-protected-resource"), ok)
+	setAgent := func(column string, value any) {
+		_, err := f.db.NewUpdate().Model((*model.Agent)(nil)).Set(column+" = ?", value).Where("app_id = ?", app.AppID).Where("id = ?", agent.ID).Exec(ctx)
+		require.NoError(t, err)
+	}
+	refusedWith := func(path string, status int, code string) {
+		rec := call(t, r, http.MethodGet, path, agentToken)
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		var reply httperror.Response
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &reply))
+		require.Equal(t, code, reply.Error.Code)
+	}
+	for _, path := range []string{"/v1/read", "/mcp"} {
+		require.Equal(t, http.StatusOK, call(t, r, http.MethodGet, path, agentToken).Code)
+		require.Equal(t, http.StatusOK, call(t, r, http.MethodGet, path, test).Code)
+	}
+	setAgent("access", apikey.AgentAccessAPI)
+	require.Equal(t, http.StatusOK, call(t, r, http.MethodGet, "/v1/read", agentToken).Code)
+	refusedWith("/mcp", http.StatusForbidden, apikey.CodeAgentAccessDenied)
+	setAgent("access", apikey.AgentAccessMCP)
+	require.Equal(t, http.StatusOK, call(t, r, http.MethodGet, "/mcp", agentToken).Code)
+	refusedWith("/v1/read", http.StatusForbidden, apikey.CodeAgentAccessDenied)
+	setAgent("access", apikey.AgentAccessBoth)
+	setAgent("expires_at", store.Now().Add(-time.Minute))
+	refusedWith("/v1/read", http.StatusUnauthorized, apikey.CodeAgentExpired)
+	refusedWith("/mcp", http.StatusUnauthorized, apikey.CodeAgentExpired)
+	setAgent("expires_at", store.Now().Add(time.Hour))
+	require.Equal(t, http.StatusOK, call(t, r, http.MethodGet, "/v1/read", agentToken).Code)
 	_, err = f.db.NewUpdate().Model((*model.Agent)(nil)).Set("status = 'paused'").Set("paused_at = now()").Where("app_id = ?", app.AppID).Where("id = ?", agent.ID).Exec(ctx)
 	require.NoError(t, err)
-	require.Equal(t, http.StatusForbidden, call(t, r, http.MethodGet, "/v1/read", agentKey.KeyID+".agentsecret").Code)
+	require.Equal(t, http.StatusForbidden, call(t, r, http.MethodGet, "/v1/read", agentToken).Code)
 
 	var count int64
 	first := call(t, r, http.MethodPost, "/v1/write", test, "Idempotency-Key", "abc")
