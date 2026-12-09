@@ -454,10 +454,12 @@ outside; these are the rules the code relies on.
   504) keep their code and message so an agent can tell an outage from a refusal.
 - `internal/trading` offers `list_venues`, `list_markets`, `get_market`, `get_ticker`, `get_orderbook`,
   `get_trades`, `get_candles`, `list_route_instruments` (`markets:read`), `get_quote`, `get_route_quote`,
-  `get_account`, `list_open_orders`, `list_fills` (`trading:read`), `place_order`, `place_routed_order` and
-  `cancel_order` (`trading:write`, secret or agent keys). Each calls routing's `/v1/{venue}/...`, or
-  `/v1/route/...` for the routed tools, at `MCP_ROUTING_URL` (default `http://localhost:8080`, the compose
-  address). The routed tools take `accounts` as one comma separated string and send it as a list.
+  `get_account`, `list_open_orders`, `list_fills` (`trading:read`), `place_order`, `place_routed_order`,
+  `cancel_order`, `modify_order` and `claim_payout` (`trading:write`, secret or agent keys). Each calls routing's
+  `/v1/{venue}/...`, or `/v1/route/...` for the routed tools, at `MCP_ROUTING_URL` (default
+  `http://localhost:8080`, the compose address). The routed tools take `accounts` as one comma separated string
+  and send it as a list. `modify_order` is routing's `PATCH /orders`; `claim_payout` posts only `symbol` to
+  `/accounts/{account}/claim`, because routing refuses unknown body fields.
 - The scope is checked here first, then routing checks it again with the caller's own credentials: the MCP
   handler saves the key's own token (never an MCP access token), `Origin`, `X-UF-Bundle-Id` and client address on the context
   (`mcp.WithCredentials`), and the trading client forwards them (the address as `X-Forwarded-For`). So routing

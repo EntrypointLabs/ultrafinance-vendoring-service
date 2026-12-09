@@ -249,7 +249,7 @@ var unaudited = map[string]string{
 	"POST /console/v1/mfa/verify":                      "marks the caller's own session as second-factor checked; a wrong code is a security.mfa_failed event and a recovery code is console_mfa.recovery_code_used",
 	"POST /console/v1/passkeys/begin":                  "only returns a passkey challenge; the passkey is added and audited at finish",
 	"POST /console/v1/session/organization":            "chooses which organization the caller's own session shows; no data or permission changes",
-	"POST /v1/mcp":                                     "MCP JSON-RPC endpoint; each settings tool records its own audit event through the same service as its REST route, and place_order and cancel_order only call routing with the caller's own key, where the order is recorded",
+	"POST /v1/mcp":                                     "MCP JSON-RPC endpoint; each settings tool records its own audit event through the same service as its REST route, and place_order, cancel_order, modify_order and claim_payout only call routing with the caller's own key, where the order is recorded",
 	"POST /internal/v1/api-keys/verify":                "read-only key check for routing; only the key's last use is touched and an address or website refusal is a security.access_denied event",
 	"DELETE /v1/mcp":                                   "always answers 405 Method Not Allowed; nothing is changed",
 	"POST /oauth/register":                             "saves an MCP client's own name and redirect addresses, which grant nothing until a console user approves a sign-in",

@@ -38,6 +38,7 @@ const (
 	argReduceOnly     = "reduce_only"
 	argInstrument     = "instrument"
 	argAccounts       = "accounts"
+	argTriggerPrice   = "trigger_price"
 	maxIdempotencyKey = 255
 	defaultMarkets    = "100"
 )
@@ -50,6 +51,7 @@ var orderFields = []struct{ arg, field string }{
 	{"type", "type"},
 	{"size", "size"},
 	{"price", "price"},
+	{argTriggerPrice, "triggerPrice"},
 	{"tif", "tif"},
 	{"leverage", "leverage"},
 	{"slippage", "slippage"},
@@ -91,12 +93,13 @@ func tools(c caller) []mcp.Tool {
 	order := []mcp.Param{
 		venue, account, symbol,
 		{Name: "side", Required: true, Enum: []string{"buy", "sell"}, Description: "buy or sell"},
-		{Name: "type", Required: true, Enum: []string{"limit", "market"}, Description: "limit rests at price; market fills now within slippage"},
+		{Name: "type", Required: true, Enum: []string{"limit", "market", "stop"}, Description: "limit rests at price; market fills now within slippage; stop waits for trigger_price. list_venues names the types each venue takes"},
 		{Name: "size", Required: true, Description: "Order size in the market's base units, as a positive decimal string such as \"0.01\""},
-		{Name: "price", Description: "Limit price as a positive decimal string; required for limit orders"},
+		{Name: "price", Description: "Limit price as a positive decimal string; required for limit orders; on a stop, the limit once triggered (leave out for a stop market)"},
+		{Name: argTriggerPrice, Description: "Price that sets off a stop order, as a positive decimal string; required for stop orders and refused on others"},
 		{Name: argReduceOnly, Type: "boolean", Description: "true to only shrink an existing position"},
 		{Name: "tif", Enum: []string{"gtc", "ioc", "alo"}, Description: "Time in force for limit orders: gtc (good till cancelled), ioc (immediate or cancel) or alo (add liquidity only)"},
-		{Name: "leverage", Description: "Leverage for perpetual markets as a positive decimal string, such as \"5\""},
+		{Name: "leverage", Description: "Leverage for perpetual markets as a positive decimal string, such as \"5\"; on Hyperliquid a whole number, set on the account's position in that market before the order, keeping cross or isolated margin"},
 		{Name: "slippage", Description: "Largest accepted price move for market orders as a fraction, such as \"0.01\" for 1%"},
 		{Name: "take_profit", Description: "Take-profit trigger price as a positive decimal string"},
 		{Name: "stop_loss", Description: "Stop-loss trigger price as a positive decimal string"},
@@ -104,7 +107,7 @@ func tools(c caller) []mcp.Tool {
 	return []mcp.Tool{
 		{
 			Name:        "list_venues",
-			Description: "Lists the trading venues and what each supports. Needs the markets:read scope.",
+			Description: "Lists the trading venues and, under capabilities, what each supports: order types, time in force, leverage, take profit and stop loss, modify, cancel, cancel all, open orders, history, fills, collateral and claim. Offer only those. Needs the markets:read scope.",
 			Scope:       apikey.ScopeMarketsRead,
 			Call: func(ctx context.Context, _ model.App, _ mcp.Args) (any, error) {
 				return c.get(ctx, "/v1/venues", nil)
@@ -232,7 +235,7 @@ func tools(c caller) []mcp.Tool {
 		},
 		{
 			Name:        "list_fills",
-			Description: "Lists a customer account's completed trades on a venue, newest first. Needs the trading:read scope.",
+			Description: "Lists a customer account's completed trades on a venue, newest first. On jupiter, world and jupiter_pm these are the trades UltraFinance recorded when they settled. Needs the trading:read scope.",
 			Params:      []mcp.Param{venue, account, {Name: "limit", Type: "integer", Description: "Number of fills, at least 1 (default 100)"}},
 			Scope:       apikey.ScopeTradingRead,
 			Call: func(ctx context.Context, _ model.App, args mcp.Args) (any, error) {
@@ -268,6 +271,58 @@ func tools(c caller) []mcp.Tool {
 				}
 				fields := []mcp.Param{account, symbol, {Name: argOrderID}, {Name: argClientID}}
 				return c.send(ctx, args, http.MethodDelete, "/orders", fields, argIdempotencyKey)
+			},
+		},
+		{
+			Name:        "modify_order",
+			Description: "Changes an open order's price, size or trigger price in place, named by order_id or client_id; values left out stay as they are. Only hyperliquid supports it (see list_venues); elsewhere cancel and place again. With a builder fee the new size may not be larger. Needs a secret or agent key with the trading:write scope; test keys are refused with test_key_read_only.",
+			Params: []mcp.Param{
+				venue, account, symbol,
+				{Name: argOrderID, Description: "The venue's order id, from place_order or list_open_orders; give this or client_id"},
+				{Name: argClientID, Description: "The client id the order was placed with; give this or order_id"},
+				{Name: "price", Description: "New limit price as a positive decimal string"},
+				{Name: "size", Description: "New size as a positive decimal string"},
+				{Name: argTriggerPrice, Description: "New trigger price for a stop, take profit or stop loss order"},
+				key,
+			},
+			Scope:  apikey.ScopeTradingWrite,
+			Secret: true,
+			Write:  true,
+			Call: func(ctx context.Context, _ model.App, args mcp.Args) (any, error) {
+				if args.Query(argOrderID) == "" && args.Query(argClientID) == "" {
+					return nil, httperror.BadRequest("order_id or client_id is required")
+				}
+				if args.Query("price") == "" && args.Query("size") == "" && args.Query(argTriggerPrice) == "" {
+					return nil, httperror.BadRequest("price, size or trigger_price is required")
+				}
+				fields := []mcp.Param{account, symbol}
+				return c.send(ctx, args, http.MethodPatch, "/orders", fields, argIdempotencyKey)
+			},
+		},
+		{
+			Name:        "claim_payout",
+			Description: "Pays out a customer's winning prediction position once its market has resolved, 1 USDC per contract. Only jupiter_pm supports it; World pays winners itself. A position not ready or already claimed is refused with 422. Needs a secret or agent key with the trading:write scope; test keys are refused with test_key_read_only.",
+			Params: []mcp.Param{
+				venue, account,
+				{Name: argSymbol, Required: true, Description: "The outcome held, as get_account lists it, for example POLY-559661:YES"},
+				key,
+			},
+			Scope:  apikey.ScopeTradingWrite,
+			Secret: true,
+			Write:  true,
+			Call: func(ctx context.Context, _ model.App, args mcp.Args) (any, error) {
+				venue, err := venueOf(args)
+				if err != nil {
+					return nil, err
+				}
+				account, err := segment(args, argAccount)
+				if err != nil {
+					return nil, err
+				}
+				if args.Query(argSymbol) == "" {
+					return nil, httperror.BadRequest(argSymbol + " is required")
+				}
+				return c.write(ctx, args, http.MethodPost, "/v1/"+venue+"/accounts/"+account+"/claim", map[string]any{"symbol": args.Query(argSymbol)})
 			},
 		},
 	}
@@ -319,7 +374,7 @@ func (c caller) account(ctx context.Context, args mcp.Args, suffix string, query
 	return c.get(ctx, "/v1/"+venue+"/accounts/"+account+suffix, queryOf(args, query...))
 }
 
-// send posts an order body built from the given arguments to the venue path, with the idempotency key read from keyArg when one is named.
+// send posts an order body built from the given arguments to the venue path, through write with the idempotency key when keyArg names one.
 func (c caller) send(ctx context.Context, args mcp.Args, method, path string, params []mcp.Param, keyArg string) (any, error) {
 	venue, err := venueOf(args)
 	if err != nil {
@@ -332,13 +387,23 @@ func (c caller) send(ctx context.Context, args mcp.Args, method, path string, pa
 	if err != nil {
 		return nil, err
 	}
-	req := upstream.Request{Method: method, Path: "/v1/" + venue + path, Body: body}
-	if keyArg != "" {
-		if req.IdempotencyKey, err = idempotencyKey(args); err != nil {
+	if keyArg == "" {
+		reply, err := c.do(ctx, upstream.Request{Method: method, Path: "/v1/" + venue + path, Body: body})
+		if err != nil {
 			return nil, err
 		}
+		return json.RawMessage(reply.Body), nil
 	}
-	reply, err := c.do(ctx, req)
+	return c.write(ctx, args, method, "/v1/"+venue+path, body)
+}
+
+// write sends a body to a routing path with the call's idempotency key and returns routing's JSON as it is.
+func (c caller) write(ctx context.Context, args mcp.Args, method, path string, body map[string]any) (any, error) {
+	key, err := idempotencyKey(args)
+	if err != nil {
+		return nil, err
+	}
+	reply, err := c.do(ctx, upstream.Request{Method: method, Path: path, Body: body, IdempotencyKey: key})
 	if err != nil {
 		return nil, err
 	}

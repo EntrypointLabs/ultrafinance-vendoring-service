@@ -127,6 +127,7 @@ func TestToolsOffered(t *testing.T) {
 		"list_open_orders": apikey.ScopeTradingRead, "list_fills": apikey.ScopeTradingRead,
 		"place_order": apikey.ScopeTradingWrite, "cancel_order": apikey.ScopeTradingWrite,
 		"list_route_instruments": apikey.ScopeMarketsRead, "get_route_quote": apikey.ScopeTradingRead, "place_routed_order": apikey.ScopeTradingWrite,
+		"modify_order": apikey.ScopeTradingWrite, "claim_payout": apikey.ScopeTradingWrite,
 	}
 	require.Len(t, tools, len(want))
 	for name, scope := range want {
@@ -213,7 +214,7 @@ func TestListMarketsPages(t *testing.T) {
 	require.Equal(t, "cursor=BTC&limit=10", fake.last(t).query)
 }
 
-// TestWritesCarryTheirKey checks place_order and cancel_order send routing's body and the idempotency key, and get_quote sends no key.
+// TestWritesCarryTheirKey checks place_order, cancel_order, modify_order and claim_payout send routing's body and the idempotency key, and get_quote sends no key.
 func TestWritesCarryTheirKey(t *testing.T) {
 	fake, tools := newTools(t, `{"orderId":"9","status":"open"}`)
 	order := mcp.Args{"venue": "hyperliquid", "account": "0xabc", "symbol": "BTC", "side": "buy", "type": "limit", "size": "0.01", "price": "50000", "reduce_only": "true", "tif": "gtc", "take_profit": "60000", "idempotency_key": "k-1"}
@@ -238,6 +239,22 @@ func TestWritesCarryTheirKey(t *testing.T) {
 	require.Equal(t, "/v1/hyperliquid/orders", got.path)
 	require.Equal(t, "k-2", got.header.Get(middleware.IdempotencyKeyHeader))
 	require.Equal(t, map[string]any{"account": "0xabc", "symbol": "BTC", "orderId": "9"}, got.body)
+
+	_, err = run(t, tools["modify_order"], mcp.Args{"venue": "hyperliquid", "account": "0xabc", "symbol": "BTC", "order_id": "9", "trigger_price": "49000", "idempotency_key": "k-3"})
+	require.NoError(t, err)
+	got = fake.last(t)
+	require.Equal(t, http.MethodPatch, got.method)
+	require.Equal(t, "/v1/hyperliquid/orders", got.path)
+	require.Equal(t, "k-3", got.header.Get(middleware.IdempotencyKeyHeader))
+	require.Equal(t, map[string]any{"account": "0xabc", "symbol": "BTC", "orderId": "9", "triggerPrice": "49000"}, got.body)
+
+	_, err = run(t, tools["claim_payout"], mcp.Args{"venue": "jupiter_pm", "account": "7xKX", "symbol": "POLY-1:YES", "idempotency_key": "k-4"})
+	require.NoError(t, err)
+	got = fake.last(t)
+	require.Equal(t, http.MethodPost, got.method)
+	require.Equal(t, "/v1/jupiter_pm/accounts/7xKX/claim", got.path)
+	require.Equal(t, "k-4", got.header.Get(middleware.IdempotencyKeyHeader))
+	require.Equal(t, map[string]any{"symbol": "POLY-1:YES"}, got.body)
 }
 
 // TestRoutedTools checks the routed tools reach routing's route paths with the accounts as a list, and only the order carries the key.
@@ -294,16 +311,19 @@ func TestBadArgumentsNeverReachRouting(t *testing.T) {
 		tool string
 		args mcp.Args
 	}{
-		"unknown venue":          {"get_ticker", mcp.Args{"venue": "nowhere", "symbol": "BTC"}},
-		"no symbol":              {"get_market", mcp.Args{"venue": "hyperliquid"}},
-		"symbol leaves the path": {"get_market", mcp.Args{"venue": "hyperliquid", "symbol": ".."}},
-		"no account":             {"get_account", mcp.Args{"venue": "hyperliquid"}},
-		"no interval":            {"get_candles", mcp.Args{"venue": "hyperliquid", "symbol": "BTC"}},
-		"no idempotency key":     {"place_order", with(argIdempotencyKey, "")},
-		"idempotency key long":   {"place_order", with(argIdempotencyKey, strings.Repeat("k", maxIdempotencyKey+1))},
-		"no side":                {"place_order", with("side", "")},
-		"bad reduce_only":        {"place_order", with(argReduceOnly, "maybe")},
-		"cancel without an id":   {"cancel_order", mcp.Args{"venue": "hyperliquid", "account": "0xabc", "symbol": "BTC", "idempotency_key": "k"}},
+		"unknown venue":           {"get_ticker", mcp.Args{"venue": "nowhere", "symbol": "BTC"}},
+		"no symbol":               {"get_market", mcp.Args{"venue": "hyperliquid"}},
+		"symbol leaves the path":  {"get_market", mcp.Args{"venue": "hyperliquid", "symbol": ".."}},
+		"no account":              {"get_account", mcp.Args{"venue": "hyperliquid"}},
+		"no interval":             {"get_candles", mcp.Args{"venue": "hyperliquid", "symbol": "BTC"}},
+		"no idempotency key":      {"place_order", with(argIdempotencyKey, "")},
+		"idempotency key long":    {"place_order", with(argIdempotencyKey, strings.Repeat("k", maxIdempotencyKey+1))},
+		"no side":                 {"place_order", with("side", "")},
+		"bad reduce_only":         {"place_order", with(argReduceOnly, "maybe")},
+		"cancel without an id":    {"cancel_order", mcp.Args{"venue": "hyperliquid", "account": "0xabc", "symbol": "BTC", "idempotency_key": "k"}},
+		"modify without a change": {"modify_order", mcp.Args{"venue": "hyperliquid", "account": "0xabc", "symbol": "BTC", "order_id": "9", "idempotency_key": "k"}},
+		"claim without a symbol":  {"claim_payout", mcp.Args{"venue": "jupiter_pm", "account": "7xKX", "idempotency_key": "k"}},
+		"claim without a key":     {"claim_payout", mcp.Args{"venue": "jupiter_pm", "account": "7xKX", "symbol": "POLY-1:YES"}},
 	}
 	for name, tc := range cases {
 		_, err := run(t, tools[tc.tool], tc.args)
