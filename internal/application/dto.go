@@ -89,13 +89,15 @@ type marketRequest struct {
 	MaxLeverage *decimal.Decimal `json:"max_leverage" swaggertype:"string"`
 }
 
-// tierLimitRequest is the body for saving a new version of one tier's limits; absent limits mean no limit.
+// tierLimitRequest is the body for saving a new version of one tier's limits; absent limits mean no limit and an absent product switch means on.
 type tierLimitRequest struct {
 	Name                    string           `json:"name" binding:"required,max=100"`
 	DepositLimitUSDDay      *decimal.Decimal `json:"deposit_limit_usd_day" swaggertype:"string"`
 	WithdrawalLimitUSDDay   *decimal.Decimal `json:"withdrawal_limit_usd_day" swaggertype:"string"`
 	MaxLeverage             *decimal.Decimal `json:"max_leverage" swaggertype:"string"`
 	WithdrawalCooldownHours int              `json:"withdrawal_cooldown_hours" binding:"min=0,max=8760"`
+	SpotEnabled             *bool            `json:"spot_enabled"`
+	PerpsEnabled            *bool            `json:"perps_enabled"`
 	EffectiveAt             *time.Time       `json:"effective_at"`
 }
 
@@ -194,6 +196,8 @@ type tierLimitResponse struct {
 	WithdrawalLimitUSDDay   *decimal.Decimal `json:"withdrawal_limit_usd_day" swaggertype:"string"`
 	MaxLeverage             *decimal.Decimal `json:"max_leverage" swaggertype:"string"`
 	WithdrawalCooldownHours int              `json:"withdrawal_cooldown_hours"`
+	SpotEnabled             bool             `json:"spot_enabled"`
+	PerpsEnabled            bool             `json:"perps_enabled"`
 	EffectiveAt             time.Time        `json:"effective_at"`
 	ChangedBy               *uuid.UUID       `json:"changed_by"`
 	ChangedByActor          *string          `json:"changed_by_actor"`
@@ -333,6 +337,8 @@ func newTierLimitResponse(l model.TierLimit) tierLimitResponse {
 		WithdrawalLimitUSDDay:   l.WithdrawalLimitUSDDay,
 		MaxLeverage:             l.MaxLeverage,
 		WithdrawalCooldownHours: l.WithdrawalCooldownHours,
+		SpotEnabled:             l.SpotEnabled,
+		PerpsEnabled:            l.PerpsEnabled,
 		EffectiveAt:             l.EffectiveAt,
 		ChangedBy:               l.ChangedBy,
 		ChangedByActor:          l.ChangedByActor,

@@ -100,6 +100,8 @@ func (s *service) saveTierLimit(ctx context.Context, app model.App, by caller, t
 		WithdrawalLimitUSDDay:   req.WithdrawalLimitUSDDay,
 		MaxLeverage:             req.MaxLeverage,
 		WithdrawalCooldownHours: req.WithdrawalCooldownHours,
+		SpotEnabled:             req.SpotEnabled == nil || *req.SpotEnabled,
+		PerpsEnabled:            req.PerpsEnabled == nil || *req.PerpsEnabled,
 		EffectiveAt:             now,
 		ChangedBy:               by.userID,
 		ChangedByActor:          by.actorText(),

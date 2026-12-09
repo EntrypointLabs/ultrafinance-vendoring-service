@@ -11850,7 +11850,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Saves a new, unchangeable version of one tier's limits; it applies from effective_at (now when left out). A limit left out means no limit. Needs the admin role, a recent second factor check and an Idempotency-Key header. max_leverage may not be above the ceiling UltraFinance set for perps on this app.",
+                "description": "Saves a new, unchangeable version of one tier's limits; it applies from effective_at (now when left out). A limit left out means no limit; spot_enabled and perps_enabled say which products customers on the tier may open orders in, and each is on when left out. Needs the admin role, a recent second factor check and an Idempotency-Key header. max_leverage may not be above the ceiling UltraFinance set for perps on this app.",
                 "consumes": [
                     "application/json"
                 ],
@@ -21511,7 +21511,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Saves a new, unchangeable version of one tier's limits; it applies from effective_at (now when left out). A limit left out means no limit. max_leverage may not be above the ceiling UltraFinance set for perps on this app. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.",
+                "description": "Saves a new, unchangeable version of one tier's limits; it applies from effective_at (now when left out). A limit left out means no limit; spot_enabled and perps_enabled say which products customers on the tier may open orders in, and each is on when left out. max_leverage may not be above the ceiling UltraFinance set for perps on this app. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the apps:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -23044,6 +23044,12 @@ const docTemplate = `{
                     "type": "string",
                     "maxLength": 100
                 },
+                "perps_enabled": {
+                    "type": "boolean"
+                },
+                "spot_enabled": {
+                    "type": "boolean"
+                },
                 "withdrawal_cooldown_hours": {
                     "type": "integer",
                     "maximum": 8760,
@@ -23080,6 +23086,12 @@ const docTemplate = `{
                 },
                 "name": {
                     "type": "string"
+                },
+                "perps_enabled": {
+                    "type": "boolean"
+                },
+                "spot_enabled": {
+                    "type": "boolean"
                 },
                 "tier": {
                     "type": "integer"

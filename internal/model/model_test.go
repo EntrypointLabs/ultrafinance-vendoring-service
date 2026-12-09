@@ -5,6 +5,7 @@
 package model_test
 
 import (
+	"bytes"
 	"context"
 	"testing"
 
@@ -53,13 +54,46 @@ func TestRowsRoundTrip(t *testing.T) {
 	require.Equal(t, []byte{1, 2, 3}, got.SecretHash)
 
 	limit := decimal.RequireFromString("2500.50")
-	tier := model.TierLimit{AppID: app.AppID, ID: store.NewID(), Tier: 1, Version: 1, Name: "basic", DepositLimitUSDDay: &limit, ChangedBy: &user.ID}
+	tier := model.TierLimit{AppID: app.AppID, ID: store.NewID(), Tier: 1, Version: 1, Name: "basic", DepositLimitUSDDay: &limit, SpotEnabled: true, ChangedBy: &user.ID}
 	_, err = db.NewInsert().Model(&tier).Returning("*").Exec(ctx)
 	require.NoError(t, err)
 	var gotTier model.TierLimit
 	require.NoError(t, db.NewSelect().Model(&gotTier).Where("app_id = ?", app.AppID).Where("id = ?", tier.ID).Scan(ctx))
 	require.True(t, limit.Equal(*gotTier.DepositLimitUSDDay))
 	require.Nil(t, gotTier.MaxLeverage)
+	require.True(t, gotTier.SpotEnabled)
+	require.False(t, gotTier.PerpsEnabled)
+
+	orderLimit, leverage, actor, venue := decimal.RequireFromString("150.25"), decimal.RequireFromString("12.5"), "console_user:"+user.ID.String(), "phoenix"
+	agent := model.Agent{AppID: app.AppID, ID: store.NewID(), Name: "bot", OrderLimitUSD: &orderLimit, MaxLeverage: &leverage, AllowedMarkets: []string{"BTC", "xyz:TSLA"}, CreatedBy: user.ID}
+	_, err = db.NewInsert().Model(&agent).Returning("*").Exec(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "both", agent.Access)
+	open := model.Agent{AppID: app.AppID, ID: store.NewID(), Name: "open", Access: "mcp", CreatedBy: user.ID}
+	_, err = db.NewInsert().Model(&open).Returning("*").Exec(ctx)
+	require.NoError(t, err)
+	var gotAgent model.Agent
+	require.NoError(t, db.NewSelect().Model(&gotAgent).Where("app_id = ?", app.AppID).Where("id = ?", agent.ID).Scan(ctx))
+	require.Equal(t, []string{"BTC", "xyz:TSLA"}, gotAgent.AllowedMarkets)
+	require.True(t, leverage.Equal(*gotAgent.MaxLeverage))
+	require.NoError(t, db.NewSelect().Model(&gotAgent).Where("app_id = ?", app.AppID).Where("id = ?", open.ID).Scan(ctx))
+	require.Nil(t, gotAgent.AllowedMarkets)
+	require.Equal(t, "mcp", gotAgent.Access)
+
+	policy := model.AppTradingPolicy{AppID: app.AppID, Version: 1, MaxLeverage: &leverage, BlockedCountries: []string{"IR"}, PinnedPerpsVenue: &venue, ChangedBy: &user.ID, ChangedByActor: actor}
+	_, err = db.NewInsert().Model(&policy).Returning("*").Exec(ctx)
+	require.NoError(t, err)
+	var gotPolicy model.AppTradingPolicy
+	require.NoError(t, db.NewSelect().Model(&gotPolicy).Where("app_id = ?", app.AppID).Where("version = ?", 1).Scan(ctx))
+	require.Equal(t, []string{"IR"}, gotPolicy.BlockedCountries)
+	require.Equal(t, []string{}, gotPolicy.BlockedPerpsCountries)
+	require.Equal(t, venue, *gotPolicy.PinnedPerpsVenue)
+
+	country := "NG"
+	customer := model.Customer{AppID: app.AppID, ID: store.NewID(), RefHMAC: bytes.Repeat([]byte{9}, 32), HMACKeyVersion: 1, Country: &country}
+	_, err = db.NewInsert().Model(&customer).Returning("*").Exec(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "NG", *customer.Country)
 
 	_, err = db.NewInsert().Model(&model.ConsoleUser{ID: store.NewID(), Email: user.Email, FullName: "dup"}).Exec(ctx)
 	require.ErrorIs(t, store.Wrap(err), store.ErrConflict)

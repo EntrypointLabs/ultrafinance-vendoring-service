@@ -478,6 +478,8 @@ type TierLimit struct {
 	WithdrawalLimitUSDDay   *decimal.Decimal `bun:"withdrawal_limit_usd_day"`
 	MaxLeverage             *decimal.Decimal `bun:"max_leverage"`
 	WithdrawalCooldownHours int              `bun:"withdrawal_cooldown_hours"`
+	SpotEnabled             bool             `bun:"spot_enabled"`
+	PerpsEnabled            bool             `bun:"perps_enabled"`
 	EffectiveAt             time.Time        `bun:"effective_at,nullzero,default:now()"`
 	ChangedBy               *uuid.UUID       `bun:"changed_by"`
 	ChangedByActor          *string          `bun:"changed_by_actor"`
@@ -495,6 +497,11 @@ type Agent struct {
 	Status           string           `bun:"status,nullzero,default:'active'"`
 	AllowedTools     []string         `bun:"allowed_tools,array,nullzero,default:'{}'"`
 	SpendLimitUSDDay *decimal.Decimal `bun:"spend_limit_usd_day"`
+	OrderLimitUSD    *decimal.Decimal `bun:"order_limit_usd"`
+	MaxLeverage      *decimal.Decimal `bun:"max_leverage"`
+	AllowedMarkets   []string         `bun:"allowed_markets,array"`
+	Access           string           `bun:"access,nullzero,default:'both'"`
+	ExpiresAt        *time.Time       `bun:"expires_at"`
 	CreatedBy        uuid.UUID        `bun:"created_by"`
 	PausedAt         *time.Time       `bun:"paused_at"`
 	CreatedAt        time.Time        `bun:"created_at,nullzero,default:now()"`
@@ -591,6 +598,7 @@ type Customer struct {
 	Status           string     `bun:"status,nullzero,default:'active'"`
 	RiskState        string     `bun:"risk_state,nullzero,default:'clear'"`
 	Tier             int16      `bun:"tier"`
+	Country          *string    `bun:"country"`
 	FirstSeenAt      time.Time  `bun:"first_seen_at,nullzero,default:now()"`
 	FrozenAt         *time.Time `bun:"frozen_at"`
 	FrozenReasonCode *string    `bun:"frozen_reason_code"`
@@ -731,6 +739,26 @@ type AppTradingFee struct {
 	PerpFeeTenthBps int        `bun:"perp_fee_tenth_bps"`
 	SpotFeeTenthBps int        `bun:"spot_fee_tenth_bps"`
 	CreatedAt       time.Time  `bun:"created_at,nullzero,default:now()"`
+}
+
+// AppTradingPolicy is one row of the app_trading_policy table: one saved version of the business's trading policy.
+type AppTradingPolicy struct {
+	bun.BaseModel `bun:"table:app_trading_policy,alias:app_trading_policy"`
+
+	AppID                  int              `bun:"app_id,pk"`
+	Version                int              `bun:"version,pk"`
+	MaxLeverage            *decimal.Decimal `bun:"max_leverage"`
+	MaxLeverageCrypto      *decimal.Decimal `bun:"max_leverage_crypto"`
+	MaxLeverageStocks      *decimal.Decimal `bun:"max_leverage_stocks"`
+	MaxLeverageCommodities *decimal.Decimal `bun:"max_leverage_commodities"`
+	MaxLeverageForex       *decimal.Decimal `bun:"max_leverage_forex"`
+	BlockedCountries       []string         `bun:"blocked_countries,array,nullzero,default:'{}'"`
+	BlockedPerpsCountries  []string         `bun:"blocked_perps_countries,array,nullzero,default:'{}'"`
+	PinnedPerpsVenue       *string          `bun:"pinned_perps_venue"`
+	PinnedSpotVenue        *string          `bun:"pinned_spot_venue"`
+	ChangedBy              *uuid.UUID       `bun:"changed_by"`
+	ChangedByActor         string           `bun:"changed_by_actor"`
+	CreatedAt              time.Time        `bun:"created_at,nullzero,default:now()"`
 }
 
 // ReferralSettings is one row of the referral_settings table: one saved version of the business's referral rules.

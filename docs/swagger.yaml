@@ -305,6 +305,10 @@ definitions:
       name:
         maxLength: 100
         type: string
+      perps_enabled:
+        type: boolean
+      spot_enabled:
+        type: boolean
       withdrawal_cooldown_hours:
         maximum: 8760
         minimum: 0
@@ -332,6 +336,10 @@ definitions:
         type: string
       name:
         type: string
+      perps_enabled:
+        type: boolean
+      spot_enabled:
+        type: boolean
       tier:
         type: integer
       version:
@@ -12108,10 +12116,11 @@ paths:
       consumes:
       - application/json
       description: Saves a new, unchangeable version of one tier's limits; it applies
-        from effective_at (now when left out). A limit left out means no limit. Needs
-        the admin role, a recent second factor check and an Idempotency-Key header.
-        max_leverage may not be above the ceiling UltraFinance set for perps on this
-        app.
+        from effective_at (now when left out). A limit left out means no limit; spot_enabled
+        and perps_enabled say which products customers on the tier may open orders
+        in, and each is on when left out. Needs the admin role, a recent second factor
+        check and an Idempotency-Key header. max_leverage may not be above the ceiling
+        UltraFinance set for perps on this app.
       parameters:
       - description: Organization id
         in: path
@@ -18932,11 +18941,12 @@ paths:
       consumes:
       - application/json
       description: Saves a new, unchangeable version of one tier's limits; it applies
-        from effective_at (now when left out). A limit left out means no limit. max_leverage
-        may not be above the ceiling UltraFinance set for perps on this app. With
-        an API key it needs a live secret server key (agent, publishable and test
-        keys are refused) with the apps:write scope, and an Idempotency-Key; a replay
-        returns the first response.
+        from effective_at (now when left out). A limit left out means no limit; spot_enabled
+        and perps_enabled say which products customers on the tier may open orders
+        in, and each is on when left out. max_leverage may not be above the ceiling
+        UltraFinance set for perps on this app. With an API key it needs a live secret
+        server key (agent, publishable and test keys are refused) with the apps:write
+        scope, and an Idempotency-Key; a replay returns the first response.
       parameters:
       - description: Tier number, 0 to 9
         in: path

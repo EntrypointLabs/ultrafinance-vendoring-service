@@ -626,6 +626,8 @@ func TestTierLimitVersions(t *testing.T) {
 
 	v1 := w.must(t, http.StatusCreated, http.MethodPost, tier, admin, "t1", basic)
 	require.EqualValues(t, 1, v1["version"])
+	require.Equal(t, true, v1["spot_enabled"])
+	require.Equal(t, true, v1["perps_enabled"])
 	replay := w.must(t, http.StatusCreated, http.MethodPost, tier, admin, "t1", basic)
 	require.Equal(t, v1["id"], replay["id"])
 	v2 := w.must(t, http.StatusCreated, http.MethodPost, tier, admin, "t2", map[string]any{"name": "Basic v2", "withdrawal_cooldown_hours": 24})
@@ -639,6 +641,10 @@ func TestTierLimitVersions(t *testing.T) {
 	require.Equal(t, v2["id"], items(current)[0]["id"])
 	require.Nil(t, items(current)[0]["deposit_limit_usd_day"])
 	require.EqualValues(t, 2, items(current)[1]["tier"])
+	spotOnly := w.must(t, http.StatusCreated, http.MethodPost, w.appPath+"/tier-limits/4", admin, "t4b", map[string]any{"name": "Spot only", "perps_enabled": false})
+	require.Equal(t, true, spotOnly["spot_enabled"])
+	require.Equal(t, false, spotOnly["perps_enabled"])
+	require.Equal(t, false, items(w.must(t, http.StatusOK, http.MethodGet, w.appPath+"/tier-limits/4/versions", viewer, "", nil))[0]["perps_enabled"])
 	versions := w.must(t, http.StatusOK, http.MethodGet, tier+"/versions", viewer, "", nil)
 	require.Len(t, items(versions), 3)
 	require.Equal(t, v3["id"], items(versions)[0]["id"])
@@ -649,7 +655,7 @@ func TestTierLimitVersions(t *testing.T) {
 	w.must(t, http.StatusUnprocessableEntity, http.MethodPost, tier, admin, "t5", map[string]any{"name": "Too high", "max_leverage": "10.5"})
 	v4 := w.must(t, http.StatusCreated, http.MethodPost, tier, admin, "t6", map[string]any{"name": "At the ceiling", "max_leverage": "10"})
 	require.EqualValues(t, 4, v4["version"])
-	require.Len(t, trail(t, w.db, audit.ScopeApp, w.app.AppID), 6)
+	require.Len(t, trail(t, w.db, audit.ScopeApp, w.app.AppID), 7)
 
 	const rounds = 5
 	for round := range rounds {
