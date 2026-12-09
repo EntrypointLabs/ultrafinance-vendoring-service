@@ -325,6 +325,15 @@ func TestSigningKillSwitch(t *testing.T) {
 	w.must(t, http.StatusOK, http.MethodPost, resume, admin, "", nil)
 	require.Equal(t, 2, outboxCount(t, w.db, w.app.AppID, credential.EventAppSigningPaused))
 	require.Equal(t, 2, outboxCount(t, w.db, w.app.AppID, credential.EventAppSigningResumed))
+	require.Equal(t, 2, outboxCount(t, w.db, w.app.AppID, credential.SigningPausedEmailTopic))
+	require.Equal(t, 2, outboxCount(t, w.db, w.app.AppID, credential.SigningResumedEmailTopic))
+	var resumedEmail model.Outbox
+	require.NoError(t, w.db.NewSelect().Model(&resumedEmail).Where("topic = ?", credential.SigningResumedEmailTopic).Order("id").Limit(1).Scan(ctx))
+	var change credential.AppChangeEmail
+	require.NoError(t, json.Unmarshal(resumedEmail.Payload, &change))
+	require.Equal(t, audit.ActorConsoleUser, change.ActorType)
+	require.NotNil(t, change.PausedAt)
+	require.False(t, change.At.Before(*change.PausedAt))
 
 	for _, actorType := range []string{audit.ActorPlatformUser, audit.ActorSystem} {
 		_, err := w.db.NewUpdate().Model((*model.App)(nil)).

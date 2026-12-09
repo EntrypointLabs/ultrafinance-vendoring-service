@@ -152,6 +152,18 @@ func (r repository) insertSession(ctx context.Context, session *model.ConsoleSes
 	return store.Wrap(err)
 }
 
+// earlierSessions lists where a user's most recent sessions came from, ended ones included, newest first.
+func (r repository) earlierSessions(ctx context.Context, userID uuid.UUID) ([]model.ConsoleSession, error) {
+	var sessions []model.ConsoleSession
+	err := r.db.NewSelect().Model(&sessions).
+		Column("ip", "user_agent", "device_id").
+		Where("console_user_id = ?", userID).
+		Order("id desc").
+		Limit(earlierSessions).
+		Scan(ctx)
+	return sessions, store.Wrap(err)
+}
+
 // sessionOfUser loads one session only if it belongs to the given user.
 func (r repository) sessionOfUser(ctx context.Context, userID, id uuid.UUID) (model.ConsoleSession, error) {
 	var session model.ConsoleSession

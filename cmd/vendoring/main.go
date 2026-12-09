@@ -64,6 +64,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/marketpolicy"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/marketsync"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/mcp"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/notice"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/oauth"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/organization"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/platform"
@@ -319,15 +320,19 @@ func newIdentityProvider(cfg config.Stytch, log *zap.Logger) (idp.Provider, erro
 	}, log)
 }
 
-// newMailer returns the email sender for owner and admin notices and invites; production refuses to start without RESEND_API_KEY, elsewhere the rows wait for it.
+// newMailer returns the email sender for account, owner and admin notices and invites, logging the addresses it sends from; production refuses to start without RESEND_API_KEY, elsewhere the rows wait for it.
 func newMailer(appEnv string, log *zap.Logger) (*email.Mailer, error) {
 	settings := email.EnvFromOS()
 	if strings.TrimSpace(settings.ResendAPIKey) == "" {
 		if appEnv == config.EnvProduction {
 			return nil, errors.New("RESEND_API_KEY must be set when APP_ENV is production")
 		}
-		log.Warn("RESEND_API_KEY not set: owner, admin and invite emails are not sent and retry until they give up")
+		log.Warn("RESEND_API_KEY not set: account, owner, admin and invite emails are not sent and retry until they give up")
+		return settings.Mailer()
 	}
+	brand := settings.Config()
+	log.Info("emails are sent through Resend", zap.String("from", brand.From), zap.String("security_from", brand.SecurityFrom),
+		zap.String("reply_to", brand.ReplyTo), zap.String("app_url", brand.AppURL), zap.String("asset_url", brand.AssetURL))
 	return settings.Mailer()
 }
 
@@ -430,6 +435,7 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, log *zap.Log
 		KeepTopics:   cfg.Webhooks.KeepTopics,
 	})
 	invites := organization.NewInviteMailer(db.DB, sealer, mailer, log, cfg.Console.InviteURL)
+	notices := notice.NewMailer(db.DB, mailer, log)
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	workers := make(chan struct{})
 	logWriter := make(chan struct{})
@@ -438,6 +444,7 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, log *zap.Log
 	marketPolicy := make(chan struct{})
 	logRetention := make(chan struct{})
 	inviteEmails := make(chan struct{})
+	consoleEmails := make(chan struct{})
 	go func() {
 		defer close(workers)
 		dispatcher.Run(workerCtx)
@@ -466,6 +473,10 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, log *zap.Log
 		defer close(inviteEmails)
 		invites.Run(workerCtx)
 	}()
+	go func() {
+		defer close(consoleEmails)
+		notices.Run(workerCtx)
+	}()
 	defer func() {
 		stopWorkers()
 		<-workers
@@ -475,6 +486,7 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, log *zap.Log
 		<-marketPolicy
 		<-logRetention
 		<-inviteEmails
+		<-consoleEmails
 	}()
 
 	srv := &http.Server{

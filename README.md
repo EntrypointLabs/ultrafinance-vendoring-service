@@ -125,6 +125,31 @@ Every change a business may hear about is written to the shared `outbox` in the 
 - `payout_destination.added` (written by the wallet) emails the organization's owners, so a new payout address never goes unnoticed during its 24-hour wait. The internal rows `app_access.changed` and `app_trading_fee.changed`, written next to the `app.access_changed` and `app.trading_fee_changed` webhooks, email every owner when an app's trusted networks or websites change or a new trading fee is saved; businesses never receive these internal topics.
 - Rows older than an hour whose topic no service handles are closed as "no consumer"; list a topic in `OUTBOX_KEEP_TOPICS` to keep it for a future consumer.
 
+## Emails
+
+Every email is one of the kit's templates (`ultrafinance-kit/email`), sent through Resend. Each is queued in the transaction of the change that caused it and sent afterwards by a worker, so a request never waits on Resend and a failed send never fails it. Each send carries a retry key made of the queued row and the person, so a retried or replayed row never emails anyone twice.
+
+| Email | Sent when | To |
+|---|---|---|
+| `invitation` | An admin creates or resends an invite | The invited address |
+| `new_sign_in` | A person signs in from a browser or network none of their earlier sessions used (never on their first sign-in) | That person |
+| `sign_in_method_added`, `sign_in_method_removed` | A passkey is added or revoked, or an authenticator app is confirmed or removed | That person |
+| `business_verified`, `business_rejected` | Staff record a business check as newly `approved` or `rejected` (a rejection needs a `reason`, which is in the email) | Owners |
+| `capability_approved`, `capability_rejected` | Staff newly approve (`active`) or reject a product for an app; copy trading has its own approval email. `restricted` sends nothing | Owners and admins |
+| `app_suspended` | Staff suspend an app | Owners and admins |
+| `signing_paused`, `signing_resumed` | The signing kill switch is flipped from the console, with an API key or by staff | Owners and admins |
+| `api_key_created`, `api_key_revoked` | A secret key is created, revoked, or rotated (the new key, and the old one when it stops at once); publishable and agent keys send nothing | Owners and admins |
+| `staff_access` | Staff approve a time-limited access grant to the app's data | Owners |
+| `payout_destination_added` | The wallet service adds a payout destination | Owners |
+| `app_access_changed`, `app_trading_fee_changed` | An app's trusted networks or websites change, or a new trading fee is saved | Owners |
+| `webhook_endpoint_disabled` | A failing endpoint is switched off | Owners and admins |
+
+- Emails about an app ride the `outbox` under internal topics (`api_key.created`, `api_key.revoked`, `app_signing.paused`, `app_signing.resumed`, `app_status.suspended`, `app_capability.decided`, `staff_access.opened`, next to the ones above); the dispatcher sends them and businesses never receive these topics as webhooks.
+- Emails that belong to no app (a person's own account, an organization's business check) are queued in `console_email`, once per email name and key, and sent by the console email worker in `internal/notice`, which every replica runs: it claims rows with a lease, retries a failure after a doubling wait (30 seconds to an hour) and parks the row after ten tries with the error kept on it.
+- Without an `X-UF-Device-Id` header a sign-in is compared by browser and system (from the user agent) and network (the IPv4 address, or the first 64 bits of an IPv6 one) with the person's last 200 sessions.
+- Not sent by this service: `verify_email` (Stytch emails the sign-in code) and `account_recovery` (there is no recovery link; a person signs in by emailed code or Google and adds a new passkey). `business_documents_needed` has no trigger yet, because a business check has no such state. `reconciliation_mismatch` is not sent either: the wallet service pauses only UltraFinance's own wallets on a mismatch, never a business's signing, which is what that email announces.
+- Settings: `RESEND_API_KEY`, `UF_EMAIL_FROM`, `UF_EMAIL_SECURITY_FROM` (security emails), `UF_EMAIL_REPLY_TO`, `UF_EMAIL_ASSET_URL` (where the logo files are served) and `UF_APP_URL` (the console, which every button links to). Empty ones fall back to the kit's defaults. On start the service logs `emails are sent through Resend` with the addresses in use, or a warning that emails are off when the key is missing.
+
 ## Market catalog sync
 
 The wallet signer only signs a trade on a market listed in the `market` table for that venue and product and enabled for the app. `internal/marketsync` keeps that table in step with the routing service's live lists (`GET /v1/{venue}/markets`) for Jupiter spot, Phoenix perps, Hyperliquid perps and spot, and predictions on every venue in `predictions.Venues` (World and Jupiter, `jupiter_pm`), so businesses can list them:
@@ -228,7 +253,8 @@ Without `POSTGRES_TEST_DSN` the database tests are skipped.
 - `internal/authn` — sign-in checks for the four kinds of caller.
 - `internal/httpapi` — router groups, shared request and response helpers.
 - `internal/secret`, `internal/store` — shared building blocks. Audit, outbox, retry keys and API key checks come from `ultrafinance-kit` (`audit`, `outbox`, `idempotency`, `apikey`), which the wallet service uses too.
-- `internal/webhook` — the outbox dispatcher: webhook delivery, endpoint auto-disable and owner emails.
+- `internal/webhook` — the outbox dispatcher: webhook delivery, endpoint auto-disable and the emails about an app.
+- `internal/notice` — the queue and worker for emails that belong to no app, and the lookup of who in an organization is emailed.
 - `internal/marketsync` — the market catalog sync from routing's market lists, and its admin routes.
 - `internal/marketpolicy` — the new market policy: per-app policies, the listed event worker, trending checks, digests and the new markets list.
 - `internal/idp` — the outside identity provider (Stytch) behind email, Google and single sign-on; `internal/idp/idptest` is its in-memory stand-in for tests.

@@ -181,8 +181,15 @@ func (s *service) pauseSigning(ctx context.Context, app model.App, by caller, re
 		if err := audit.Record(ctx, tx, event); err != nil {
 			return err
 		}
-		return outbox.Enqueue(ctx, tx, cur.AppID, credential.EventAppSigningPaused, credential.SigningDedupeKey(cur.PublicID, now), credential.SigningEvent{
+		key := credential.SigningDedupeKey(cur.PublicID, now)
+		err = outbox.Enqueue(ctx, tx, cur.AppID, credential.EventAppSigningPaused, key, credential.SigningEvent{
 			AppID: cur.PublicID, PausedAt: &now, ActorType: by.actor.Type, ActorID: by.actor.ID, Reason: reason,
+		})
+		if err != nil {
+			return err
+		}
+		return outbox.Enqueue(ctx, tx, cur.AppID, credential.SigningPausedEmailTopic, key, credential.AppChangeEmail{
+			ActorType: by.actor.Type, ActorID: by.actor.ID, Reason: reason, At: now,
 		})
 	})
 	return out, err
@@ -224,8 +231,15 @@ func (s *service) resumeSigning(ctx context.Context, app model.App, by caller) (
 		if err := audit.Record(ctx, tx, event); err != nil {
 			return err
 		}
-		return outbox.Enqueue(ctx, tx, cur.AppID, credential.EventAppSigningResumed, credential.SigningDedupeKey(cur.PublicID, *cur.SigningPausedAt), credential.SigningEvent{
+		key := credential.SigningDedupeKey(cur.PublicID, *cur.SigningPausedAt)
+		err = outbox.Enqueue(ctx, tx, cur.AppID, credential.EventAppSigningResumed, key, credential.SigningEvent{
 			AppID: cur.PublicID, ActorType: by.actor.Type, ActorID: by.actor.ID,
+		})
+		if err != nil {
+			return err
+		}
+		return outbox.Enqueue(ctx, tx, cur.AppID, credential.SigningResumedEmailTopic, key, credential.AppChangeEmail{
+			ActorType: by.actor.Type, ActorID: by.actor.ID, PausedAt: cur.SigningPausedAt, At: next.UpdatedAt,
 		})
 	})
 	return out, err

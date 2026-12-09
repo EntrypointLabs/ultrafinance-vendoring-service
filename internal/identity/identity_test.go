@@ -1,7 +1,7 @@
 // End-to-end tests of the identity routes through the real router and guards on a fresh Postgres, with a fake identity
 // provider and a software passkey. They walk the three ways to sign in, the per-email limits, the first second factor,
-// the late-proven email reset, single sign-on sessions, tampered ceremonies, sessions, passkeys and second factors,
-// checking rows, audit events and repeat safety.
+// the late-proven email reset, single sign-on sessions, tampered ceremonies, sessions, passkeys, second factors and
+// the account emails, checking rows, audit events and repeat safety.
 
 package identity
 
@@ -24,6 +24,7 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
+	kitemail "github.com/EntrypointLabs/ultrafinance-kit/email"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/EntrypointLabs/ultrafinance-kit/idempotency"
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
@@ -43,6 +44,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/idp"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/idp/idptest"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/notice"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/secret"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/testdb"
@@ -970,4 +972,120 @@ func TestRevokeOtherSessions(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.do(t, "GET /me", third.Token, nil, nil))
 	require.Equal(t, http.StatusOK, w.do(t, "GET /me", stranger.Token, nil, nil))
 	require.Equal(t, 1, w.count(t, (*model.AuditEvent)(nil), "scope_type = ? and scope_id = ? and action = ?", audit.ScopeOrg, org.ID, actionOthersEnded))
+}
+
+// sent runs the console email worker once with an in-memory sender and returns every email it has accepted so far.
+func (w world) sent(t *testing.T, sender *kitemail.MemorySender) []kitemail.Message {
+	t.Helper()
+	mailer, err := kitemail.NewMailer(sender, kitemail.Config{AppURL: "https://platform.ultrafinance.xyz"})
+	require.NoError(t, err)
+	_, err = notice.NewMailer(w.db.DB, mailer, zap.NewNop()).RunOnce(context.Background())
+	require.NoError(t, err)
+	return sender.Messages()
+}
+
+// signInFrom signs in with the authenticator from the given browser and returns the reply.
+func (w world) signInFrom(t *testing.T, a *authenticator, userAgent string) SignedIn {
+	t.Helper()
+	var payload bytes.Buffer
+	require.NoError(t, json.NewEncoder(&payload).Encode(w.loginRequest(t, a)))
+	req := httptest.NewRequest(http.MethodPost, "/console/v1/auth/login/finish", &payload)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", userAgent)
+	rec := httptest.NewRecorder()
+	w.engine.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var out SignedIn
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	return out
+}
+
+// TestAccountEmails checks a sign-in from a new browser, and a passkey or authenticator app added or removed, each email the person once, however often the request or the worker runs again.
+func TestAccountEmails(t *testing.T) {
+	const firefox = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"
+	w := newWorld(t)
+	first, second := newAuthenticator(t), newAuthenticator(t)
+	me := w.signUp(t, first)
+	sender := kitemail.NewMemorySender()
+	subjects := func() []string {
+		var out []string
+		for _, msg := range w.sent(t, sender) {
+			require.Equal(t, me.User.Email, msg.To)
+			require.Contains(t, msg.From, "security@")
+			require.Contains(t, msg.HTML, "https://platform.ultrafinance.xyz/account/security")
+			out = append(out, msg.Subject)
+		}
+		return out
+	}
+	const added, removed, signedIn = "A sign-in method was added to your account", "A sign-in method was removed from your account", "New sign-in to your UltraFinance account"
+	require.Equal(t, []string{added}, subjects())
+	require.Contains(t, sender.Messages()[0].Text, "Passkey: Laptop")
+
+	w.signIn(t, first, http.StatusOK)
+	require.Equal(t, []string{added}, subjects())
+	other := w.signInFrom(t, first, firefox)
+	w.signInFrom(t, first, firefox)
+	require.Equal(t, []string{added, signedIn}, subjects())
+	alert := sender.Messages()[1]
+	require.Contains(t, alert.Text, "Firefox on Windows")
+	require.Contains(t, alert.Text, "192.0.2.1")
+	require.Equal(t, 1, w.count(t, (*model.ConsoleEmail)(nil), "name = ? and dedupe_key = ?", kitemail.NewSignIn, other.Session.ID.String()))
+
+	add := w.newPasskey(t, "POST /passkeys/begin", me.Token, nil, second, "Phone")
+	var phone PasskeyView
+	for range 2 {
+		require.Equal(t, http.StatusCreated, w.do(t, "POST /passkeys/finish", me.Token, add, &phone))
+	}
+	for range 2 {
+		require.Equal(t, http.StatusOK, w.do(t, "POST /passkeys/"+phone.ID.String()+"/revoke", me.Token, nil, nil))
+	}
+	require.Equal(t, []string{added, signedIn, added, removed}, subjects())
+	require.Contains(t, sender.Messages()[2].Text, "Passkey: Phone")
+	require.Contains(t, sender.Messages()[3].Text, "1 passkey")
+
+	var app TOTPEnrolment
+	require.Equal(t, http.StatusCreated, w.do(t, "POST /mfa/totp", me.Token, nil, &app))
+	for range 2 {
+		require.Equal(t, http.StatusNoContent, w.do(t, "POST /mfa/totp/confirm", me.Token, TOTPCodeRequest{Code: codeAt(t, app.Secret, time.Now())}, nil))
+	}
+	for range 2 {
+		require.Equal(t, http.StatusNoContent, w.do(t, "POST /mfa/totp/revoke", me.Token, nil, nil))
+	}
+	require.Equal(t, []string{added, signedIn, added, removed, added, removed}, subjects())
+	require.Contains(t, sender.Messages()[4].Text, methodAuthenticator)
+	require.Equal(t, 6, w.count(t, (*model.ConsoleEmail)(nil), "done_at is not null"))
+	require.Len(t, w.sent(t, sender), 6)
+}
+
+// TestNewDevice checks which sign-ins count as coming from a device the person has not used before.
+func TestNewDevice(t *testing.T) {
+	const chrome = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	updated := strings.Replace(chrome, "131", "132", 1)
+	device, home, away := "device-1", "2001:db8:1:2::10", "203.0.113.9"
+	earlier := []model.ConsoleSession{{IP: &home, UserAgent: ptrTo(chrome)}, {IP: &away, UserAgent: ptrTo(chrome), DeviceID: &device}}
+	tests := []struct {
+		name   string
+		client Client
+		past   []model.ConsoleSession
+		want   bool
+	}{
+		{name: "first ever sign-in", client: Client{IP: away, UserAgent: chrome}, want: false},
+		{name: "same browser updated on the same home network", client: Client{IP: "2001:db8:1:2::99", UserAgent: updated}, past: earlier, want: false},
+		{name: "same browser on a new network", client: Client{IP: "198.51.100.4", UserAgent: chrome}, past: earlier, want: true},
+		{name: "another browser on a known network", client: Client{IP: away, UserAgent: "curl/8.0"}, past: earlier, want: true},
+		{name: "known device id anywhere", client: Client{IP: "198.51.100.4", UserAgent: "curl/8.0", DeviceID: device}, past: earlier, want: false},
+		{name: "unknown device id on a known network", client: Client{IP: away, UserAgent: chrome, DeviceID: "device-2"}, past: earlier, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, isNewDevice(tt.past, tt.client))
+		})
+	}
+	require.Equal(t, "Chrome on macOS", deviceName(chrome))
+	require.Empty(t, deviceName("curl/8.0"))
+}
+
+// ptrTo returns a pointer to a copy of the given text.
+func ptrTo(s string) *string {
+	return &s
 }

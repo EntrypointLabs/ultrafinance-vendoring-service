@@ -319,7 +319,7 @@ func (h handler) setOrgStatus(c *gin.Context) {
 
 // setOrgKYB records the outcome of an organization's business check.
 // @Summary Record an organization's business check
-// @Description Compliance or admin. Sets the business check status and, when given, the vendor case reference. Repeating the same values changes nothing.
+// @Description Compliance or admin. Sets the business check status and, when given, the vendor case reference. A rejection needs a reason. A new approval or rejection is emailed to the organization's owners, the rejection with its reason. Repeating the same values changes nothing.
 // @Tags admin-organizations
 // @Accept json
 // @Produce json
@@ -331,6 +331,7 @@ func (h handler) setOrgStatus(c *gin.Context) {
 // @Failure 401 {object} httperror.Response "Missing or invalid staff token"
 // @Failure 403 {object} httperror.Response "Caller lacks the compliance role"
 // @Failure 404 {object} httperror.Response "Organization not found"
+// @Failure 422 {object} httperror.Response "Rejected without a reason"
 // @Router /admin/v1/organizations/{org_id}/kyb [post]
 func (h handler) setOrgKYB(c *gin.Context) {
 	by, ok := h.caller(c)

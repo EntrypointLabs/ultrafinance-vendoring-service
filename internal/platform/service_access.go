@@ -16,11 +16,13 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
+	"github.com/EntrypointLabs/ultrafinance-kit/outbox"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/uptrace/bun"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/credential"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 )
@@ -166,7 +168,7 @@ func checkGrant(by caller, req CreateGrantRequest) error {
 	return nil
 }
 
-// createGrant approves a colleague's time-limited access to one app's data, with the caller as the approver.
+// createGrant approves a colleague's time-limited access to one app's data, with the caller as the approver, and has the app's owners emailed.
 func (s *service) createGrant(ctx context.Context, by caller, req CreateGrantRequest) (GrantView, error) {
 	reason, err := requiredText("reason", req.Reason)
 	if err != nil {
@@ -211,7 +213,12 @@ func (s *service) createGrant(ctx context.Context, by caller, req CreateGrantReq
 		}
 		out = grantView(row, app.PublicID)
 		event := audit.App(app.AppID, by.Actor, "access_grant.approved", targetGrant, row.ID.String()).With(nil, out).Because(reason)
-		return record(ctx, tx, withPlatform(event)...)
+		if err := record(ctx, tx, withPlatform(event)...); err != nil {
+			return err
+		}
+		return outbox.Enqueue(ctx, tx, app.AppID, credential.StaffAccessEmailTopic, row.ID.String(), credential.StaffAccessEmail{
+			StaffRole: grantee.Role, Scope: row.Scope, Reason: reason, TicketRef: ticket, ExpiresAt: row.ExpiresAt,
+		})
 	})
 	return out, err
 }

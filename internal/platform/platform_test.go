@@ -1,6 +1,6 @@
 // End-to-end tests for the staff routes: real HTTP requests through the real router and sign-in checks against
 // a real Postgres, with tokens signed by a test staff identity provider. Each test walks one flow (staff,
-// organizations and apps, capabilities, markets, access grants, audit chains) and checks the stored rows, the
+// organizations and apps, capabilities, markets, access grants, audit chains, emails) and checks the stored rows, the
 // audit trails and the queued messages; one table checks who is let through every write.
 
 package platform
@@ -21,6 +21,7 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
+	"github.com/EntrypointLabs/ultrafinance-kit/email"
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
 	"github.com/EntrypointLabs/ultrafinance-kit/postgres"
 	"github.com/gin-gonic/gin"
@@ -35,8 +36,10 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/credential"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/notice"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/testdb"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/webhook"
 )
 
 // These are the token settings of the test staff identity provider and the start of every staff route.
@@ -339,7 +342,11 @@ func TestOrganizationAndAppLifecycle(t *testing.T) {
 	require.Equal(t, appEvents, a.actions(t, audit.ScopeApp, app.AppID))
 	require.Equal(t, slices.Concat(orgEvents, orgTail), a.actions(t, audit.ScopeOrg, org.ID))
 	require.Equal(t, slices.Concat(orgEvents, appEvents, orgTail), a.actions(t, audit.ScopePlatform, 0))
-	require.Equal(t, []string{topicStatusChanged, topicStatusChanged, topicStatusChanged, credential.EventAppSigningPaused, credential.EventAppSigningResumed, topicStatusChanged}, a.queued(t, app.AppID))
+	queued := []string{
+		topicStatusChanged, topicStatusChanged, credential.SuspendedEmailTopic, topicStatusChanged,
+		credential.EventAppSigningPaused, credential.SigningPausedEmailTopic, credential.EventAppSigningResumed, credential.SigningResumedEmailTopic, topicStatusChanged,
+	}
+	require.Equal(t, queued, a.queued(t, app.AppID))
 	var signing []model.Outbox
 	require.NoError(t, a.db.NewSelect().Model(&signing).Where("app_id = ?", app.AppID).
 		Where("topic in (?)", bun.In([]string{credential.EventAppSigningPaused, credential.EventAppSigningResumed})).Order("id").Scan(a.ctx))
@@ -433,7 +440,8 @@ func TestCapabilityReview(t *testing.T) {
 
 	require.Equal(t, []string{appID + "/spot", otherID + "/spot"}, pending())
 	require.Equal(t, []string{"app.capability_decided", "app.capability_decided", "app.product_disabled", "app.capability_decided"}, a.actions(t, audit.ScopeApp, app.AppID))
-	require.Equal(t, []string{topicCapabilityDecided, topicCapabilityDecided, topicCapabilityDecided}, a.queued(t, app.AppID))
+	decided := []string{topicCapabilityDecided, credential.CapabilityEmailTopic, topicCapabilityDecided, topicCapabilityDecided, credential.CapabilityEmailTopic}
+	require.Equal(t, decided, a.queued(t, app.AppID))
 	require.Equal(t, []string{"app.capability_decided"}, a.actions(t, audit.ScopeApp, other.AppID))
 }
 
@@ -575,6 +583,107 @@ func TestAccessGrants(t *testing.T) {
 	a.exec(t, "update platform_access_grant set created_at = created_at - interval '2 hours', approved_at = approved_at - interval '2 hours', expires_at = expires_at - interval '2 hours' where id = ?", second.ID)
 	require.Equal(t, http.StatusForbidden, dataStatus(supportToken, app))
 	require.Empty(t, get[httpapi.List[GrantView]](t, a, riskToken, "/access-grants?live=true").Items)
+}
+
+// TestStaffActionsEmail checks each staff action that concerns a business emails the right people once through the real workers and the kit's in-memory sender, however often the action or the workers run again.
+func TestStaffActionsEmail(t *testing.T) {
+	a := newAPI(t)
+	_, compliance := a.staff(t, authn.StaffCompliance)
+	_, riskToken := a.staff(t, authn.StaffRisk)
+	support, _ := a.staff(t, authn.StaffSupport)
+	_, adminToken := a.staff(t, authn.StaffAdmin)
+	org := a.org(t, statusPending, "in_review")
+	owner, admin := testdb.ConsoleUser(t, a.db), testdb.ConsoleUser(t, a.db)
+	testdb.Member(t, a.db, org, owner, authn.RoleOwner)
+	testdb.Member(t, a.db, org, admin, authn.RoleAdmin)
+	app := testdb.App(t, a.db, org)
+	orgPath, appPath := "/organizations/"+org.PublicID.String(), "/apps/"+app.PublicID.String()
+
+	sender := email.NewMemorySender()
+	mailer, err := email.NewMailer(sender, email.Config{AppURL: "https://platform.ultrafinance.xyz"})
+	require.NoError(t, err)
+	sent := func() map[string][]string {
+		for range 2 {
+			_, err := notice.NewMailer(a.db.DB, mailer, zap.NewNop()).RunOnce(a.ctx)
+			require.NoError(t, err)
+			_, err = webhook.New(a.db.DB, nil, mailer, zap.NewNop(), webhook.Config{Batch: 50}).RunOnce(a.ctx)
+			require.NoError(t, err)
+		}
+		out := map[string][]string{}
+		for _, msg := range sender.Messages() {
+			out[msg.Subject] = append(out[msg.Subject], msg.To)
+		}
+		return out
+	}
+	both := []string{owner.Email, admin.Email}
+
+	a.post(t, compliance, orgPath+"/kyb", OrgKYBRequest{KYBStatus: kybRejected}, http.StatusUnprocessableEntity)
+	for range 2 {
+		a.post(t, compliance, orgPath+"/kyb", OrgKYBRequest{KYBStatus: kybRejected, Reason: "the registration document is unreadable"}, http.StatusOK)
+	}
+	a.post(t, compliance, orgPath+"/kyb", OrgKYBRequest{KYBStatus: "in_review"}, http.StatusOK)
+	for range 2 {
+		a.post(t, compliance, orgPath+"/kyb", OrgKYBRequest{KYBStatus: kybApproved}, http.StatusOK)
+	}
+	a.post(t, compliance, orgPath+"/status", OrgStatusRequest{Status: statusActive, Reason: "verified"}, http.StatusOK)
+	a.post(t, riskToken, appPath+"/go-live", nil, http.StatusOK)
+	for range 2 {
+		a.post(t, riskToken, appPath+"/suspend", ReasonRequest{Reason: "fraud review"}, http.StatusOK)
+	}
+	a.post(t, riskToken, appPath+"/unsuspend", nil, http.StatusOK)
+	for range 2 {
+		a.post(t, riskToken, appPath+"/signing/pause", ReasonRequest{Reason: "incident"}, http.StatusOK)
+	}
+	for range 2 {
+		a.post(t, riskToken, appPath+"/signing/resume", nil, http.StatusOK)
+	}
+	decide := func(capability string, body DecisionRequest) {
+		for range 2 {
+			got := a.call(t, riskToken, http.MethodPut, appPath+"/capabilities/"+capability+"/decision", body)
+			require.Equal(t, http.StatusOK, got.Status, string(got.Body))
+		}
+	}
+	ceiling := decimal.NewFromInt(10)
+	decide("perps", DecisionRequest{PlatformStatus: statusActive})
+	decide("perps", DecisionRequest{PlatformStatus: statusActive, MaxLeverageCeiling: &ceiling})
+	decide("perps", DecisionRequest{PlatformStatus: capabilityRestricted, Reason: ptr("licence under review")})
+	decide("copy_trading", DecisionRequest{PlatformStatus: statusActive})
+	decide("spot", DecisionRequest{PlatformStatus: capabilityRejected, Reason: ptr("no licence on file")})
+	key := uuid.NewString()
+	for range 2 {
+		got := a.call(t, adminToken, http.MethodPost, "/access-grants", grantRequest(support.ID, app), key)
+		require.Equal(t, http.StatusCreated, got.Status, string(got.Body))
+	}
+
+	want := map[string][]string{
+		"We could not verify " + org.DisplayName:          {owner.Email},
+		org.DisplayName + " is verified":                  {owner.Email},
+		app.Name + " has been suspended":                  both,
+		"Signing is paused for " + app.Name:               both,
+		"Signing has resumed for " + app.Name:             both,
+		"Perps is approved for " + app.Name:               both,
+		"Copy trading is approved for " + app.Name:        both,
+		"Spot was not approved for " + app.Name:           both,
+		"UltraFinance staff opened access to " + app.Name: {owner.Email},
+	}
+	got := sent()
+	require.Len(t, got, len(want))
+	for subject, to := range want {
+		require.ElementsMatch(t, to, got[subject], subject)
+	}
+	require.Equal(t, got, sent())
+	for _, msg := range sender.Messages() {
+		switch msg.Subject {
+		case "We could not verify " + org.DisplayName:
+			require.Contains(t, msg.Text, "the registration document is unreadable")
+			require.Contains(t, msg.HTML, "https://platform.ultrafinance.xyz/verification")
+		case app.Name + " has been suspended":
+			require.Contains(t, msg.Text, "fraud review")
+		case "UltraFinance staff opened access to " + app.Name:
+			require.Contains(t, msg.Text, "SUP-42")
+			require.Contains(t, msg.Text, "Read only")
+		}
+	}
 }
 
 // TestAuditChains checks that each trail holds only its own events and verifies clean, and that a changed, removed or re-headed chain is reported at the right place.

@@ -5,6 +5,7 @@
 package model
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/apikey"
@@ -162,6 +163,25 @@ type OrgInviteEmail struct {
 	FailedAt       *time.Time `bun:"failed_at"`
 	LastError      *string    `bun:"last_error"`
 	CreatedAt      time.Time  `bun:"created_at,nullzero,default:now()"`
+}
+
+// ConsoleEmail is one row of the console_email table: one email queued for a console user or for an organization's owners.
+type ConsoleEmail struct {
+	bun.BaseModel `bun:"table:console_email,alias:console_email"`
+
+	ID             uuid.UUID       `bun:"id,pk,nullzero,default:uuidv7()"`
+	ConsoleUserID  *uuid.UUID      `bun:"console_user_id"`
+	OrganizationID *int            `bun:"organization_id"`
+	Name           string          `bun:"name"`
+	DedupeKey      string          `bun:"dedupe_key"`
+	Data           json.RawMessage `bun:"data,type:jsonb"`
+	AvailableAt    time.Time       `bun:"available_at,nullzero,default:now()"`
+	Attempts       int             `bun:"attempts"`
+	LeasedUntil    *time.Time      `bun:"leased_until"`
+	DoneAt         *time.Time      `bun:"done_at"`
+	FailedAt       *time.Time      `bun:"failed_at"`
+	LastError      *string         `bun:"last_error"`
+	CreatedAt      time.Time       `bun:"created_at,nullzero,default:now()"`
 }
 
 // SSOConnection is one row of the sso_connection table.

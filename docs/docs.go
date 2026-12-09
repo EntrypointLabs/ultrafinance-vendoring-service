@@ -2740,7 +2740,7 @@ const docTemplate = `{
                         "StaffAuth": []
                     }
                 ],
-                "description": "Compliance or admin. Sets the business check status and, when given, the vendor case reference. Repeating the same values changes nothing.",
+                "description": "Compliance or admin. Sets the business check status and, when given, the vendor case reference. A rejection needs a reason. A new approval or rejection is emailed to the organization's owners, the rejection with its reason. Repeating the same values changes nothing.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2796,6 +2796,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Organization not found",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "Rejected without a reason",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -26542,6 +26548,10 @@ const docTemplate = `{
                         "approved",
                         "rejected"
                     ]
+                },
+                "reason": {
+                    "type": "string",
+                    "maxLength": 1000
                 }
             }
         },

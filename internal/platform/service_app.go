@@ -31,15 +31,16 @@ var capabilities = []string{"perps", "spot", "predictions", "copy_trading"}
 // jurisdictionPattern matches a country code, optionally followed by a region code.
 var jurisdictionPattern = regexp.MustCompile(`^[A-Z]{2}(-[A-Z0-9]{1,3})?$`)
 
-// appChange describes one staff change to an app for its audit trail and its message queue; Message and Key replace the default staff message when set.
+// appChange describes one staff change to an app for its audit trail and its message queue; Message and Key replace the default staff message when set, and EmailTopic has the organization's people emailed.
 type appChange struct {
-	Action  string
-	Topic   string
-	Reason  string
-	Before  any
-	After   any
-	Message any
-	Key     string
+	Action     string
+	Topic      string
+	Reason     string
+	Before     any
+	After      any
+	Message    any
+	Key        string
+	EmailTopic string
 }
 
 // appMessage is the queued message that announces a staff change to an app.
@@ -147,12 +148,17 @@ func (s *service) changeApp(ctx context.Context, by caller, appID int, apply app
 		if err := record(ctx, tx, withPlatform(event)...); err != nil {
 			return err
 		}
-		if change.Message != nil {
-			return outbox.Enqueue(ctx, tx, app.AppID, change.Topic, change.Key, change.Message)
+		message, key := change.Message, change.Key
+		if message == nil {
+			message = appMessage{AppID: app.PublicID, Action: change.Action, Reason: change.Reason, Before: change.Before, After: change.After, OccurredAt: now}
+			key = fmt.Sprintf("%s:%s:%d", app.PublicID, change.Action, now.UnixMicro())
 		}
-		message := appMessage{AppID: app.PublicID, Action: change.Action, Reason: change.Reason, Before: change.Before, After: change.After, OccurredAt: now}
-		key := fmt.Sprintf("%s:%s:%d", app.PublicID, change.Action, now.UnixMicro())
-		return outbox.Enqueue(ctx, tx, app.AppID, change.Topic, key, message)
+		if err := outbox.Enqueue(ctx, tx, app.AppID, change.Topic, key, message); err != nil || change.EmailTopic == "" {
+			return err
+		}
+		return outbox.Enqueue(ctx, tx, app.AppID, change.EmailTopic, key, credential.AppChangeEmail{
+			ActorType: by.Actor.Type, ActorID: by.Actor.ID, Reason: change.Reason, PausedAt: app.SigningPausedAt, At: now,
+		})
 	})
 	return out, err
 }
@@ -173,15 +179,19 @@ func (s *service) moveApp(ctx context.Context, by caller, appID int, to, action,
 	})
 }
 
-// statusChange describes a move of an app from one status to another.
+// statusChange describes a move of an app from one status to another; a suspension is also emailed.
 func statusChange(action, reason, from, to string) *appChange {
-	return &appChange{
+	change := &appChange{
 		Action: action,
 		Topic:  topicStatusChanged,
 		Reason: reason,
 		Before: map[string]string{"status": from},
 		After:  map[string]string{"status": to},
 	}
+	if to == statusSuspended {
+		change.EmailTopic = credential.SuspendedEmailTopic
+	}
+	return change
 }
 
 // goLive moves a draft app to live when its organization is active and has passed its business check.
@@ -265,20 +275,23 @@ func (s *service) resumeSigning(ctx context.Context, by caller, appID int) (mode
 	})
 }
 
-// signingChange describes the kill switch of an app being switched on or off, announced in the same shape the console uses.
+// signingChange describes the kill switch of an app being switched on or off, announced and emailed in the same shape the console uses.
 func signingChange(by caller, app model.App, pausedAt time.Time, event, reason string, paused bool) *appChange {
 	message := credential.SigningEvent{AppID: app.PublicID, ActorType: by.Actor.Type, ActorID: by.Actor.ID, Reason: reason}
+	emailTopic := credential.SigningResumedEmailTopic
 	if paused {
 		message.PausedAt = &pausedAt
+		emailTopic = credential.SigningPausedEmailTopic
 	}
 	return &appChange{
-		Action:  event,
-		Topic:   event,
-		Reason:  reason,
-		Before:  map[string]bool{"signing_paused": !paused},
-		After:   map[string]bool{"signing_paused": paused},
-		Message: message,
-		Key:     credential.SigningDedupeKey(app.PublicID, pausedAt),
+		Action:     event,
+		Topic:      event,
+		Reason:     reason,
+		Before:     map[string]bool{"signing_paused": !paused},
+		After:      map[string]bool{"signing_paused": paused},
+		Message:    message,
+		Key:        credential.SigningDedupeKey(app.PublicID, pausedAt),
+		EmailTopic: emailTopic,
 	}
 }
 
@@ -367,7 +380,7 @@ func checkDecision(capability string, req DecisionRequest) error {
 	return nil
 }
 
-// decide records the platform's decision on one capability of an app and switches the matching product off when the capability is no longer active.
+// decide records the platform's decision on one capability of an app, switches the matching product off when the capability is no longer active, and has a new approval or rejection emailed.
 func (s *service) decide(ctx context.Context, by caller, app model.App, capability string, req DecisionRequest) (model.AppCapability, error) {
 	if err := checkDecision(capability, req); err != nil {
 		return model.AppCapability{}, err
@@ -414,7 +427,17 @@ func (s *service) decide(ctx context.Context, by caller, app model.App, capabili
 		state["product_disabled"] = disabled
 		message := appMessage{AppID: app.PublicID, Action: "app.capability_decided", Reason: value(after.Reason), After: state, OccurredAt: now}
 		key := fmt.Sprintf("%s:%d", target, now.UnixMicro())
-		return outbox.Enqueue(ctx, tx, app.AppID, topicCapabilityDecided, key, message)
+		if err := outbox.Enqueue(ctx, tx, app.AppID, topicCapabilityDecided, key, message); err != nil {
+			return err
+		}
+		approvedOrRejected := after.PlatformStatus == statusActive || after.PlatformStatus == capabilityRejected
+		if !approvedOrRejected || after.PlatformStatus == before.PlatformStatus {
+			return nil
+		}
+		return outbox.Enqueue(ctx, tx, app.AppID, credential.CapabilityEmailTopic, key, credential.CapabilityEmail{
+			Capability: capability, Status: after.PlatformStatus, Reason: value(after.Reason),
+			MaxLeverage: after.MaxLeverageCeiling, Jurisdictions: after.Jurisdictions, At: now,
+		})
 	})
 	return out, err
 }

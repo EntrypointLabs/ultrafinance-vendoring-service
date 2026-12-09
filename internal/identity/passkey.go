@@ -83,7 +83,10 @@ func (s *Service) FinishPasskey(ctx context.Context, caller authn.ConsoleCaller,
 			if err := passFirstFactor(ctx, repo, caller); err != nil {
 				return err
 			}
-			return s.recordForOrgs(ctx, repo, actor, caller.User.ID, actionPasskeyAdded, targetPasskey, passkey.ID, passkeyAudit{Label: passkey.Label})
+			if err := s.recordForOrgs(ctx, repo, actor, caller.User.ID, actionPasskeyAdded, targetPasskey, passkey.ID, passkeyAudit{Label: passkey.Label}); err != nil {
+				return err
+			}
+			return queueMethodEmail(ctx, repo, caller.User, methodAdded, passkey.ID, methodPasskey+": "+passkey.Label, "")
 		}
 		if passkey, err = repo.passkeyByCredential(ctx, credential.ID); err != nil {
 			return fmt.Errorf("identity: load passkey: %w", err)
@@ -126,7 +129,10 @@ func (s *Service) RevokePasskey(ctx context.Context, caller authn.ConsoleCaller,
 			return fmt.Errorf("identity: revoke passkey: %w", err)
 		}
 		passkey.RevokedAt, revoked = &now, true
-		return s.recordForOrgs(ctx, repo, actor, caller.User.ID, actionPasskeyRevoked, targetPasskey, passkey.ID, passkeyAudit{Label: passkey.Label})
+		if err := s.recordForOrgs(ctx, repo, actor, caller.User.ID, actionPasskeyRevoked, targetPasskey, passkey.ID, passkeyAudit{Label: passkey.Label}); err != nil {
+			return err
+		}
+		return queueMethodEmail(ctx, repo, caller.User, methodRemoved, passkey.ID, methodPasskey+": "+passkey.Label, passkeysLeft(len(live)-1))
 	})
 	if err != nil {
 		return PasskeyView{}, err

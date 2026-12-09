@@ -1,6 +1,6 @@
 // Emails the people of the organization behind an app: owners when the wallet service adds a payout destination,
 // someone changes the app's trusted networks or websites or saves a new trading fee, and the shared helpers
-// every email row uses. Each
+// every email row uses; package notice finds the people. Each
 // email carries a retry key made of the row and the person, so a retried row never emails the same person twice.
 
 package webhook
@@ -17,21 +17,18 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-kit/email"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
-	"github.com/uptrace/bun"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/credential"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/notice"
 )
 
-// These are the member role and statuses that decide who is emailed.
+// These are the member roles that decide who is emailed and the date format of the first emails.
 const (
-	roleOwner    = "owner"
-	roleAdmin    = "admin"
-	statusActive = "active"
-	timeLayout   = "2 Jan 2006 15:04 MST"
+	roleOwner  = notice.RoleOwner
+	roleAdmin  = notice.RoleAdmin
+	timeLayout = "2 Jan 2006 15:04 MST"
 )
-
-var errNoRecipients = errors.New("webhook: organization has no active member with the right role to email")
 
 // destinationEvent is the part of the wallet service's payout destination event the email needs.
 type destinationEvent struct {
@@ -44,12 +41,6 @@ type destinationEvent struct {
 	ProviderAccountRef *string   `json:"provider_account_ref"`
 	ActiveFrom         time.Time `json:"active_from"`
 	CreatedAt          time.Time `json:"created_at"`
-}
-
-// recipient is one person to email: their user id and address.
-type recipient struct {
-	ID    uuid.UUID `bun:"id"`
-	Email string    `bun:"email"`
 }
 
 // emailOwners sends the new destination email to each active owner of the app's organization.
@@ -129,8 +120,11 @@ func tenthBpsAsPct(tenthBps int) string {
 	return decimal.New(int64(tenthBps), -3).String() + "%"
 }
 
-// actorName names who made a change for an email: a console user's address, or UltraFinance for anyone else.
+// actorName names who made a change for an email: a console user's address, an API key of the app, or UltraFinance for anyone else.
 func (d *Dispatcher) actorName(ctx context.Context, actorType, actorID string) (string, error) {
+	if actorType == audit.ActorAPIKey || actorType == audit.ActorAgent {
+		return "An API key of this app", nil
+	}
 	if actorType != audit.ActorConsoleUser {
 		return "UltraFinance", nil
 	}
@@ -165,7 +159,7 @@ func (d *Dispatcher) appAndOrg(ctx context.Context, appID int) (model.App, model
 
 // emailMembers sends one named email to each active member holding one of roles, keyed by the row and the person so a retry never repeats one.
 func (d *Dispatcher) emailMembers(ctx context.Context, row model.Outbox, organizationID int, name string, data map[string]any, roles ...string) error {
-	people, err := d.members(ctx, organizationID, roles...)
+	people, err := notice.Members(ctx, d.db, organizationID, roles...)
 	if err != nil {
 		return err
 	}
@@ -177,28 +171,6 @@ func (d *Dispatcher) emailMembers(ctx context.Context, row model.Outbox, organiz
 		}
 	}
 	return errors.Join(errs...)
-}
-
-// members returns the organization's active members holding one of roles who can still sign in.
-func (d *Dispatcher) members(ctx context.Context, organizationID int, roles ...string) ([]recipient, error) {
-	var out []recipient
-	err := d.db.NewSelect().
-		TableExpr("org_member AS m").
-		Join("JOIN console_user AS u ON u.id = m.console_user_id").
-		ColumnExpr("u.id, u.email").
-		Where("m.organization_id = ?", organizationID).
-		Where("m.role in (?)", bun.In(roles)).
-		Where("m.status = ?", statusActive).
-		Where("u.status = ?", statusActive).
-		OrderExpr("u.id").
-		Scan(ctx, &out)
-	if err != nil {
-		return nil, fmt.Errorf("webhook: listing members: %w", err)
-	}
-	if len(out) == 0 {
-		return nil, errNoRecipients
-	}
-	return out, nil
 }
 
 // describe names a destination for people: its label and its address or bank provider.

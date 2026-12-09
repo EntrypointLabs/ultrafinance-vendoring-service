@@ -73,6 +73,9 @@ func CreateAPIKeyIn(ctx context.Context, tx bun.IDB, by Caller, req CreateAPIKey
 	if err := audit.Record(ctx, tx, by.event(actionKeyCreated, targetAPIKey, row.ID).With(nil, snapshotKey(row))); err != nil {
 		return model.APIKey{}, "", err
 	}
+	if err := queueKeyEmail(ctx, tx, by, KeyCreatedEmailTopic, row, "", store.Now()); err != nil {
+		return model.APIKey{}, "", err
+	}
 	return row, token, nil
 }
 
@@ -137,7 +140,10 @@ func (s *Service) RevokeAPIKey(ctx context.Context, by Caller, id uuid.UUID, req
 		if err := saveKeyRevoked(ctx, tx, &row); err != nil {
 			return fmt.Errorf("credential: revoking api key: %w", err)
 		}
-		return audit.Record(ctx, tx, by.event(actionKeyRevoked, targetAPIKey, row.ID).With(before, snapshotKey(row)).Because(reason))
+		if err := audit.Record(ctx, tx, by.event(actionKeyRevoked, targetAPIKey, row.ID).With(before, snapshotKey(row)).Because(reason)); err != nil {
+			return err
+		}
+		return queueKeyEmail(ctx, tx, by, KeyRevokedEmailTopic, row, reason, now)
 	})
 	return row, err
 }
@@ -176,7 +182,15 @@ func (s *Service) RotateAPIKey(ctx context.Context, by Caller, id uuid.UUID, req
 		if err := audit.Record(ctx, tx, by.event(actionKeyRotated, targetAPIKey, old.ID).With(before, after)); err != nil {
 			return err
 		}
-		return audit.Record(ctx, tx, by.event(actionKeyCreated, targetAPIKey, next.ID).With(nil, snapshotKey(next)))
+		if err := audit.Record(ctx, tx, by.event(actionKeyCreated, targetAPIKey, next.ID).With(nil, snapshotKey(next))); err != nil {
+			return err
+		}
+		if old.RevokedAt != nil {
+			if err := queueKeyEmail(ctx, tx, by, KeyRevokedEmailTopic, old, reasonRotated, *old.RevokedAt); err != nil {
+				return err
+			}
+		}
+		return queueKeyEmail(ctx, tx, by, KeyCreatedEmailTopic, next, "", store.Now())
 	})
 	if err != nil {
 		return model.APIKey{}, "", err

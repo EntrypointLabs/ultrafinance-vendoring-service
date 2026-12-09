@@ -113,10 +113,13 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
-// Topics lists every outbox topic this package delivers: each webhook event name, the four emails, test pings and resends.
+// Topics lists every outbox topic this package delivers: each webhook event name, the emails, test pings and resends.
 func Topics() []string {
 	topics := slices.DeleteFunc(credential.EventTypes(), func(t string) bool { return t == credential.EventAll })
-	return append(topics, TopicPayoutDestinationAdded, TopicEndpointDisabled, credential.AccessEmailTopic, credential.TradingFeeEmailTopic, credential.TopicTestPing, credential.TopicDeliveryResend)
+	topics = append(topics, TopicPayoutDestinationAdded, TopicEndpointDisabled, credential.AccessEmailTopic, credential.TradingFeeEmailTopic)
+	topics = append(topics, credential.KeyCreatedEmailTopic, credential.KeyRevokedEmailTopic, credential.SigningPausedEmailTopic, credential.SigningResumedEmailTopic)
+	topics = append(topics, credential.SuspendedEmailTopic, credential.CapabilityEmailTopic, credential.StaffAccessEmailTopic)
+	return append(topics, credential.TopicTestPing, credential.TopicDeliveryResend)
 }
 
 // Run delivers due rows on a timer until ctx ends.
@@ -251,6 +254,14 @@ func (d *Dispatcher) handle(ctx context.Context, row model.Outbox, lease *time.T
 			err = d.emailAccessChanged(ctx, row)
 		case credential.TradingFeeEmailTopic:
 			err = d.emailTradingFeeChanged(ctx, row)
+		case credential.KeyCreatedEmailTopic, credential.KeyRevokedEmailTopic:
+			err = d.emailKey(ctx, row)
+		case credential.SigningPausedEmailTopic, credential.SigningResumedEmailTopic, credential.SuspendedEmailTopic:
+			err = d.emailAppChange(ctx, row)
+		case credential.CapabilityEmailTopic:
+			err = d.emailCapability(ctx, row)
+		case credential.StaffAccessEmailTopic:
+			err = d.emailStaffAccess(ctx, row)
 		case credential.TopicTestPing:
 			err = d.sendTestPing(ctx, row, lease)
 		case credential.TopicDeliveryResend:

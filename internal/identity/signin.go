@@ -304,7 +304,7 @@ func (s *Service) signIn(ctx context.Context, repo repository, now time.Time, gr
 	return out, s.recordForOrgs(ctx, repo, grant.actor(), grant.userID, actionSignedIn, targetSession, out.Session.ID, after)
 }
 
-// startSession records the sign-in on an active user and stores a new session whose token is returned once and kept only as a hash.
+// startSession records the sign-in on an active user, stores a new session whose token is returned once and kept only as a hash, and queues the new sign-in email when the person has not signed in from this device before.
 func startSession(ctx context.Context, repo repository, ttl time.Duration, now time.Time, grant sessionGrant) (SignedIn, error) {
 	user, err := repo.touchLogin(ctx, grant.userID, now, grant.isEmailProven)
 	if err != nil {
@@ -330,8 +330,17 @@ func startSession(ctx context.Context, repo repository, ttl time.Duration, now t
 	if grant.isSecondFactorPassed {
 		session.MFASatisfiedAt = &now
 	}
+	earlier, err := repo.earlierSessions(ctx, user.ID)
+	if err != nil {
+		return SignedIn{}, fmt.Errorf("identity: list earlier sessions: %w", err)
+	}
 	if err := repo.insertSession(ctx, &session); err != nil {
 		return SignedIn{}, fmt.Errorf("identity: create session: %w", err)
+	}
+	if isNewDevice(earlier, grant.client) {
+		if err := queueNewSignIn(ctx, repo, session, grant.client, now); err != nil {
+			return SignedIn{}, err
+		}
 	}
 	return SignedIn{Token: token, User: newUserView(user), Session: newSessionView(session, pinned, session.ID)}, nil
 }

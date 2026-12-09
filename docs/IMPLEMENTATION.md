@@ -297,6 +297,21 @@ outside; these are the rules the code relies on.
   lease holder finishes a row. Delivery is at least once; receivers drop repeats by `UltraFinance-Event-Id`.
 - The dialer refuses private, loopback, link-local, NAT64 and 6to4-wrapped internal addresses at connect time.
 - Auto-disable updates only an active endpoint, so exactly one replica queues the one notice email.
+- Emails about an app are outbox rows under internal topics, queued next to the change with a key the change
+  already has (the key id, the pause time, the decision time, the grant id), so a repeat queues nothing. Each
+  payload lives in `credential/email_event.go`; `notify_events.go` fills the kit template from it. The retry key
+  of a send is the topic, the row and the person.
+
+### Console emails (`internal/notice`)
+
+- `console_email` holds the emails that have no app: `ToUser` for a person's own account, `ToOwners` for an
+  organization. The template data is stored on the row when it is queued, so a retry sends the same message
+  and Resend's idempotency key (`console_email:<row>:<person>`) holds.
+- The worker mirrors the invite email worker: lease, doubling wait, ten tries, then `failed_at`. A row whose
+  organization has no active owner is retried and parked the same way.
+- `Members` is the one query for who in an organization is emailed; the dispatcher uses it too.
+- New sign-in: `startSession` reads the person's last 200 sessions before inserting the new one and queues the
+  email when none matches; a first ever session never does. `console_session_user_all_idx` serves that read.
 
 ### MCP sign-in with OAuth (`internal/oauth`)
 
@@ -385,6 +400,7 @@ outside; these are the rules the code relies on.
   the initial migration; `20261208000000_settings_by_api_key.up.sql` is the first separate one (nullable
   `changed_by`, the `*_actor` columns, an `api_key` signing pause). Add new files from now on and never edit an
   applied one. Other services' fixtures that insert `changed_by` alone still pass its check.
+  `20261209120000_console_email.up.sql` adds the `console_email` queue and an index on a person's sessions.
 - Schema rules: the app is the tenant and app tables key on `(app_id, id)` with foreign keys carrying
   `app_id`; nothing is deleted; fixed lists are check constraints; no functions, triggers or row level security.
 - `testdb.New` reads `POSTGRES_TEST_DSN` (skips without it), creates a randomly named, fully migrated database

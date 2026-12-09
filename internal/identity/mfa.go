@@ -132,7 +132,10 @@ func (s *Service) ConfirmTOTP(ctx context.Context, caller authn.ConsoleCaller, a
 		if err := passFirstFactor(ctx, repo, caller); err != nil {
 			return err
 		}
-		return s.recordForOrgs(ctx, repo, actor, caller.User.ID, actionTOTPConfirmed, targetMFA, row.ID, mfaAudit{Kind: kindTOTP})
+		if err := s.recordForOrgs(ctx, repo, actor, caller.User.ID, actionTOTPConfirmed, targetMFA, row.ID, mfaAudit{Kind: kindTOTP}); err != nil {
+			return err
+		}
+		return queueMethodEmail(ctx, repo, caller.User, methodAdded, row.ID, methodAuthenticator, "")
 	})
 	if err != nil {
 		return err
@@ -197,6 +200,12 @@ func (s *Service) RevokeTOTP(ctx context.Context, caller authn.ConsoleCaller, ac
 				return fmt.Errorf("identity: revoke second factor: %w", err)
 			}
 			if err := s.recordForOrgs(ctx, repo, actor, caller.User.ID, revokeActions[row.Kind], targetMFA, row.ID, mfaAudit{Kind: row.Kind}); err != nil {
+				return err
+			}
+			if row.Kind != kindTOTP || row.ConfirmedAt == nil {
+				continue
+			}
+			if err := queueMethodEmail(ctx, repo, caller.User, methodRemoved, row.ID, methodAuthenticator, ""); err != nil {
 				return err
 			}
 		}

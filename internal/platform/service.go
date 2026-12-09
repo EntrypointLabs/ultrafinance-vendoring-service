@@ -8,10 +8,12 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
+	"github.com/EntrypointLabs/ultrafinance-kit/email"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/authn"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/notice"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 )
 
@@ -303,8 +306,12 @@ func checkOrgMove(org model.Organization, to string) error {
 	return httperror.Conflict("an organization cannot move from " + org.Status + " to " + to)
 }
 
-// setOrgKYB records the outcome of an organization's business check; a repeat of the same values changes nothing.
+// setOrgKYB records the outcome of an organization's business check and has a new approval or rejection emailed to its owners; a repeat of the same values changes nothing.
 func (s *service) setOrgKYB(ctx context.Context, by caller, publicID uuid.UUID, req OrgKYBRequest) (model.Organization, error) {
+	reason := strings.TrimSpace(req.Reason)
+	if req.KYBStatus == kybRejected && reason == "" {
+		return model.Organization{}, httperror.Unprocessable("reason is required when a business check is rejected")
+	}
 	var out model.Organization
 	err := store.InTx(ctx, s.db, func(ctx context.Context, tx bun.Tx) error {
 		org, err := s.repo.orgByPublicID(ctx, tx, publicID, true)
@@ -329,10 +336,32 @@ func (s *service) setOrgKYB(ctx context.Context, by caller, publicID uuid.UUID, 
 		}
 		out.KYBStatus, out.KYBCaseRef, out.UpdatedAt = req.KYBStatus, caseRef, now
 		event := audit.Org(org.ID, by.Actor, "organization.kyb_updated", targetOrganization, org.PublicID.String()).
-			With(kybState(org), kybState(out))
-		return record(ctx, tx, withPlatform(event)...)
+			With(kybState(org), kybState(out)).
+			Because(reason)
+		if err := record(ctx, tx, withPlatform(event)...); err != nil {
+			return err
+		}
+		return queueKYBEmail(ctx, tx, org, out, reason)
 	})
 	return out, err
+}
+
+// queueKYBEmail queues the email telling an organization's owners that its business check was newly approved or rejected, once per outcome.
+func queueKYBEmail(ctx context.Context, tx bun.IDB, before, after model.Organization, reason string) error {
+	names := map[string]string{kybApproved: email.BusinessVerified, kybRejected: email.BusinessRejected}
+	name, decided := names[after.KYBStatus]
+	if !decided || after.KYBStatus == before.KYBStatus {
+		return nil
+	}
+	data := map[string]any{
+		"Org":       after.DisplayName,
+		"LegalName": after.LegalName,
+		"Country":   after.CountryOfRegistration,
+		"Why":       reason,
+		"At":        email.FormatTime(after.UpdatedAt.UTC()),
+	}
+	key := fmt.Sprintf("%s:%d", after.PublicID, after.UpdatedAt.UnixMicro())
+	return notice.ToOwners(ctx, tx, after.ID, name, key, data)
 }
 
 // kybState is the business check part of an organization that is written to the audit trail.

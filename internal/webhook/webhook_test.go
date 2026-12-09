@@ -1,5 +1,5 @@
 // Tests the dispatcher against a real Postgres: signed delivery, retries that skip endpoints already served,
-// unread topics left alone while fresh and closed once stale, giving up, owner emails, failing endpoints
+// unread topics left alone while fresh and closed once stale, giving up, owner and event emails, failing endpoints
 // turned off once, the private address guard, replicas draining one outbox exactly once, a slow batch keeping
 // its later rows from other replicas, and shutdown finishing the current row and handing back the rest.
 
@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-kit/outbox"
 	"github.com/EntrypointLabs/ultrafinance-kit/postgres"
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -589,6 +591,122 @@ func TestTestPingAndResendSendOnce(t *testing.T) {
 	require.Equal(t, event.ID, attempts[1].EventID)
 	require.EqualValues(t, 2, hits.Load())
 	require.Equal(t, []string{credential.TopicTestPing, "payout.completed"}, types)
+}
+
+// TestEventEmails checks each email topic sends the right email to the right people through the kit's in-memory sender, and that running the row again emails nobody twice.
+func TestEventEmails(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	var org model.Organization
+	require.NoError(t, f.db.NewSelect().Model(&org).Where("id = ?", f.app.OrganizationID).Scan(ctx))
+	admin, viewer := testdb.ConsoleUser(t, f.db), testdb.ConsoleUser(t, f.db)
+	testdb.Member(t, f.db, org, admin, roleAdmin)
+	testdb.Member(t, f.db, org, viewer, "viewer")
+	owners, ownersAndAdmins := []string{f.owner.Email}, []string{f.owner.Email, admin.Email}
+	console := audit.Actor{Type: audit.ActorConsoleUser, ID: f.owner.ID.String()}
+	staff := audit.Actor{Type: audit.ActorPlatformUser, ID: uuid.NewString()}
+	at := time.Date(2026, 12, 9, 10, 30, 0, 0, time.UTC)
+	pausedAt := at.Add(-90 * time.Minute)
+	leverage := decimal.NewFromInt(20)
+	app := f.app.Name
+	tests := []struct {
+		topic   string
+		payload any
+		subject string
+		to      []string
+		from    string
+		link    string
+		text    []string
+	}{
+		{
+			topic:   credential.KeyCreatedEmailTopic,
+			payload: credential.KeyEmail{KeyID: "uf_sk_live_abcdefghijklmnop", Label: "Backend", Scopes: []string{"customers:read", "payouts:write"}, ActorType: console.Type, ActorID: console.ID, At: at},
+			subject: "A secret API key was created for " + app, to: ownersAndAdmins, from: "security@", link: "/keys",
+			text: []string{"uf_sk_live_abcdefghijklmnop", "Backend", "customers:read, payouts:write", "Any (no limit)", f.owner.Email, "9 Dec 2026, 10:30 UTC"},
+		},
+		{
+			topic:   credential.KeyRevokedEmailTopic,
+			payload: credential.KeyEmail{KeyID: "uf_sk_live_abcdefghijklmnop", Label: "Backend", ActorType: console.Type, ActorID: console.ID, Reason: "leaked in a log", At: at},
+			subject: "A secret API key was revoked for " + app, to: ownersAndAdmins, from: "security@", link: "/keys",
+			text: []string{"uf_sk_live_abcdefghijklmnop", "leaked in a log", f.owner.Email},
+		},
+		{
+			topic:   credential.SigningPausedEmailTopic,
+			payload: credential.AppChangeEmail{ActorType: audit.ActorAPIKey, ActorID: uuid.NewString(), Reason: "suspicious withdrawals", At: at},
+			subject: "Signing is paused for " + app, to: ownersAndAdmins, from: "security@", link: `href="https://platform.ultrafinance.xyz"`,
+			text: []string{"An API key of this app", "suspicious withdrawals"},
+		},
+		{
+			topic:   credential.SigningResumedEmailTopic,
+			payload: credential.AppChangeEmail{ActorType: staff.Type, ActorID: staff.ID, PausedAt: &pausedAt, At: at},
+			subject: "Signing has resumed for " + app, to: ownersAndAdmins, from: "security@", link: `href="https://platform.ultrafinance.xyz"`,
+			text: []string{"UltraFinance", "1h30m0s"},
+		},
+		{
+			topic:   credential.SuspendedEmailTopic,
+			payload: credential.AppChangeEmail{ActorType: staff.Type, ActorID: staff.ID, Reason: "unpaid fees", At: at},
+			subject: app + " has been suspended", to: ownersAndAdmins, from: "security@", link: `href="https://platform.ultrafinance.xyz"`,
+			text: []string{"unpaid fees"},
+		},
+		{
+			topic:   credential.CapabilityEmailTopic,
+			payload: credential.CapabilityEmail{Capability: "perps", Status: decisionApproved, MaxLeverage: &leverage, Jurisdictions: []string{"NG", "KE"}, At: at},
+			subject: "Perps is approved for " + app, to: ownersAndAdmins, from: "notifications@", link: "/products",
+			text: []string{"20x", "NG, KE"},
+		},
+		{
+			topic:   credential.CapabilityEmailTopic,
+			payload: credential.CapabilityEmail{Capability: capabilityCopyTrading, Status: decisionApproved, At: at},
+			subject: "Copy trading is approved for " + app, to: ownersAndAdmins, from: "notifications@", link: "/copy-trading",
+			text: []string{"Set Up Copy Trading"},
+		},
+		{
+			topic:   credential.CapabilityEmailTopic,
+			payload: credential.CapabilityEmail{Capability: "predictions", Status: "rejected", Reason: "licence missing", At: at},
+			subject: "Predictions was not approved for " + app, to: ownersAndAdmins, from: "notifications@", link: "/products",
+			text: []string{"licence missing"},
+		},
+		{
+			topic:   credential.StaffAccessEmailTopic,
+			payload: credential.StaffAccessEmail{StaffRole: "support", Scope: grantWrite, Reason: "stuck payout", TicketRef: "T-42", ExpiresAt: at.Add(2 * time.Hour)},
+			subject: "UltraFinance staff opened access to " + app, to: owners, from: "security@", link: "/audit",
+			text: []string{"support staff", "Read and write", "stuck payout", "T-42", "9 Dec 2026, 12:30 UTC"},
+		},
+	}
+	sender := email.NewMemorySender()
+	mailer, err := email.NewMailer(sender, email.Config{AppURL: "https://platform.ultrafinance.xyz"})
+	require.NoError(t, err)
+	d := New(f.db.DB, f.sealer, mailer, zap.NewNop(), Config{})
+	for i, tt := range tests {
+		t.Run(tt.subject, func(t *testing.T) {
+			require.Contains(t, Topics(), tt.topic)
+			before := len(sender.Messages())
+			dedupe := "event-" + strconv.Itoa(i)
+			f.enqueue(t, tt.topic, dedupe, tt.payload)
+			_, err := d.RunOnce(ctx)
+			require.NoError(t, err)
+			require.NotNil(t, f.row(t, tt.topic, dedupe).DoneAt)
+			sent := sender.Messages()[before:]
+			var to []string
+			for _, msg := range sent {
+				to = append(to, msg.To)
+				require.Equal(t, tt.subject, msg.Subject)
+				require.Contains(t, msg.From, tt.from)
+				require.Contains(t, msg.HTML, tt.link)
+				for _, want := range tt.text {
+					require.Contains(t, msg.Text, want)
+				}
+			}
+			require.ElementsMatch(t, tt.to, to)
+
+			_, err = f.db.ExecContext(ctx, "update outbox set done_at = null, available_at = now() - interval '1 second' where topic = ? and dedupe_key = ?", tt.topic, dedupe)
+			require.NoError(t, err)
+			_, err = d.RunOnce(ctx)
+			require.NoError(t, err)
+			require.NotNil(t, f.row(t, tt.topic, dedupe).DoneAt)
+			require.Len(t, sender.Messages(), before+len(tt.to))
+		})
+	}
 }
 
 // TestTopicsIncludeConsoleSends checks the dispatcher claims test pings and resends.

@@ -26,6 +26,7 @@ const (
 	statusLive      = "live"
 
 	kybApproved = "approved"
+	kybRejected = "rejected"
 
 	capabilityRestricted = "restricted"
 	capabilityRejected   = "rejected"
@@ -85,10 +86,11 @@ type OrgStatusRequest struct {
 	Reason string `json:"reason" binding:"required,max=1000"`
 }
 
-// OrgKYBRequest is the body for recording the outcome of a business check.
+// OrgKYBRequest is the body for recording the outcome of a business check; reason is required for a rejection and is emailed to the organization's owners.
 type OrgKYBRequest struct {
 	KYBStatus  string  `json:"kyb_status" binding:"required,oneof=not_started in_review approved rejected"`
 	KYBCaseRef *string `json:"kyb_case_ref" binding:"omitempty,min=1,max=200"`
+	Reason     string  `json:"reason" binding:"max=1000"`
 }
 
 // OrgView is an organization as shown to staff.

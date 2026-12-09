@@ -243,7 +243,21 @@ func (s site) auditText(t *testing.T, appID int) string {
 	return string(text)
 }
 
-// TestAPIKeyLifecycle walks a secret key through create, use, rotate and revoke, with retries, and checks what is stored and audited.
+// keyEmails returns the payloads of the key emails queued for an app under one topic, oldest first.
+func (s site) keyEmails(t *testing.T, appID int, topic string) []KeyEmail {
+	t.Helper()
+	var rows []model.Outbox
+	require.NoError(t, s.db.NewSelect().Model(&rows).Where("app_id = ?", appID).Where("topic = ?", topic).Order("id").Scan(context.Background()))
+	out := make([]KeyEmail, 0, len(rows))
+	for _, row := range rows {
+		var event KeyEmail
+		require.NoError(t, json.Unmarshal(row.Payload, &event))
+		out = append(out, event)
+	}
+	return out
+}
+
+// TestAPIKeyLifecycle walks a secret key through create, use, rotate and revoke, with retries, and checks what is stored, audited and queued for email.
 func TestAPIKeyLifecycle(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
@@ -257,6 +271,12 @@ func TestAPIKeyLifecycle(t *testing.T) {
 	require.JSONEq(t, first.Body.String(), replay.Body.String())
 	made := fetch[CreatedAPIKeyResponse](t, s, create, http.StatusCreated)
 	require.Equal(t, 1, s.auditCount(t, s.a.app.AppID, actionKeyCreated))
+	createdEmails := s.keyEmails(t, s.a.app.AppID, KeyCreatedEmailTopic)
+	require.Len(t, createdEmails, 1)
+	require.Equal(t, made.KeyID, createdEmails[0].KeyID)
+	require.Equal(t, "server", createdEmails[0].Label)
+	require.Equal(t, []string{apikey.ScopeCustomersRead}, createdEmails[0].Scopes)
+	require.Equal(t, audit.ActorConsoleUser, createdEmails[0].ActorType)
 	keyID, keySecret, _ := strings.Cut(made.Token, ".")
 	require.Equal(t, made.KeyID, keyID)
 	require.Regexp(t, `^uf_sk_test_[A-Za-z0-9]{24}$`, keyID)
@@ -280,6 +300,11 @@ func TestAPIKeyLifecycle(t *testing.T) {
 	require.Equal(t, http.StatusConflict, again.Code)
 	require.Contains(t, again.Body.String(), next.ID.String())
 	require.Equal(t, 1, s.auditCount(t, s.a.app.AppID, actionKeyRotated))
+	require.Len(t, s.keyEmails(t, s.a.app.AppID, KeyCreatedEmailTopic), 2)
+	rotatedEmails := s.keyEmails(t, s.a.app.AppID, KeyRevokedEmailTopic)
+	require.Len(t, rotatedEmails, 1)
+	require.Equal(t, made.KeyID, rotatedEmails[0].KeyID)
+	require.Equal(t, reasonRotated, rotatedEmails[0].Reason)
 	require.Equal(t, http.StatusUnauthorized, s.probeStatus(t, made.Token, ""))
 	require.Equal(t, http.StatusOK, s.probeStatus(t, next.Token, ""))
 
@@ -291,6 +316,10 @@ func TestAPIKeyLifecycle(t *testing.T) {
 		require.Equal(t, "leaked", *revoked.RevokedReason)
 	}
 	require.Equal(t, 1, s.auditCount(t, s.a.app.AppID, actionKeyRevoked))
+	revokedEmails := s.keyEmails(t, s.a.app.AppID, KeyRevokedEmailTopic)
+	require.Len(t, revokedEmails, 2)
+	require.Equal(t, next.KeyID, revokedEmails[1].KeyID)
+	require.Equal(t, "leaked", revokedEmails[1].Reason)
 	require.Equal(t, http.StatusUnauthorized, s.probeStatus(t, next.Token, ""))
 	rotate = call{method: http.MethodPost, path: keysPath + "/" + next.ID.String() + "/rotate", token: admin, retry: "rotate-3"}
 	require.Equal(t, http.StatusConflict, s.do(t, rotate).Code)
@@ -303,6 +332,9 @@ func TestAPIKeyLifecycle(t *testing.T) {
 	for _, bad := range []string{keySecret, nextSecret, made.KeyID, next.KeyID, hex.EncodeToString(stored.SecretHash), base64.StdEncoding.EncodeToString(stored.SecretHash), "secret_hash"} {
 		require.NotContains(t, trail, bad)
 	}
+	publishable := CreateAPIKeyRequest{Kind: apikey.KindPublishable, Mode: ModeTest, Label: "site", Scopes: []string{apikey.ScopeMarketsRead}, AllowedOrigins: []string{"https://app.example.com"}}
+	s.mint(t, admin, publishable)
+	require.Len(t, s.keyEmails(t, s.a.app.AppID, KeyCreatedEmailTopic), 2)
 }
 
 // TestKeyLimitsHoldAtTheRealGuard checks that a key's mode, networks, origins and expiry limit its use, and that a rotation grace time never extends its life.
