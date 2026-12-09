@@ -144,6 +144,27 @@ func TestForwardingPassesCallerErrors(t *testing.T) {
 	require.Equal(t, http.StatusAccepted, reply.Status, "a 2xx reply keeps its status")
 }
 
+// TestTransientMarkPassesOn checks an upstream refusal marked transient stays transient here and an unmarked one does not.
+func TestTransientMarkPassesOn(t *testing.T) {
+	transient := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if transient {
+			w.Header().Set(httperror.TransientHeader, "true")
+		}
+		w.WriteHeader(http.StatusPaymentRequired)
+		_ = json.NewEncoder(w).Encode(httperror.Response{Error: httperror.Body{Code: "insufficient_funds", Message: "treasury too small"}})
+	}))
+	t.Cleanup(srv.Close)
+	c := Forwarding("wallet", srv.URL, srv.Client())
+	for _, want := range []bool{true, false} {
+		transient = want
+		_, err := c.Do(context.Background(), Request{Method: http.MethodPost, Path: "/v1/customers/c/allocations"})
+		he := statusOf(t, err)
+		require.Equal(t, http.StatusPaymentRequired, he.Status)
+		require.Equal(t, want, he.Transient)
+	}
+}
+
 // TestUnreadableReply checks a 200 that is not the expected JSON is a 502.
 func TestUnreadableReply(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

@@ -104,7 +104,7 @@ func (c *Client) Do(ctx context.Context, r Request) (Reply, error) {
 		return Reply{}, c.failed("reply too large")
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return Reply{}, c.mapStatus(res.StatusCode, body)
+		return Reply{}, c.mapStatus(res.StatusCode, res.Header, body)
 	}
 	return Reply{Status: res.StatusCode, Body: body, Header: res.Header}, nil
 }
@@ -154,8 +154,8 @@ func (c *Client) build(ctx context.Context, r Request) (*http.Request, error) {
 	return req, nil
 }
 
-// mapStatus turns a failed upstream reply into the error the caller gets; a passed reply keeps its message at any status, because the service upstream wrote it for the caller.
-func (c *Client) mapStatus(status int, body []byte) *httperror.Error {
+// mapStatus turns a failed upstream reply into the error the caller gets; a passed reply keeps its message at any status, because the service upstream wrote it for the caller, and keeps its transient mark, so this service stores nothing for a refusal the upstream stored nothing for.
+func (c *Client) mapStatus(status int, header http.Header, body []byte) *httperror.Error {
 	if !passed[status] && (!c.forward || status < 400) {
 		return c.failed(fmt.Sprintf("answered %d", status))
 	}
@@ -170,7 +170,7 @@ func (c *Client) mapStatus(status int, body []byte) *httperror.Error {
 	if msg == "" {
 		msg = http.StatusText(status)
 	}
-	return &httperror.Error{Status: status, Code: code, Message: msg, Public: true}
+	return &httperror.Error{Status: status, Code: code, Message: msg, Public: true, Transient: httperror.IsTransient(header)}
 }
 
 // failed is the 502 reply for an upstream failure, naming what went wrong for the log.

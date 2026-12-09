@@ -576,7 +576,7 @@ func (h *handler) rejectPayout(c *gin.Context) {
 	h.decide(c, decisionWrite{path: "reject", action: actionPayoutRejected}, strings.TrimSpace(req.Reason))
 }
 
-// decide checks the caller may approve payouts under the app's rule and passes their decision to the wallet.
+// decide checks the caller may approve payouts under the app's rule and passes their decision to the wallet; an admin refused by the rule gets a transient refusal, since owners may change the rule.
 func (h *handler) decide(c *gin.Context, w decisionWrite, reason string) {
 	app, user, org, err := h.decider(c)
 	if err != nil {
@@ -596,7 +596,7 @@ func (h *handler) decide(c *gin.Context, w decisionWrite, reason string) {
 			return
 		}
 		if !policy.AdminsMayApprove {
-			h.d.Fail(c, httperror.New(http.StatusForbidden, CodeApproverRole, "only owners may approve or reject payouts for this app"))
+			h.d.Fail(c, httperror.New(http.StatusForbidden, CodeApproverRole, "only owners may approve or reject payouts for this app").AsTransient())
 			return
 		}
 	}

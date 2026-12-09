@@ -126,7 +126,9 @@ outside; these are the rules the code relies on.
 - `MFAOrFirstFactor` lets a user with no factor add their first one on a fresh email or Google session; the
   write checks again under the user's row lock. `NoSSO` keeps SSO sessions off a person's own credentials.
 - `Idempotency` stores replies in the shared store for console, admin and internal routes; `KeyIdempotency`
-  stores them in the app's own rows and must follow `APIKey`. Both scope keys per caller.
+  stores them in the app's own rows and must follow `APIKey`. Both scope keys per caller. A `400`, `423`, `429`,
+  `5xx` or a refusal marked transient (`Idempotent-Transient: true`, such as `approver_role` or a wallet refusal
+  the upstream client passes on with its mark) is not stored, so the same key is checked again once it clears.
 - `SecretKey` lets secret and agent keys through. `ServerSecretKey` (`RequireServerSecret` for MCP tools) lets
   only a live secret key that no agent holds through: agent and publishable keys answer
   `403 server_key_required`, test keys `403 test_key_read_only`. Settings writes use it.

@@ -38,7 +38,7 @@ The image is distroless, runs as non-root and contains only the binary; `.env` f
 
 Staff reach one app's data (`/admin/v1/apps/{app_id}/data/...`) only while holding a live access grant approved by a second staff member, for at most eight hours.
 
-Every write is safe to retry. Creates take an `Idempotency-Key` header; state changes are guarded on the current state. Every change is written to a hash-chained audit trail in the same transaction.
+Every write is safe to retry. Creates take an `Idempotency-Key` header; state changes are guarded on the current state. A refusal that rests on state that can change (a `423`, a `429`, or one sent with `Idempotent-Transient: true`) is not kept for the key, so the same key is checked again once it clears. Every change is written to a hash-chained audit trail in the same transaction.
 
 ## Where a business's keys work
 
