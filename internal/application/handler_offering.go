@@ -193,7 +193,7 @@ func (h *handler) setProduct(c *gin.Context) {
 
 // listCatalog lists the global market catalog.
 // @Summary List the market catalog
-// @Description Lists every market UltraFinance supports across venues, newest first. Any signed-in console user may read.
+// @Description Lists every market UltraFinance supports across venues, newest first, each with the 24h volume in US dollars the catalog sync last read from its venue (null until the venue reports one). Any signed-in console user may read.
 // @Tags markets
 // @Produce json
 // @Param venue query string false "Only this venue"
@@ -396,7 +396,7 @@ func (h *handler) keySetProduct(c *gin.Context) {
 
 // keyListCatalog answers GET /v1/markets/catalog for an API key with the same rules as the console route.
 // @Summary List the market catalog
-// @Description Lists every market UltraFinance supports across venues, newest first. With an API key it needs a secret key with the markets:read scope.
+// @Description Lists every market UltraFinance supports across venues, newest first, each with the 24h volume in US dollars the catalog sync last read from its venue (null until the venue reports one). With an API key it needs a secret key with the markets:read scope.
 // @Tags markets
 // @Produce json
 // @Param venue query string false "Only this venue"

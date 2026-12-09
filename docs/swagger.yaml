@@ -254,6 +254,8 @@ definitions:
         type: string
       venue_max_leverage:
         type: string
+      volume_24h_usd:
+        type: string
     type: object
   application.pauseRequest:
     properties:
@@ -6474,7 +6476,9 @@ paths:
   /console/v1/markets:
     get:
       description: Lists every market UltraFinance supports across venues, newest
-        first. Any signed-in console user may read.
+        first, each with the 24h volume in US dollars the catalog sync last read from
+        its venue (null until the venue reports one). Any signed-in console user may
+        read.
       parameters:
       - description: Only this venue
         in: query
@@ -17125,7 +17129,9 @@ paths:
   /v1/markets/catalog:
     get:
       description: Lists every market UltraFinance supports across venues, newest
-        first. With an API key it needs a secret key with the markets:read scope.
+        first, each with the 24h volume in US dollars the catalog sync last read from
+        its venue (null until the venue reports one). With an API key it needs a secret
+        key with the markets:read scope.
       parameters:
       - description: Only this venue
         in: query

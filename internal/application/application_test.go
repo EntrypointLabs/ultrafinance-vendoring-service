@@ -563,6 +563,11 @@ func TestOfferingLifecycle(t *testing.T) {
 	list = w.must(t, http.StatusOK, http.MethodGet, "/console/v1/markets?product=perps&venue=hyperliquid&status=listed", viewer, "", nil)
 	require.Len(t, items(list), 1)
 	require.Equal(t, market.ID.String(), items(list)[0]["id"])
+	require.Nil(t, items(list)[0]["volume_24h_usd"])
+	_, err := w.db.NewUpdate().Model((*model.Market)(nil)).Set("volume_24h_usd = ?", "1250000.5").Where("id = ?", market.ID).Exec(context.Background())
+	require.NoError(t, err)
+	list = w.must(t, http.StatusOK, http.MethodGet, "/console/v1/markets?product=perps&venue=hyperliquid&status=listed", viewer, "", nil)
+	require.Equal(t, "1250000.5", items(list)[0]["volume_24h_usd"])
 
 	unlisted := w.must(t, http.StatusOK, http.MethodPut, marketPath, admin, "", off)
 	require.Equal(t, false, unlisted["enabled"])

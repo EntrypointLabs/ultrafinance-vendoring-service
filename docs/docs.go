@@ -3905,7 +3905,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Lists every market UltraFinance supports across venues, newest first. Any signed-in console user may read.",
+                "description": "Lists every market UltraFinance supports across venues, newest first, each with the 24h volume in US dollars the catalog sync last read from its venue (null until the venue reports one). Any signed-in console user may read.",
                 "produces": [
                     "application/json"
                 ],
@@ -19106,7 +19106,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Lists every market UltraFinance supports across venues, newest first. With an API key it needs a secret key with the markets:read scope.",
+                "description": "Lists every market UltraFinance supports across venues, newest first, each with the 24h volume in US dollars the catalog sync last read from its venue (null until the venue reports one). With an API key it needs a secret key with the markets:read scope.",
                 "produces": [
                     "application/json"
                 ],
@@ -22310,6 +22310,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "venue_max_leverage": {
+                    "type": "string"
+                },
+                "volume_24h_usd": {
                     "type": "string"
                 }
             }

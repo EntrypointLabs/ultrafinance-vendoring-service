@@ -171,6 +171,7 @@ type marketResponse struct {
 	Product          string           `json:"product"`
 	Symbol           string           `json:"symbol"`
 	VenueMaxLeverage *decimal.Decimal `json:"venue_max_leverage" swaggertype:"string"`
+	Volume24hUSD     *decimal.Decimal `json:"volume_24h_usd" swaggertype:"string"`
 	Status           string           `json:"status"`
 	CreatedAt        time.Time        `json:"created_at"`
 	UpdatedAt        time.Time        `json:"updated_at"`
@@ -304,6 +305,7 @@ func newMarketResponse(m model.Market) marketResponse {
 		Product:          m.Product,
 		Symbol:           m.Symbol,
 		VenueMaxLeverage: m.VenueMaxLeverage,
+		Volume24hUSD:     m.Volume24hUSD,
 		Status:           m.Status,
 		CreatedAt:        m.CreatedAt,
 		UpdatedAt:        m.UpdatedAt,
