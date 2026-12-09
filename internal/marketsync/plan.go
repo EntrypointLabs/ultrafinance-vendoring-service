@@ -71,6 +71,7 @@ type wanted struct {
 	OpenInterestUSD *decimal.Decimal
 	ListedAt        *time.Time
 	Estimated       bool
+	AssetClass      *string
 }
 
 // rules are the delisting limits one run works under.
@@ -186,7 +187,7 @@ func check(venue string, fetched []RoutedMarket, now time.Time) ([]wanted, []str
 		out = append(out, wanted{
 			Product: product, Symbol: m.Symbol, Status: status, Leverage: lev,
 			Volume24hUSD: m.Volume24hUSD.Value, LiquidityUSD: m.LiquidityUSD.Value, OpenInterestUSD: openInterest, ListedAt: m.ListedAt.Value,
-			Estimated: usdEstimated(m.Extra),
+			Estimated: usdEstimated(m.Extra), AssetClass: assetClass(m.Extra),
 		})
 	}
 	return out, warnings, nil
@@ -263,7 +264,7 @@ func build(venue string, list []wanted, existing []model.Market, now time.Time, 
 	return p, nil
 }
 
-// refresh marks a row seen now and copies routing's latest figures and their estimated mark onto it, empty where routing sent none.
+// refresh marks a row seen now and copies routing's latest figures and their estimated mark onto it, empty where routing sent none, and its asset class when routing named one.
 func refresh(row *model.Market, w wanted, now time.Time) {
 	seenAt := now
 	row.LastSeenAt, row.MissingCount = &seenAt, 0
@@ -274,6 +275,9 @@ func refresh(row *model.Market, w wanted, now time.Time) {
 	row.Volume24hUSD, row.LiquidityUSD, row.OpenInterestUSD, row.ProviderListedAt = w.Volume24hUSD, w.LiquidityUSD, w.OpenInterestUSD, w.ListedAt
 	metricsAt := now
 	row.MetricsUpdatedAt, row.MetricsEstimated = &metricsAt, w.Estimated
+	if w.AssetClass != nil {
+		row.AssetClass = w.AssetClass
+	}
 }
 
 // follow sets a sync owned row's status and leverage to routing's, keeping the old perps limit when routing sent none.

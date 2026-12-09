@@ -362,6 +362,7 @@ type Market struct {
 	ProviderListedAt *time.Time       `bun:"provider_listed_at"`
 	MetricsUpdatedAt *time.Time       `bun:"metrics_updated_at"`
 	MetricsEstimated bool             `bun:"metrics_estimated"`
+	AssetClass       *string          `bun:"asset_class"`
 	CreatedAt        time.Time        `bun:"created_at,nullzero,default:now()"`
 	UpdatedAt        time.Time        `bun:"updated_at,nullzero,default:now()"`
 }

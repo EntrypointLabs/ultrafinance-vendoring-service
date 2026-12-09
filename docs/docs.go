@@ -22291,6 +22291,9 @@ const docTemplate = `{
         "application.marketResponse": {
             "type": "object",
             "properties": {
+                "asset_class": {
+                    "type": "string"
+                },
                 "created_at": {
                     "type": "string"
                 },

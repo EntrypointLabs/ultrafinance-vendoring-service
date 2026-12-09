@@ -902,6 +902,29 @@ func TestMetricsEstimatedFollowsRouting(t *testing.T) {
 	require.True(t, w["plain:YES"].MetricsEstimated, "a refresh with the mark sets it")
 }
 
+// TestAssetClassFollowsRouting checks the sync stores extra.assetClass in lowercase and keeps the stored class when a later list names none.
+func TestAssetClassFollowsRouting(t *testing.T) {
+	f := newFixture(t, func(c *Config) { c.Venues = []string{"phoenix"} })
+	stock := market("phoenix", "perp", "AAPL", "maxLeverage", "10", "extra", map[string]any{"assetClass": "Equities"})
+	coin := market("phoenix", "perp", "SOL", "maxLeverage", "20", "extra", map[string]any{"assetClass": "crypto"})
+	pair := market("phoenix", "perp", "EURUSD", "maxLeverage", "20")
+	long := market("phoenix", "perp", "ODD", "maxLeverage", "20", "extra", map[string]any{"assetClass": strings.Repeat("x", 40)})
+	f.routing.set("phoenix", stock, coin, pair, long)
+	res := f.run(t, RunOptions{})
+	require.Equal(t, OutcomeSynced, res["phoenix"].Outcome)
+	p := f.markets(t, "phoenix")
+	require.Equal(t, "equities", *p["AAPL"].AssetClass)
+	require.Equal(t, "crypto", *p["SOL"].AssetClass)
+	require.Nil(t, p["EURUSD"].AssetClass, "no class named means none stored")
+	require.Nil(t, p["ODD"].AssetClass, "a class too long to be a name is dropped")
+
+	delete(stock, "extra")
+	f.routing.set("phoenix", stock, coin, pair, long)
+	f.clock = f.clock.Add(time.Minute)
+	f.run(t, RunOptions{})
+	require.Equal(t, "equities", *f.markets(t, "phoenix")["AAPL"].AssetClass, "a list that names no class keeps the stored one")
+}
+
 // TestEndedWorldMarketsPurged checks World markets the sync delisted go a week later with their app rows, while open, staff and other venues' rows stay, a rerun deletes nothing and a running sync blocks the purge.
 func TestEndedWorldMarketsPurged(t *testing.T) {
 	f := newFixture(t, func(c *Config) { c.Venues = []string{"world", "phoenix"} })

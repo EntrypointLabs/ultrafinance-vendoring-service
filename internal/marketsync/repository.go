@@ -21,7 +21,7 @@ import (
 // savedColumns are the market columns a sync run writes on a row it already has.
 var savedColumns = []string{
 	"status", "venue_max_leverage", "missing_count", "last_seen_at", "first_seen_at", "volume_24h_usd", "liquidity_usd",
-	"open_interest_usd", "provider_listed_at", "metrics_updated_at", "metrics_estimated", "updated_at",
+	"open_interest_usd", "provider_listed_at", "metrics_updated_at", "metrics_estimated", "asset_class", "updated_at",
 }
 
 // wrap names the failed query and maps database errors to the store's errors.

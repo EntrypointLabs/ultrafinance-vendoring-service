@@ -1,7 +1,7 @@
 // Reads one venue's market list from routing's GET /v1/{venue}/markets with a short-lived service token signed by this
 // service. A non-200 reply, one over maxReplyBytes or one that is not a JSON list fails the venue. Figures and the
-// listing time are read tolerantly, so an odd value becomes empty instead of failing the venue, and extra.usdEstimated
-// counts only when it is true or "true".
+// listing time are read tolerantly, so an odd value becomes empty instead of failing the venue, extra.usdEstimated
+// counts only when it is true or "true", and extra.assetClass is kept as the market's asset class.
 
 package marketsync
 
@@ -100,6 +100,24 @@ func usdEstimated(extra json.RawMessage) bool {
 	}
 	flag := string(bytes.TrimSpace(fields.USDEstimated))
 	return flag == "true" || flag == `"true"`
+}
+
+// maxAssetClassLen is the longest asset class name the catalog keeps.
+const maxAssetClassLen = 32
+
+// assetClass returns the lowercase asset class routing named in extra.assetClass, such as equities, or nil when there is none or it is too long.
+func assetClass(extra json.RawMessage) *string {
+	var fields struct {
+		AssetClass string `json:"assetClass"`
+	}
+	if json.Unmarshal(extra, &fields) != nil {
+		return nil
+	}
+	class := strings.ToLower(strings.TrimSpace(fields.AssetClass))
+	if class == "" || len(class) > maxAssetClassLen {
+		return nil
+	}
+	return &class
 }
 
 // parseNumber reads a decimal written as a JSON number or a JSON string.

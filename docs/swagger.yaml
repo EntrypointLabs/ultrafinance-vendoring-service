@@ -238,6 +238,8 @@ definitions:
     type: object
   application.marketResponse:
     properties:
+      asset_class:
+        type: string
       created_at:
         type: string
       id:
