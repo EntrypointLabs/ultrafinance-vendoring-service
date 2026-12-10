@@ -865,16 +865,21 @@ func listOrders(ctx context.Context, db bun.IDB, appID int, f orderFilter, page 
 	return rows, nil
 }
 
+// orderTotalsQuery adds up the app's copied volume, fills, skips and unknown legs since the given time.
+func orderTotalsQuery(db bun.IDB, appID int, since time.Time) *bun.SelectQuery {
+	return db.NewSelect().Model((*model.CopyOrder)(nil)).
+		ColumnExpr("coalesce(sum(copy_order.filled_size * copy_order.filled_price) FILTER (WHERE copy_order.status = 'filled'), 0) AS copied_volume_30d_usd").
+		ColumnExpr("count(*) FILTER (WHERE copy_order.status = 'filled') AS copied_fills_30d").
+		ColumnExpr("count(*) FILTER (WHERE copy_order.status = 'skipped') AS skipped_30d").
+		ColumnExpr("count(*) FILTER (WHERE copy_order.status = 'unknown') AS unknown_30d").
+		Where("copy_order.app_id = ?", appID).
+		Where("copy_order.created_at >= ?", since)
+}
+
 // copyTotals adds up the app's copied volume, fills and skips since the given time, and its fees.
 func copyTotals(ctx context.Context, db bun.IDB, appID int, since time.Time) (statsResponse, error) {
 	var out statsResponse
-	err := db.NewSelect().Model((*model.CopyOrder)(nil)).
-		ColumnExpr("coalesce(sum(filled_size * filled_price) FILTER (WHERE status = 'filled'), 0) AS copied_volume_30d_usd").
-		ColumnExpr("count(*) FILTER (WHERE status = 'filled') AS copied_fills_30d").
-		ColumnExpr("count(*) FILTER (WHERE status = 'skipped') AS skipped_30d").
-		ColumnExpr("count(*) FILTER (WHERE status = 'unknown') AS unknown_30d").
-		Where("app_id = ?", appID).
-		Where("created_at >= ?", since).
+	err := orderTotalsQuery(db, appID, since).
 		Scan(ctx, &out.CopiedVolume30dUSD, &out.CopiedFills30d, &out.Skipped30d, &out.Unknown30d)
 	if err != nil {
 		return out, fmt.Errorf("copytrading: adding up copied orders: %w", err)
@@ -890,4 +895,43 @@ func copyTotals(ctx context.Context, db bun.IDB, appID int, since time.Time) (st
 	}
 	out.CopiedVolume30dUSD = out.CopiedVolume30dUSD.Round(2)
 	return out, nil
+}
+
+// traderOrderTotals adds up, per trader, the volume, fills, skips and unknown legs copied from them since the given time.
+func traderOrderTotals(ctx context.Context, db bun.IDB, appID int, traderIDs []uuid.UUID, since time.Time) ([]traderOrderTotal, error) {
+	var rows []traderOrderTotal
+	if len(traderIDs) == 0 {
+		return rows, nil
+	}
+	err := orderTotalsQuery(db, appID, since).
+		ColumnExpr("copy_follow.copy_trader_id").
+		Join("JOIN copy_follow ON copy_follow.app_id = copy_order.app_id AND copy_follow.id = copy_order.follow_id").
+		Where("copy_follow.copy_trader_id IN (?)", bun.In(traderIDs)).
+		Group("copy_follow.copy_trader_id").
+		Scan(ctx, &rows)
+	if err != nil {
+		return nil, fmt.Errorf("copytrading: adding up copied orders per trader: %w", err)
+	}
+	return rows, nil
+}
+
+// traderFollowTotals counts, per trader, the live follows copying them and the dollar amounts those follows copy with.
+func traderFollowTotals(ctx context.Context, db bun.IDB, appID int, traderIDs []uuid.UUID) ([]traderFollowTotal, error) {
+	var rows []traderFollowTotal
+	if len(traderIDs) == 0 {
+		return rows, nil
+	}
+	err := db.NewSelect().Model((*model.CopyFollow)(nil)).
+		ColumnExpr("copy_trader_id").
+		ColumnExpr("count(*) AS copiers").
+		ColumnExpr("coalesce(sum(amount_usd), 0) AS copied_amount_usd").
+		Where("app_id = ?", appID).
+		Where("status = ?", followActive).
+		Where("copy_trader_id IN (?)", bun.In(traderIDs)).
+		Group("copy_trader_id").
+		Scan(ctx, &rows)
+	if err != nil {
+		return nil, fmt.Errorf("copytrading: adding up follows per trader: %w", err)
+	}
+	return rows, nil
 }

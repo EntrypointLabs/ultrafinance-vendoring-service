@@ -127,7 +127,7 @@ func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 	return body.Error.Code
 }
 
-// TestVenueSwitches checks the defaults, who may switch, the retry key, that the same value changes nothing, and that every change is audited once.
+// TestVenueSwitches checks the defaults, that a coming soon venue cannot be switched on, who may switch, the retry key, that the same value changes nothing, and that every change is audited once.
 func TestVenueSwitches(t *testing.T) {
 	s := newServer(t, upstream.New("routing", "", nil))
 	viewer := s.session(t, authn.RoleViewer, true)
@@ -138,7 +138,11 @@ func TestVenueSwitches(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var list httpapi.List[VenueView]
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &list))
-	require.Equal(t, []VenueView{{Venue: "world"}, {Venue: "jupiter_pm"}}, list.Items)
+	require.Equal(t, []VenueView{{Venue: "world", ComingSoon: true}, {Venue: "jupiter_pm"}}, list.Items)
+	rec = s.call(t, admin, http.MethodPut, s.path+"/prediction-venues/world", `{"enabled":true}`, uuid.NewString())
+	require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	require.Equal(t, CodeVenueComingSoon, errorCode(t, rec))
+	require.Zero(t, s.trailCount(t, actionVenueEnabled))
 
 	url := s.path + "/prediction-venues/jupiter_pm"
 	on := `{"enabled":true}`
@@ -175,7 +179,7 @@ func TestVenueSwitches(t *testing.T) {
 	require.Nil(t, list.Items[0].UpdatedAt)
 }
 
-// TestInternalVenues checks a service token with the read scope sees every venue, off until switched on, by app number or public id.
+// TestInternalVenues checks a service token with the read scope sees every venue, off until switched on and always off while coming soon, by app number or public id.
 func TestInternalVenues(t *testing.T) {
 	s := newServer(t, upstream.New("routing", "", nil))
 	admin := s.session(t, authn.RoleAdmin, true)
@@ -198,15 +202,18 @@ func TestInternalVenues(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.JSONEq(t, `{"items":[{"venue":"world","enabled":false},{"venue":"jupiter_pm","enabled":false}]}`, rec.Body.String())
 
-	require.Equal(t, http.StatusOK, s.call(t, admin, http.MethodPut, s.path+"/prediction-venues/world", `{"enabled":true}`, uuid.NewString()).Code)
+	require.Equal(t, http.StatusOK, s.call(t, admin, http.MethodPut, s.path+"/prediction-venues/jupiter_pm", `{"enabled":true}`, uuid.NewString()).Code)
+	saved := model.AppPredictionVenue{AppID: s.app.AppID, Venue: "world", Enabled: true}
+	_, err := s.db.NewInsert().Model(&saved).Exec(context.Background())
+	require.NoError(t, err)
 	rec = s.call(t, reader, http.MethodGet, byPublicID, "", "")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	require.JSONEq(t, `{"items":[{"venue":"world","enabled":true},{"venue":"jupiter_pm","enabled":false}]}`, rec.Body.String())
+	require.JSONEq(t, `{"items":[{"venue":"world","enabled":false},{"venue":"jupiter_pm","enabled":true}]}`, rec.Body.String(), "a coming soon venue stays off even when it was switched on before")
 }
 
-// TestRoutingPassThrough checks the markets and ticker replies come back unchanged, with the cursor, for known venues only, and that routing's failures are mapped.
+// TestRoutingPassThrough checks the markets and ticker replies come back unchanged, with the cursor, for known venues only, that a coming soon venue is refused, and that routing's failures are mapped.
 func TestRoutingPassThrough(t *testing.T) {
-	markets := `[{"venue":"world","symbol":"m1:YES","base":"m1","quote":"USDC","kind":"prediction","status":"active","title":"Will it rain?","closesAt":"2026-12-31T00:00:00Z","volume24hUsd":"10","openInterestUsd":null,"extra":{"outcome":"YES"}}]`
+	markets := `[{"venue":"jupiter_pm","symbol":"m1:YES","base":"m1","quote":"USDC","kind":"prediction","status":"active","title":"Will it rain?","closesAt":"2026-12-31T00:00:00Z","volume24hUsd":"10","openInterestUsd":null,"extra":{"outcome":"YES"}}]`
 	ticker := `{"venue":"jupiter_pm","symbol":"m2:NO","mark":"0.42","time":"2026-12-07T00:00:00Z"}`
 	fail := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +222,7 @@ func TestRoutingPassThrough(t *testing.T) {
 			return
 		}
 		switch r.URL.EscapedPath() {
-		case "/v1/world/markets":
+		case "/v1/jupiter_pm/markets":
 			require.Equal(t, "2", r.URL.Query().Get("limit"))
 			require.Equal(t, "abc", r.URL.Query().Get("cursor"))
 			w.Header().Set("X-Next-Cursor", "def")
@@ -231,11 +238,11 @@ func TestRoutingPassThrough(t *testing.T) {
 	s := newServer(t, upstream.New("routing", srv.URL, srv.Client()))
 	viewer := s.session(t, authn.RoleViewer, false)
 
-	require.Equal(t, http.StatusUnauthorized, s.call(t, "", http.MethodGet, "/console/v1/routing/v1/world/markets", "", "").Code)
+	require.Equal(t, http.StatusUnauthorized, s.call(t, "", http.MethodGet, "/console/v1/routing/v1/jupiter_pm/markets", "", "").Code)
 	require.Equal(t, http.StatusNotFound, s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/hyperliquid/markets", "", "").Code)
-	require.Equal(t, http.StatusBadRequest, s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/world/markets?limit=0", "", "").Code)
+	require.Equal(t, http.StatusBadRequest, s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/jupiter_pm/markets?limit=0", "", "").Code)
 
-	rec := s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/world/markets?limit=2&cursor=abc", "", "")
+	rec := s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/jupiter_pm/markets?limit=2&cursor=abc", "", "")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, markets, rec.Body.String())
 	require.Equal(t, "def", rec.Header().Get("X-Next-Cursor"))
@@ -249,12 +256,18 @@ func TestRoutingPassThrough(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/hyperliquid/markets", "", "").Code)
 	require.Equal(t, http.StatusNotFound, s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/nowhere/markets/BTC/ticker", "", "").Code)
 
-	rec = s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/world/markets/nope/ticker", "", "")
+	for _, path := range []string{"/console/v1/routing/v1/world/markets", "/console/v1/routing/v1/world/markets/m1:YES/ticker"} {
+		rec = s.call(t, viewer, http.MethodGet, path, "", "")
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, path)
+		require.Equal(t, CodeVenueComingSoon, errorCode(t, rec))
+	}
+
+	rec = s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/jupiter_pm/markets/nope/ticker", "", "")
 	require.Equal(t, http.StatusNotFound, rec.Code)
 	require.Equal(t, "not_found", errorCode(t, rec))
 
 	fail = true
-	rec = s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/world/markets", "", "")
+	rec = s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/jupiter_pm/markets", "", "")
 	require.Equal(t, http.StatusBadGateway, rec.Code, "routing refusing our token is never a console 401")
 	require.Equal(t, upstream.CodeUpstreamError, errorCode(t, rec))
 }
@@ -263,7 +276,7 @@ func TestRoutingPassThrough(t *testing.T) {
 func TestRoutingNotConfigured(t *testing.T) {
 	s := newServer(t, upstream.New("routing", "", nil))
 	viewer := s.session(t, authn.RoleViewer, false)
-	rec := s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/world/markets", "", "")
+	rec := s.call(t, viewer, http.MethodGet, "/console/v1/routing/v1/jupiter_pm/markets", "", "")
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
 	require.Equal(t, "routing_not_configured", errorCode(t, rec))
 }

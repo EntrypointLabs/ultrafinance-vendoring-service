@@ -69,6 +69,10 @@ server-side, for the signed-in member's organization and app only.
 
 - `Venues` (`world`, `jupiter_pm`) is the one list of prediction venues the console offers. The
   `app_prediction_venue` check constraint carries the same list, so adding a venue needs a migration too.
+- `ComingSoon` (`world` today) is the one switch for a venue that is shown but closed. The venue views force
+  `enabled` off and set `coming_soon`, so the wallet's read refuses new orders without a change there; turning it
+  on answers `422 venue_coming_soon` and the pass-through refuses it. Saved rows are kept as they are. The market
+  sync passes `rules.ComingSoon`, so `build` inserts no row for the venue and turns `listed` into `reduce_only`.
   The market sync reads the same list: every venue in it syncs its `prediction` markets into the catalog
   (it must also be in `MARKET_SYNC_VENUES`), so the wallet finds them listed and businesses can enable them.
 - Venue switches live in `app_prediction_venue` (in the initial migration), one row per app and venue; no
@@ -230,8 +234,8 @@ outside; these are the rules the code relies on.
   usage; fees and limits sit under `apps:*` rather than scopes of their own), `markets:write` with the existing
   `markets:read` (app markets, catalog, prediction venues, new market policy, new markets), `webhooks:read`/
   `webhooks:write`, `agents:read`/`agents:write`, `logs:read` (logs, analytics), `audit:read` (app audit events,
-  staff access grants), and the existing `customers:write` (risk state), `copy:read`/`copy:write` (copy settings
-  and trader decisions) and `referral:read`/`referral:write` (referral settings, referral approval).
+  staff access grants), and the existing `customers:write` (risk state), `copy:read`/`copy:write` (copy settings,
+  copy figures and trader decisions) and `referral:read`/`referral:write` (referral settings, referral approval).
   `GET /v1/trading-fee` now needs `apps:read` instead of `referral:read`.
 - Routes: `GET/PATCH /v1/app`, `POST /v1/app/signing/pause`, `GET /v1/capabilities`, `GET /v1/products`, `PUT /v1/products/{product}`, `GET /v1/markets`,
   `GET /v1/markets/catalog`, `PUT /v1/markets/{market_id}`, `GET /v1/tier-limits`, `GET
@@ -239,7 +243,7 @@ outside; these are the rules the code relies on.
   /v1/trading-fee`, `GET /v1/usage`, `GET /v1/access-grants`, `GET /v1/logs`, `GET /v1/analytics`, `GET
   /v1/audit-events`, `GET/PUT /v1/market-policy`, `GET /v1/markets/new`, `GET /v1/prediction-venues`, `PUT
   /v1/prediction-venues/{venue}`, `GET/PUT /v1/trading-policy`, `PUT /v1/customers/{id}/risk-state`, `PUT
-  /v1/customers/{id}/country`, `GET /v1/copy/settings[/versions]`,
+  /v1/customers/{id}/country`, `GET /v1/copy/settings[/versions]`, `GET /v1/copy/stats`, `GET /v1/copy/stats/traders`,
   `POST /v1/copy/settings`, `POST /v1/copy/traders/{id}/{approve,reject,pause,resume,delist}`, `GET
   /v1/referral-settings/versions`, `POST /v1/referral-settings`, `POST /v1/referrals/{id}/approve`, `GET
   /v1/webhooks`, `GET /v1/webhooks/event-types`, `GET /v1/webhooks/{id}[/deliveries]`, `PATCH
@@ -327,6 +331,9 @@ outside; these are the rules the code relies on.
 - Routing answers: 2xx filled or not, 202 unknown (asked again under the same key until the window ends, then
   `outcome_unknown`), 409 in flight (wait), 422 `rejected` not filled, other 4xx and 423 refused (skipped with
   routing's code), 5xx and 429 retried with the same key until the window ends (`venue_unavailable`).
+- Copy figures: `copyTotals` and `traderOrderTotals` share `orderTotalsQuery`, so the app totals and the per
+  trader figures count legs the same way. Per trader figures are three plain queries (a page of traders, live
+  follows grouped by trader, legs joined to their follow grouped by trader) put together in Go.
 - Shrinking legs are sized from the follow's own copied position, counting legs still pending, so a close
   never sells more than the copier holds. Phoenix, spot and prediction fills are skipped
   (`market_not_supported`) until the wallet records their start position.

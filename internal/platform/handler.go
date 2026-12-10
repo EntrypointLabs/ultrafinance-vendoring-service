@@ -319,7 +319,7 @@ func (h handler) setOrgStatus(c *gin.Context) {
 
 // setOrgKYB records the outcome of an organization's business check.
 // @Summary Record an organization's business check
-// @Description Compliance or admin. Sets the business check status and, when given, the vendor case reference. A rejection needs a reason. A change of status sends the organization.business_check_changed webhook to each of the organization's open apps, and a new approval or rejection is emailed to the organization's owners, the rejection with its reason. Repeating the same values changes nothing.
+// @Description Compliance or admin. Sets the business check status and, when given, the case reference staff keep for the review. A rejection needs a reason. A change of status sends the organization.business_check_changed webhook to each of the organization's open apps, and a new approval or rejection is emailed to the organization's owners, the rejection with its reason. Repeating the same values changes nothing.
 // @Tags admin-organizations
 // @Accept json
 // @Produce json

@@ -75,11 +75,12 @@ type wanted struct {
 	AssetClass      *string
 }
 
-// rules are the delisting limits one run works under.
+// rules are the delisting limits one run works under, and whether the venue is coming soon, which adds no market and lists none as live.
 type rules struct {
 	DelistAfter  int
 	MaxDelistPct int
 	Force        bool
+	ComingSoon   bool
 }
 
 // plan is what one venue's fetch changes: rows to add, rows to save, markets whose leverage limit fell, and the counts.
@@ -194,7 +195,7 @@ func check(venue string, fetched []RoutedMarket, now time.Time) ([]wanted, []str
 	return out, warnings, nil
 }
 
-// build works out what a checked list changes in the venue's rows, refusing empty lists and mass delistings of markets still guarded.
+// build works out what a checked list changes in the venue's rows, refusing empty lists and mass delistings of markets still guarded; a coming soon venue gains no rows and its listed ones turn reduce_only.
 func build(venue string, list []wanted, existing []model.Market, now time.Time, r rules) (plan, error) {
 	var p plan
 	open, risky := 0, 0
@@ -219,9 +220,12 @@ func build(venue string, list []wanted, existing []model.Market, now time.Time, 
 	for _, w := range list {
 		key := w.Product + "|" + w.Symbol
 		seen[key] = true
+		if r.ComingSoon && w.Status == model.MarketListed {
+			w.Status = model.MarketReduceOnly
+		}
 		row, ok := byKey[key]
 		if !ok {
-			if w.Status == model.MarketDelisted {
+			if w.Status == model.MarketDelisted || r.ComingSoon {
 				continue
 			}
 			row = model.Market{ID: store.NewID(), Venue: venue, Product: w.Product, Symbol: w.Symbol, Status: w.Status, VenueMaxLeverage: w.Leverage, StatusSource: model.MarketSourceSync, CreatedAt: now, UpdatedAt: now}

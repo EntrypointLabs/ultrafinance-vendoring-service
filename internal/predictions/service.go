@@ -33,7 +33,7 @@ func (s *service) listVenues(ctx context.Context, appID int) ([]VenueView, error
 	for _, v := range Venues {
 		row, ok := saved[v]
 		if !ok {
-			out = append(out, VenueView{Venue: v})
+			out = append(out, VenueView{Venue: v, ComingSoon: IsComingSoon(v)})
 			continue
 		}
 		out = append(out, newVenueView(row))
@@ -45,6 +45,9 @@ func (s *service) listVenues(ctx context.Context, appID int) ([]VenueView, error
 func (s *service) setVenue(ctx context.Context, app model.App, actor audit.Actor, by *uuid.UUID, venue string, enabled bool) (VenueView, error) {
 	if err := httpapi.RequireOpen(app); err != nil {
 		return VenueView{}, err
+	}
+	if enabled && IsComingSoon(venue) {
+		return VenueView{}, errComingSoon
 	}
 	var out VenueView
 	err := store.InTx(ctx, s.db, func(ctx context.Context, tx bun.Tx) error {

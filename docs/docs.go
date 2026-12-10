@@ -3123,7 +3123,7 @@ const docTemplate = `{
                         "StaffAuth": []
                     }
                 ],
-                "description": "Compliance or admin. Sets the business check status and, when given, the vendor case reference. A rejection needs a reason. A change of status sends the organization.business_check_changed webhook to each of the organization's open apps, and a new approval or rejection is emailed to the organization's owners, the rejection with its reason. Repeating the same values changes nothing.",
+                "description": "Compliance or admin. Sets the business check status and, when given, the case reference staff keep for the review. A rejection needs a reason. A change of status sends the organization.business_check_changed webhook to each of the organization's open apps, and a new approval or rejection is emailed to the organization's owners, the rejection with its reason. Repeating the same values changes nothing.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7497,6 +7497,101 @@ const docTemplate = `{
                 }
             }
         },
+        "/console/v1/organizations/{org_id}/apps/{app_id}/copy/stats/traders": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Lists the app's traders, newest first, each with its live copiers, the dollar amount they copy with (fixed and proportional follows; ratio follows have no amount), what the copy engine copied from the trader in the last 30 days, and the trader's own 30-day return, drawdown and fees earned. Optionally narrowed by status.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "copy trading"
+                ],
+                "summary": "Copy trading figures per trader",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization id",
+                        "name": "org_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "App id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "in_review",
+                            "listed",
+                            "paused",
+                            "delisted"
+                        ],
+                        "type": "string",
+                        "description": "Only traders in this state",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 200 (default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "The next value of the previous page",
+                        "name": "after",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-copytrading_traderStatsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid status or page",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid session",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/console/v1/organizations/{org_id}/apps/{app_id}/copy/traders": {
             "get": {
                 "security": [
@@ -10672,7 +10767,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Lists every prediction venue the console offers (world, jupiter_pm) and whether the app has it switched on. A venue never set is off with updated_at null. Any member may read.",
+                "description": "Lists every prediction venue the console offers (world, jupiter_pm) and whether the app has it switched on. A venue never set is off with updated_at null. World is coming soon: it is listed with coming_soon true and is always off. Any member may read.",
                 "produces": [
                     "application/json"
                 ],
@@ -10737,7 +10832,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Switches one prediction venue on or off for the app. Sending the value the venue already has changes nothing. Turning a venue off keeps the app's own market picks. Needs the admin role, a recent second factor and an Idempotency-Key; a replay returns the first response. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled.",
+                "description": "Switches one prediction venue on or off for the app. Sending the value the venue already has changes nothing. Turning a venue off keeps the app's own market picks. A coming soon venue (World today) cannot be switched on: that answers 422 venue_coming_soon. Needs the admin role, a recent second factor and an Idempotency-Key; a replay returns the first response. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled.",
                 "consumes": [
                     "application/json"
                 ],
@@ -10824,6 +10919,12 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "The app is closed, or the Idempotency-Key is still running",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "The venue is coming soon",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -17465,7 +17566,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Passes on routing's GET /v1/{venue}/markets unchanged: every market (each outcome of a prediction is its own market, symbol \u003cmarket\u003e:YES or \u003cmarket\u003e:NO) with its title, status, closesAt and figures (volume24hUsd, openInterestUsd, volume24hContracts, openInterestContracts, liquidityUsd, listedAt; null when the venue gives none). Prices come from the ticker route. Without limit the whole list is returned; with limit, X-Next-Cursor names the next page. Any signed-in console user may read. Answers 503 routing_not_configured when this service has no ROUTING_URL, and 502 upstream_error when routing fails.",
+                "description": "Passes on routing's GET /v1/{venue}/markets unchanged: every market (each outcome of a prediction is its own market, symbol \u003cmarket\u003e:YES or \u003cmarket\u003e:NO) with its title, status, closesAt and figures (volume24hUsd, openInterestUsd, volume24hContracts, openInterestContracts, liquidityUsd, listedAt; null when the venue gives none). Prices come from the ticker route. Without limit the whole list is returned; with limit, X-Next-Cursor names the next page. Any signed-in console user may read. A coming soon venue (World today) answers 422 venue_coming_soon. Answers 503 routing_not_configured when this service has no ROUTING_URL, and 502 upstream_error when routing fails.",
                 "produces": [
                     "application/json"
                 ],
@@ -17532,6 +17633,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/httperror.Response"
                         }
                     },
+                    "422": {
+                        "description": "The venue is coming soon",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
                     "429": {
                         "description": "Rate limit exceeded",
                         "schema": {
@@ -17566,7 +17673,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Passes on routing's GET /v1/{venue}/markets/{symbol}/ticker unchanged: best bid and ask, mark and last price of one market, on a prediction venue (one outcome market) or a perps or spot venue. URL-encode a symbol holding a colon. Any signed-in console user may read. Answers 503 routing_not_configured when this service has no ROUTING_URL, and 502 upstream_error when routing fails.",
+                "description": "Passes on routing's GET /v1/{venue}/markets/{symbol}/ticker unchanged: best bid and ask, mark and last price of one market, on a prediction venue (one outcome market) or a perps or spot venue. URL-encode a symbol holding a colon. Any signed-in console user may read. A coming soon venue (World today) answers 422 venue_coming_soon. Answers 503 routing_not_configured when this service has no ROUTING_URL, and 502 upstream_error when routing fails.",
                 "produces": [
                     "application/json"
                 ],
@@ -17618,6 +17725,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Unknown venue or market",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "The venue is coming soon",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -18034,7 +18147,7 @@ const docTemplate = `{
                         "ServiceAuth": []
                     }
                 ],
-                "description": "Lists every prediction venue the console offers (world, jupiter_pm) and whether the app has it switched on; a venue never set is off. The wallet service reads it before signing a prediction order and refuses a venue that is off. The app is named by its number or its public id. Needs a service token with the vendoring:read scope.",
+                "description": "Lists every prediction venue the console offers (world, jupiter_pm) and whether the app has it switched on; a venue never set is off, and a coming soon venue (World today) is always off. The wallet service reads it before signing a prediction order and refuses a venue that is off. The app is named by its number or its public id. Needs a service token with the vendoring:read scope.",
                 "produces": [
                     "application/json"
                 ],
@@ -19947,6 +20060,136 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Unknown app",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/copy/stats": {
+            "get": {
+                "security": [
+                    {
+                        "APIKeyAuth": []
+                    }
+                ],
+                "description": "Returns the volume, fills, skipped and unknown legs the copy engine copied in the last 30 days, the copy fees accrued, settled and unfunded so far, and whether the settings in force switch the engine on. These are the totals the console shows. Needs a secret key with the copy:read scope.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "copy trading"
+                ],
+                "summary": "Copy trading totals",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/copytrading.statsResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Not a secret key, or the key lacks the copy:read scope",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/copy/stats/traders": {
+            "get": {
+                "security": [
+                    {
+                        "APIKeyAuth": []
+                    }
+                ],
+                "description": "Lists the app's traders, newest first, each with its live copiers, the dollar amount they copy with (fixed and proportional follows; ratio follows have no amount), what the copy engine copied from the trader in the last 30 days, and the trader's own 30-day return, drawdown and fees earned. Optionally narrowed by status. Needs a secret key with the copy:read scope.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "copy trading"
+                ],
+                "summary": "Copy trading figures per trader",
+                "parameters": [
+                    {
+                        "enum": [
+                            "in_review",
+                            "listed",
+                            "paused",
+                            "delisted"
+                        ],
+                        "type": "string",
+                        "description": "Only traders in this state",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 200 (default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "The next value of the previous page",
+                        "name": "after",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-copytrading_traderStatsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid status or page",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Not a secret key, or the key lacks the copy:read scope",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -22238,7 +22481,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Lists every prediction venue the console offers (world, jupiter_pm) and whether the app has it switched on. A venue never set is off with updated_at null. With an API key it needs a secret key with the markets:read scope.",
+                "description": "Lists every prediction venue the console offers (world, jupiter_pm) and whether the app has it switched on. A venue never set is off with updated_at null. World is coming soon: it is listed with coming_soon true and is always off. With an API key it needs a secret key with the markets:read scope.",
                 "produces": [
                     "application/json"
                 ],
@@ -22293,7 +22536,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Switches one prediction venue on or off for the app. Sending the value the venue already has changes nothing. Turning a venue off keeps the app's own market picks. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.",
+                "description": "Switches one prediction venue on or off for the app. Sending the value the venue already has changes nothing. Turning a venue off keeps the app's own market picks. A coming soon venue (World today) cannot be switched on: that answers 422 venue_coming_soon. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.",
                 "consumes": [
                     "application/json"
                 ],
@@ -22366,6 +22609,12 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "The app is closed, or the Idempotency-Key is still running",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "The venue is coming soon",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -26393,6 +26642,53 @@ const docTemplate = `{
                 }
             }
         },
+        "copytrading.traderStatsResponse": {
+            "type": "object",
+            "properties": {
+                "copied_amount_usd": {
+                    "type": "string"
+                },
+                "copied_fills_30d": {
+                    "type": "integer"
+                },
+                "copied_volume_30d_usd": {
+                    "type": "string"
+                },
+                "copiers": {
+                    "type": "integer"
+                },
+                "customer_id": {
+                    "type": "string"
+                },
+                "drawdown_pct": {
+                    "type": "string"
+                },
+                "fees_earned_usd": {
+                    "type": "string"
+                },
+                "public_name": {
+                    "type": "string"
+                },
+                "return_30d_pct": {
+                    "type": "string"
+                },
+                "skipped_30d": {
+                    "type": "integer"
+                },
+                "stats_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "trader_id": {
+                    "type": "string"
+                },
+                "unknown_30d": {
+                    "type": "integer"
+                }
+            }
+        },
         "copytrading.traderUpdateRequest": {
             "type": "object",
             "properties": {
@@ -27677,6 +27973,20 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/copytrading.traderResponse"
+                    }
+                },
+                "next": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpapi.List-copytrading_traderStatsResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/copytrading.traderStatsResponse"
                     }
                 },
                 "next": {
@@ -30901,6 +31211,9 @@ const docTemplate = `{
         "predictions.VenueView": {
             "type": "object",
             "properties": {
+                "coming_soon": {
+                    "type": "boolean"
+                },
                 "enabled": {
                     "type": "boolean"
                 },

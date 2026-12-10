@@ -1,5 +1,5 @@
 // Handlers for the venue switches and the routing pass-through. The app and caller come from what the sign-in
-// checks saved on the request. The pass-through refuses venues the console does not offer and replies with
+// checks saved on the request. The pass-through refuses venues the console does not offer or shows as coming soon, and replies with
 // routing's JSON as it came, after checking it is a list (markets) or an object (ticker).
 
 package predictions
@@ -33,7 +33,7 @@ type handler struct {
 
 // listVenues lists the app's prediction venue switches.
 // @Summary List prediction venue switches
-// @Description Lists every prediction venue the console offers (world, jupiter_pm) and whether the app has it switched on. A venue never set is off with updated_at null. Any member may read.
+// @Description Lists every prediction venue the console offers (world, jupiter_pm) and whether the app has it switched on. A venue never set is off with updated_at null. World is coming soon: it is listed with coming_soon true and is always off. Any member may read.
 // @Tags predictions
 // @Produce json
 // @Security SessionAuth
@@ -61,7 +61,7 @@ func (h *handler) listVenues(c *gin.Context) {
 
 // internalVenues lists the app's prediction venue switches for another backend service.
 // @Summary List prediction venue switches (internal)
-// @Description Lists every prediction venue the console offers (world, jupiter_pm) and whether the app has it switched on; a venue never set is off. The wallet service reads it before signing a prediction order and refuses a venue that is off. The app is named by its number or its public id. Needs a service token with the vendoring:read scope.
+// @Description Lists every prediction venue the console offers (world, jupiter_pm) and whether the app has it switched on; a venue never set is off, and a coming soon venue (World today) is always off. The wallet service reads it before signing a prediction order and refuses a venue that is off. The app is named by its number or its public id. Needs a service token with the vendoring:read scope.
 // @Tags internal predictions
 // @Produce json
 // @Security ServiceAuth
@@ -93,7 +93,7 @@ func (h *handler) internalVenues(c *gin.Context) {
 
 // setVenue switches one prediction venue on or off for the app.
 // @Summary Switch a prediction venue on or off
-// @Description Switches one prediction venue on or off for the app. Sending the value the venue already has changes nothing. Turning a venue off keeps the app's own market picks. Needs the admin role, a recent second factor and an Idempotency-Key; a replay returns the first response. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled.
+// @Description Switches one prediction venue on or off for the app. Sending the value the venue already has changes nothing. Turning a venue off keeps the app's own market picks. A coming soon venue (World today) cannot be switched on: that answers 422 venue_coming_soon. Needs the admin role, a recent second factor and an Idempotency-Key; a replay returns the first response. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled.
 // @Tags predictions
 // @Accept json
 // @Produce json
@@ -109,6 +109,7 @@ func (h *handler) internalVenues(c *gin.Context) {
 // @Failure 403 {object} httperror.Response "Not an admin, or a recent second factor check is required"
 // @Failure 404 {object} httperror.Response "Unknown app or venue"
 // @Failure 409 {object} httperror.Response "The app is closed, or the Idempotency-Key is still running"
+// @Failure 422 {object} httperror.Response "The venue is coming soon"
 // @Failure 429 {object} httperror.Response "Rate limit exceeded"
 // @Failure 500 {object} httperror.Response "Internal error"
 // @Router /console/v1/organizations/{org_id}/apps/{app_id}/prediction-venues/{venue} [put]
@@ -138,7 +139,7 @@ func (h *handler) setVenue(c *gin.Context) {
 
 // markets passes on routing's market list for one prediction venue.
 // @Summary List a prediction venue's markets
-// @Description Passes on routing's GET /v1/{venue}/markets unchanged: every market (each outcome of a prediction is its own market, symbol <market>:YES or <market>:NO) with its title, status, closesAt and figures (volume24hUsd, openInterestUsd, volume24hContracts, openInterestContracts, liquidityUsd, listedAt; null when the venue gives none). Prices come from the ticker route. Without limit the whole list is returned; with limit, X-Next-Cursor names the next page. Any signed-in console user may read. Answers 503 routing_not_configured when this service has no ROUTING_URL, and 502 upstream_error when routing fails.
+// @Description Passes on routing's GET /v1/{venue}/markets unchanged: every market (each outcome of a prediction is its own market, symbol <market>:YES or <market>:NO) with its title, status, closesAt and figures (volume24hUsd, openInterestUsd, volume24hContracts, openInterestContracts, liquidityUsd, listedAt; null when the venue gives none). Prices come from the ticker route. Without limit the whole list is returned; with limit, X-Next-Cursor names the next page. Any signed-in console user may read. A coming soon venue (World today) answers 422 venue_coming_soon. Answers 503 routing_not_configured when this service has no ROUTING_URL, and 502 upstream_error when routing fails.
 // @Tags predictions
 // @Produce json
 // @Security SessionAuth
@@ -150,6 +151,7 @@ func (h *handler) setVenue(c *gin.Context) {
 // @Failure 400 {object} httperror.Response "Invalid limit or cursor"
 // @Failure 401 {object} httperror.Response "Missing or invalid session"
 // @Failure 404 {object} httperror.Response "Unknown venue"
+// @Failure 422 {object} httperror.Response "The venue is coming soon"
 // @Failure 429 {object} httperror.Response "Rate limit exceeded"
 // @Failure 501 {object} httperror.Response "Routing does not support this on the venue"
 // @Failure 502 {object} httperror.Response "Routing failed"
@@ -184,7 +186,7 @@ func (h *handler) markets(c *gin.Context) {
 
 // ticker passes on routing's ticker for one market of a prediction, perps or spot venue.
 // @Summary Get a market's ticker
-// @Description Passes on routing's GET /v1/{venue}/markets/{symbol}/ticker unchanged: best bid and ask, mark and last price of one market, on a prediction venue (one outcome market) or a perps or spot venue. URL-encode a symbol holding a colon. Any signed-in console user may read. Answers 503 routing_not_configured when this service has no ROUTING_URL, and 502 upstream_error when routing fails.
+// @Description Passes on routing's GET /v1/{venue}/markets/{symbol}/ticker unchanged: best bid and ask, mark and last price of one market, on a prediction venue (one outcome market) or a perps or spot venue. URL-encode a symbol holding a colon. Any signed-in console user may read. A coming soon venue (World today) answers 422 venue_coming_soon. Answers 503 routing_not_configured when this service has no ROUTING_URL, and 502 upstream_error when routing fails.
 // @Tags predictions
 // @Produce json
 // @Security SessionAuth
@@ -194,6 +196,7 @@ func (h *handler) markets(c *gin.Context) {
 // @Failure 400 {object} httperror.Response "Invalid symbol"
 // @Failure 401 {object} httperror.Response "Missing or invalid session"
 // @Failure 404 {object} httperror.Response "Unknown venue or market"
+// @Failure 422 {object} httperror.Response "The venue is coming soon"
 // @Failure 429 {object} httperror.Response "Rate limit exceeded"
 // @Failure 501 {object} httperror.Response "Routing does not support this on the venue"
 // @Failure 502 {object} httperror.Response "Routing failed"
@@ -203,6 +206,10 @@ func (h *handler) ticker(c *gin.Context) {
 	venue := c.Param(venueParam)
 	if !isTickerVenue(venue) {
 		h.d.Fail(c, httperror.NotFound("unknown venue"))
+		return
+	}
+	if IsComingSoon(venue) {
+		h.d.Fail(c, errComingSoon)
 		return
 	}
 	symbol := c.Param(symbolParam)
@@ -218,11 +225,15 @@ func (h *handler) ticker(c *gin.Context) {
 	h.pass(c, reply, '{')
 }
 
-// venue reads the venue from the URL and answers 404 when the console does not offer it.
+// venue reads the venue from the URL and answers 404 when the console does not offer it and 422 when it is coming soon.
 func (h *handler) venue(c *gin.Context) (string, bool) {
 	venue := c.Param(venueParam)
 	if !isVenue(venue) {
 		h.d.Fail(c, httperror.NotFound("unknown prediction venue"))
+		return "", false
+	}
+	if IsComingSoon(venue) {
+		h.d.Fail(c, errComingSoon)
 		return "", false
 	}
 	return venue, true
@@ -240,7 +251,7 @@ func (h *handler) pass(c *gin.Context, reply upstream.Reply, first byte) {
 
 // keyListVenues answers GET /v1/prediction-venues for an API key with the same rules as the console route.
 // @Summary List prediction venue switches
-// @Description Lists every prediction venue the console offers (world, jupiter_pm) and whether the app has it switched on. A venue never set is off with updated_at null. With an API key it needs a secret key with the markets:read scope.
+// @Description Lists every prediction venue the console offers (world, jupiter_pm) and whether the app has it switched on. A venue never set is off with updated_at null. World is coming soon: it is listed with coming_soon true and is always off. With an API key it needs a secret key with the markets:read scope.
 // @Tags predictions
 // @Produce json
 // @Security APIKeyAuth
@@ -257,7 +268,7 @@ func (h *handler) keyListVenues(c *gin.Context) {
 
 // keySetVenue answers PUT /v1/prediction-venues/{venue} for an API key with the same rules as the console route.
 // @Summary Switch a prediction venue on or off
-// @Description Switches one prediction venue on or off for the app. Sending the value the venue already has changes nothing. Turning a venue off keeps the app's own market picks. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.
+// @Description Switches one prediction venue on or off for the app. Sending the value the venue already has changes nothing. Turning a venue off keeps the app's own market picks. A coming soon venue (World today) cannot be switched on: that answers 422 venue_coming_soon. Audited as app.prediction_venue_enabled or app.prediction_venue_disabled. With an API key it needs a live secret server key (agent, publishable and test keys are refused) with the markets:write scope, and an Idempotency-Key; a replay returns the first response.
 // @Tags predictions
 // @Accept json
 // @Produce json
@@ -271,6 +282,7 @@ func (h *handler) keyListVenues(c *gin.Context) {
 // @Failure 403 {object} httperror.Response "Not a live secret server key, or the key lacks the markets:write scope"
 // @Failure 404 {object} httperror.Response "Unknown app or venue"
 // @Failure 409 {object} httperror.Response "The app is closed, or the Idempotency-Key is still running"
+// @Failure 422 {object} httperror.Response "The venue is coming soon"
 // @Failure 429 {object} httperror.Response "Rate limit exceeded"
 // @Failure 500 {object} httperror.Response "Internal error"
 // @Router /v1/prediction-venues/{venue} [put]

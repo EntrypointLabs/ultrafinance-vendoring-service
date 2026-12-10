@@ -1003,6 +1003,43 @@ func TestEngineMirrorsAPositionOnce(t *testing.T) {
 	require.Equal(t, "2100", stats.CopiedVolume30dUSD.String())
 	view := getFollow(t, w, follow.ID)
 	require.Equal(t, "10", view.ReturnPct.String())
+	checkCopyFigures(t, w, trader, stats)
+}
+
+// checkCopyFigures checks an API key reads the same app totals and per trader figures as the console, that a trader nobody copies shows zeros, and that keys without copy:read or a secret are refused.
+func checkCopyFigures(t *testing.T, w world, trader traderResponse, stats statsResponse) {
+	t.Helper()
+	require.Equal(t, stats, ask[statsResponse](t, w, http.MethodGet, "/v1/copy/stats", w.key, nil, http.StatusOK))
+	idle := listTrader(t, w, "idle")
+	console := ask[httpapi.List[traderStatsResponse]](t, w, http.MethodGet, w.console("/copy/stats/traders"), w.admin, nil, http.StatusOK)
+	api := ask[httpapi.List[traderStatsResponse]](t, w, http.MethodGet, "/v1/copy/stats/traders?status=listed", w.key, nil, http.StatusOK)
+	require.Equal(t, console, api)
+	require.Len(t, api.Items, 2)
+	require.Equal(t, idle.ID, api.Items[0].TraderID)
+	require.Zero(t, api.Items[0].Copiers)
+	require.Zero(t, api.Items[0].CopiedFills30d)
+	require.True(t, api.Items[0].CopiedVolume30dUSD.IsZero())
+	got := api.Items[1]
+	require.Equal(t, trader.ID, got.TraderID)
+	require.Equal(t, 1, got.Copiers)
+	require.Equal(t, "1000", got.CopiedAmountUSD.String())
+	require.Equal(t, stats.CopiedFills30d, got.CopiedFills30d)
+	require.Equal(t, stats.CopiedVolume30dUSD.String(), got.CopiedVolume30dUSD.String())
+	page := ask[httpapi.List[traderStatsResponse]](t, w, http.MethodGet, "/v1/copy/stats/traders?limit=1", w.key, nil, http.StatusOK)
+	require.Len(t, page.Items, 1)
+	require.Equal(t, idle.ID.String(), page.Next)
+	require.Empty(t, ask[httpapi.List[traderStatsResponse]](t, w, http.MethodGet, "/v1/copy/stats/traders?status=paused", w.key, nil, http.StatusOK).Items)
+	expect(t, w, http.MethodGet, "/v1/copy/stats/traders?status=gone", w.key, nil, http.StatusBadRequest)
+	writeOnly := addKey(t, w, apikey.KindSecret, apikey.ScopeCopyWrite)
+	browser := addKey(t, w, apikey.KindPublishable, apikey.ScopeCopyRead)
+	refuseAll(t, w, http.StatusForbidden, "", []attempt{
+		{"write key reads copy totals", http.MethodGet, "/v1/copy/stats", writeOnly, nil},
+		{"browser key reads copy totals", http.MethodGet, "/v1/copy/stats", browser, nil},
+		{"browser key reads trader figures", http.MethodGet, "/v1/copy/stats/traders", browser, nil},
+	})
+	other := addWorld(t, w.db, w.h)
+	require.Empty(t, ask[httpapi.List[traderStatsResponse]](t, other, http.MethodGet, "/v1/copy/stats/traders", other.key, nil, http.StatusOK).Items)
+	require.Zero(t, ask[statsResponse](t, other, http.MethodGet, "/v1/copy/stats", other.key, nil, http.StatusOK).CopiedFills30d)
 }
 
 // TestEngineSurvivesALostAnswer checks that an order whose answer never arrived is asked about again under the same key and applied once.

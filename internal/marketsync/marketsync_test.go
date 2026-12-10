@@ -146,9 +146,18 @@ type fixture struct {
 	clock   time.Time
 }
 
-// newFixture builds a syncer over a fresh database without the seeded Jupiter markets.
+// openComingSoon treats every coming soon venue as open until the test ends, so the sync rules run on World too.
+func openComingSoon(t *testing.T) {
+	t.Helper()
+	saved := predictions.ComingSoon
+	predictions.ComingSoon = nil
+	t.Cleanup(func() { predictions.ComingSoon = saved })
+}
+
+// newFixture builds a syncer over a fresh database without the seeded Jupiter markets, with coming soon venues open.
 func newFixture(t *testing.T, mutate ...func(*Config)) *fixture {
 	t.Helper()
+	openComingSoon(t)
 	db := testdb.New(t)
 	r, url := newRouting(t)
 	cfg := Config{Venues: allVenues, Interval: time.Minute, Timeout: 2 * time.Second, DelistAfter: 3, MaxDelistPct: 20, StaleAfter: 15 * time.Minute}
@@ -490,6 +499,37 @@ func TestWorldResolution(t *testing.T) {
 	f.run(t, RunOptions{})
 	require.Equal(t, model.MarketDelisted, f.markets(t, "world")["open-2:YES"].Status)
 	require.Equal(t, model.MarketListed, f.markets(t, "world")["open-2:NO"].Status)
+}
+
+// TestComingSoonVenueListsNothingLive checks a coming soon venue adds no market and no listed event, turns its listed markets reduce_only so they only close, still follows routing to delisted, and leaves staff rows alone.
+func TestComingSoonVenueListsNothingLive(t *testing.T) {
+	f := newFixture(t, func(c *Config) { c.Venues = []string{"world"} })
+	f.routing.set("world", append(outcomes("world", "open", "active"), outcomes("world", "staff", "active")...)...)
+	f.run(t, RunOptions{})
+	f.exec(t, "UPDATE market SET status_source = 'staff' WHERE venue = 'world' AND symbol LIKE 'staff:%'")
+	events := f.count(t, (*model.MarketListedEvent)(nil))
+	predictions.ComingSoon = []string{"world"}
+
+	list := append(outcomes("world", "open", "active"), outcomes("world", "staff", "active")...)
+	list = append(list, outcomes("world", "new", "active")...)
+	f.routing.set("world", list...)
+	f.clock = f.clock.Add(time.Minute)
+	res := f.run(t, RunOptions{})
+	require.Equal(t, OutcomeSynced, res["world"].Outcome)
+	require.Zero(t, res["world"].Added)
+	w := f.markets(t, "world")
+	require.NotContains(t, w, "new:YES")
+	require.Equal(t, model.MarketReduceOnly, w["open:YES"].Status)
+	require.Equal(t, model.MarketReduceOnly, w["open:NO"].Status)
+	require.Equal(t, model.MarketListed, w["staff:YES"].Status, "staff owned rows are left to staff")
+	require.Equal(t, events, f.count(t, (*model.MarketListedEvent)(nil)))
+
+	list[0]["status"] = "resolved"
+	f.routing.set("world", list...)
+	f.clock = f.clock.Add(time.Minute)
+	res = f.run(t, RunOptions{})
+	require.Equal(t, 1, res["world"].Delisted)
+	require.Equal(t, model.MarketDelisted, f.markets(t, "world")["open:YES"].Status)
 }
 
 // TestPredictionVenuesSynced checks every prediction venue the console offers syncs its markets once as predictions and refuses other kinds.

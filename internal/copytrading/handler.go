@@ -112,13 +112,22 @@ func (h *handler) traderPage(ctx context.Context, appID int, filter traderFilter
 
 // listTradersByStatus reads the optional status filter and replies with one page of the app's traders.
 func (h *handler) listTradersByStatus(c *gin.Context) {
+	status, err := traderStatusOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	h.listTraders(c, traderFilter{Status: status})
+}
+
+// traderStatusOf reads the optional trader status filter from the query.
+func traderStatusOf(c *gin.Context) (string, error) {
 	status := c.Query(statusQuery)
 	switch status {
 	case "", traderInReview, traderListed, traderPaused, traderDelisted:
-		h.listTraders(c, traderFilter{Status: status})
-	default:
-		h.d.Fail(c, httperror.BadRequest("status must be one of in_review, listed, paused, delisted"))
+		return status, nil
 	}
+	return "", httperror.BadRequest("status must be one of in_review, listed, paused, delisted")
 }
 
 // showTrader replies with the trader named in the URL.

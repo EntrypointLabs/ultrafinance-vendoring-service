@@ -379,6 +379,60 @@ type statsResponse struct {
 	FeesUnfundedUSD    decimal.Decimal `json:"fees_unfunded_usd" swaggertype:"string"`
 }
 
+// traderOrderTotal is what the engine copied from one trader in the last 30 days.
+type traderOrderTotal struct {
+	TraderID           uuid.UUID       `bun:"copy_trader_id"`
+	CopiedVolume30dUSD decimal.Decimal `bun:"copied_volume_30d_usd"`
+	CopiedFills30d     int             `bun:"copied_fills_30d"`
+	Skipped30d         int             `bun:"skipped_30d"`
+	Unknown30d         int             `bun:"unknown_30d"`
+}
+
+// traderFollowTotal is how many live follows copy one trader and the dollar amounts they copy with.
+type traderFollowTotal struct {
+	TraderID        uuid.UUID       `bun:"copy_trader_id"`
+	Copiers         int             `bun:"copiers"`
+	CopiedAmountUSD decimal.Decimal `bun:"copied_amount_usd"`
+}
+
+// traderStatsResponse is one trader's copy trading figures, the same ones the console's trader table shows.
+type traderStatsResponse struct {
+	TraderID           uuid.UUID        `json:"trader_id"`
+	CustomerID         uuid.UUID        `json:"customer_id"`
+	PublicName         *string          `json:"public_name"`
+	Status             string           `json:"status"`
+	Copiers            int              `json:"copiers"`
+	CopiedAmountUSD    decimal.Decimal  `json:"copied_amount_usd" swaggertype:"string"`
+	CopiedVolume30dUSD decimal.Decimal  `json:"copied_volume_30d_usd" swaggertype:"string"`
+	CopiedFills30d     int              `json:"copied_fills_30d"`
+	Skipped30d         int              `json:"skipped_30d"`
+	Unknown30d         int              `json:"unknown_30d"`
+	Return30dPct       *decimal.Decimal `json:"return_30d_pct" swaggertype:"string"`
+	DrawdownPct        *decimal.Decimal `json:"drawdown_pct" swaggertype:"string"`
+	FeesEarnedUSD      decimal.Decimal  `json:"fees_earned_usd" swaggertype:"string"`
+	StatsAt            *time.Time       `json:"stats_at"`
+}
+
+// toTraderStatsResponse puts a trader's own figures next to what was copied from them.
+func toTraderStatsResponse(t model.CopyTrader, follows traderFollowTotal, orders traderOrderTotal) traderStatsResponse {
+	return traderStatsResponse{
+		TraderID:           t.ID,
+		CustomerID:         t.CustomerID,
+		PublicName:         t.PublicName,
+		Status:             t.Status,
+		Copiers:            follows.Copiers,
+		CopiedAmountUSD:    follows.CopiedAmountUSD,
+		CopiedVolume30dUSD: orders.CopiedVolume30dUSD.Round(2),
+		CopiedFills30d:     orders.CopiedFills30d,
+		Skipped30d:         orders.Skipped30d,
+		Unknown30d:         orders.Unknown30d,
+		Return30dPct:       t.Return30dPct,
+		DrawdownPct:        t.DrawdownPct,
+		FeesEarnedUSD:      t.FeesEarnedUSD,
+		StatsAt:            t.StatsAt,
+	}
+}
+
 // toOrderResponse turns a stored copy order leg into its reply shape.
 func toOrderResponse(o model.CopyOrder) orderResponse {
 	return orderResponse{

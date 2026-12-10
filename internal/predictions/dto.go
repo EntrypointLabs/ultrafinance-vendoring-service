@@ -4,14 +4,31 @@
 package predictions
 
 import (
+	"net/http"
 	"slices"
 	"time"
+
+	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
 )
 
 // Venues are the prediction venues the console offers, in the order the console lists them.
 var Venues = []string{"world", "jupiter_pm"}
+
+// ComingSoon are the venues of Venues shown as coming soon: always off, never switched on, no new markets synced and none listed as live; take a venue out of it to open the venue again.
+var ComingSoon = []string{"world"}
+
+// errComingSoon answers a request that would switch on or read a coming soon venue.
+var errComingSoon = httperror.New(http.StatusUnprocessableEntity, CodeVenueComingSoon, "this prediction venue is coming soon")
+
+// CodeVenueComingSoon is the error code of a request for a coming soon venue.
+const CodeVenueComingSoon = "venue_coming_soon"
+
+// IsComingSoon reports whether the text names a venue that is coming soon.
+func IsComingSoon(s string) bool {
+	return slices.Contains(ComingSoon, s)
+}
 
 // These name the venue switch audit events and their target.
 const (
@@ -38,11 +55,12 @@ type venueRequest struct {
 	Enabled *bool `json:"enabled" binding:"required"`
 }
 
-// VenueView is whether one prediction venue is switched on for the app; updated_at is null for a venue never set.
+// VenueView is whether one prediction venue is switched on for the app; updated_at is null for a venue never set, and a coming soon venue is always off.
 type VenueView struct {
-	Venue     string     `json:"venue"`
-	Enabled   bool       `json:"enabled"`
-	UpdatedAt *time.Time `json:"updated_at"`
+	Venue      string     `json:"venue"`
+	Enabled    bool       `json:"enabled"`
+	ComingSoon bool       `json:"coming_soon"`
+	UpdatedAt  *time.Time `json:"updated_at"`
 }
 
 // VenueState is whether one prediction venue is switched on for the app, as other services read it.
@@ -51,10 +69,11 @@ type VenueState struct {
 	Enabled bool   `json:"enabled"`
 }
 
-// newVenueView builds the reply for a saved venue row.
+// newVenueView builds the reply for a saved venue row, keeping a coming soon venue off.
 func newVenueView(row model.AppPredictionVenue) VenueView {
 	at := row.UpdatedAt
-	return VenueView{Venue: row.Venue, Enabled: row.Enabled, UpdatedAt: &at}
+	soon := IsComingSoon(row.Venue)
+	return VenueView{Venue: row.Venue, Enabled: row.Enabled && !soon, ComingSoon: soon, UpdatedAt: &at}
 }
 
 // RoutingMarket documents one market as routing's GET /v1/{venue}/markets sends it; the reply is passed on unchanged.

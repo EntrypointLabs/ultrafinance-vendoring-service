@@ -19,6 +19,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/predictions"
 	"github.com/EntrypointLabs/ultrafinance-vendoring-service/internal/store"
 )
 
@@ -214,7 +215,7 @@ func (s *Syncer) syncVenue(ctx context.Context, venue string, f fetched, opts Ru
 		if err != nil {
 			return err
 		}
-		p, err := build(venue, list, existing, now, rules{DelistAfter: s.cfg.DelistAfter, MaxDelistPct: s.cfg.MaxDelistPct, Force: opts.Force})
+		p, err := build(venue, list, existing, now, rules{DelistAfter: s.cfg.DelistAfter, MaxDelistPct: s.cfg.MaxDelistPct, Force: opts.Force, ComingSoon: predictions.IsComingSoon(venue)})
 		if err != nil {
 			return err
 		}
