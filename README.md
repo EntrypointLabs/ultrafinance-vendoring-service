@@ -1,8 +1,36 @@
 # ultrafinance-vendoring-service
 
-The business side of UltraFinance: organizations, their console users, apps (the tenant), API keys, agents, webhooks, end customers, copy trading, trading fees, referrals, and the platform staff admin API. Postgres 18 (the schema uses `uuidv7()`).
+The business side of UltraFinance: organizations, console users, apps, API keys, customers, webhooks, fees and the staff admin API.
 
-## Run
+## About the Project
+
+Vendoring is what a business signs up to. It runs the console's API, issues the API keys businesses build with, and keeps the end customers, webhooks, copy trading, trading fees and referrals for each app.
+
+It also serves the platform staff admin API and the MCP server for AI agents, and keeps the market catalog in step with the routing service. The wallet service shares its Postgres database.
+
+Built with Go, Gin, Postgres 18 (the schema uses `uuidv7()`), Redis, Stytch for sign-in and Resend for email.
+
+## Features
+
+- **Console sign-in.** Emailed codes, Google, SAML single sign-on and passkeys, with a second factor for sensitive changes.
+- **Scoped API keys.** Secret, publishable and agent keys, each limited to its scopes, trusted networks and websites.
+- **Webhooks through an outbox.** Events are queued in the same transaction as the change and delivered with retries.
+- **Settings by API.** Most everyday console settings are open to secret server keys on `/v1`.
+- **Staff access with approval.** Staff reach one app's data only with a grant a second staff member approved.
+- **Hash-chained audit trail.** Every change is written to the trail in the same transaction.
+- **Replay-safe writes.** Creates take an `Idempotency-Key`, and state changes are guarded on the current state.
+
+## Getting Started
+
+### Prerequisites
+
+- Go 1.27.4 or later
+- Postgres 18
+- Redis, for shared rate limits and lockouts (optional locally)
+- [`ultrafinance-kit`](https://github.com/EntrypointLabs/ultrafinance-kit) checked out in the same parent folder; `go.mod` points at `../ultrafinance-kit`
+- A [Stytch](https://stytch.com) B2B project for email, Google and SSO sign-in, and a [Resend](https://resend.com) API key for email (both optional locally)
+
+### Installation
 
 ```sh
 cp .env.example .env    # fill in the required values
@@ -16,7 +44,7 @@ Generate each secret key with `openssl rand -base64 32`.
 
 The wallet service shares this database. Run this service's `make migrate` first, then the wallet's. The wallet reads `app`, `customer`, `console_user`, `platform_user`, the market tables, `app_trading_fee` and the referral tables (`referral_settings`, `referral_code`, `referral`), and writes to the shared `outbox`, `idempotency_record` (namespaced `wallet:`), `provider_call`, `inbound_event` and `audit_event`.
 
-### Docker
+#### Docker
 
 `go.mod` replaces `ultrafinance-kit` with the sibling folder, so build from the folder holding both repos:
 
@@ -27,7 +55,9 @@ docker run --env-file ultrafinance-vendoring-service/.env ultrafinance-vendoring
 
 The image is distroless, runs as non-root and contains only the binary; `.env` files are never copied in. Probes: `/livez` (process up) and `/readyz` (dependencies answer).
 
-## Who calls what
+## Usage
+
+### Who Calls What
 
 | Prefix | Caller | Credential (`Authorization: Bearer ...`) |
 | --- | --- | --- |
@@ -40,7 +70,7 @@ Staff reach one app's data (`/admin/v1/apps/{app_id}/data/...`) only while holdi
 
 Every write is safe to retry. Creates take an `Idempotency-Key` header; state changes are guarded on the current state. A refusal that rests on state that can change (a `423`, a `429`, or one sent with `Idempotent-Transient: true`) is not kept for the key, so the same key is checked again once it clears. Every change is written to a hash-chained audit trail in the same transaction.
 
-## Where a business's keys work
+### Where a Business's Keys Work
 
 Each app can set two lists in the console (`GET`/`PUT /console/v1/organizations/{org_id}/apps/{app_id}/access`):
 
@@ -53,7 +83,7 @@ Changing the lists needs the admin role (owners included) and a recent second fa
 
 CORS follows the same lists: a browser may call from `CORS_ALLOWED_ORIGINS` (our own websites) or from any website a live publishable key may be used on (the key's list narrowed by its app's). Each replica re-reads that list every `CORS_BUSINESS_REFRESH` (30s at most); the key check on the real request is exact and immediate.
 
-## Business check and going live
+### Business Check and Going Live
 
 Nothing works live for a business until it has passed its business check; after that everything does, and only payouts keep their own approval rule. An app starts as a `draft`, which serves test keys only: a live key cannot be created for it (`409 business_not_verified`) and one that exists is refused on every service. The check is reviewed by UltraFinance staff by hand; there is no outside verification provider behind it yet, and `organization.kyb_case_ref` is still there for one.
 
@@ -68,11 +98,11 @@ Nothing works live for a business until it has passed its business check; after 
 - Audit: `business_check.updated`, `.document_added`, `.document_removed`, `.submitted` (by the console user), `.documents_requested`, `.document_opened`, `organization.kyb_updated`, `organization.status_changed` and `app.went_live` (by staff, also copied to the platform trail). Owners' and directors' names are never written to the trail, only how many there are.
 - No webhook is sent for a business check or for an app going live: the webhook catalogue has no such event.
 
-## Settings with an API key
+### Settings with an API Key
 
 The everyday console settings are also open to API keys on `/v1`: the app and its signing pause, capabilities, products, markets and the catalog, tier limits, the trading fee, usage, staff access grants, logs and analytics, the app audit trail, the new market policy and new markets, prediction venues, customer risk state, copy settings and trader decisions, referral settings and approval, webhooks (read, update, disable, enable, delete, test, resend) and agents (read, pause, pause all, retire). Reads need a secret key with the scope. Changes need a live secret server key (agent, publishable and test keys answer `403 server_key_required` or `test_key_read_only`), the scope and an `Idempotency-Key`. New scopes: `apps:read`, `apps:write` (fees and limits included), `markets:write`, `webhooks:read`, `webhooks:write`, `agents:read`, `agents:write`, `logs:read`, `audit:read`. Settings rows record who changed them as `changed_by` (console users only) and `changed_by_actor` (`console_user:<id>` or `api_key:<id>`). Creating keys, webhooks or agents, rotating secrets, resuming agents or signing, trusted networks and websites, and everything about the organization stay in the console. The routes are listed in `docs/IMPLEMENTATION.md`.
 
-## Trading fee and referrals
+### Trading Fee and Referrals
 
 **Trading fee.** Each app sets the fee its customers pay on each trade: a Hyperliquid builder fee in tenths of a basis point (`perp_fee_tenth_bps` 0 to 100, at most 0.1%; `spot_fee_tenth_bps` 0 to 1000, at most 1%). `GET`/`POST /console/v1/organizations/{org_id}/apps/{app_id}/trading-fee` (and `/versions`). Each save is a new numbered version that is never edited and may start later (`effective_at`); the one in force is the newest that has started. Saving needs the admin role (owners included), a recent second factor and an `Idempotency-Key`; it is audited (`app.trading_fee_saved`), sends the `app.trading_fee_changed` webhook and emails every owner. Saving the fee already in place changes nothing. Business servers read it at `GET /v1/trading-fee` (`apps:read`). The wallet service puts the perp fee on each order and posts it to the business's fee revenue; the spot fee is stored but not charged yet, because the wallet signs no spot trades. Customers' accounts must approve our builder first, so a new account's first orders may carry no fee.
 
@@ -87,7 +117,7 @@ The everyday console settings are also open to API keys on `/v1`: the app and it
 - Referrals: `POST /v1/referrals` with `code` and `referee_customer_id` links the referee to the code's owner, once and for good; the same code again returns the link, another code answers `409`. Self-referral and two customers referring each other answer `422`. Pass `signup_ip` and `device_id` when you have them: if either was already seen with the same referrer (on the referrer or another of their referees), the referral waits in `review` and sends `referral.flagged` until an operator approves it (`referral.linked`) or voids it. A clean link sends `referral.linked` at once. Voiding (`/v1/referrals/{id}/void` or the console, operator) is final and sends `referral.voided`. The address and device are kept only as SHA-256 fingerprints and are cleared when the referee is erased.
 - Webhook events: `referral.linked`, `referral.flagged`, `referral.voided`, plus `referral.reward.due`, `referral.reward.paid`, `referral.reward.cancelled` and `referral.reward.unfunded`, which the wallet service writes.
 
-## Console sign-in
+### Console Sign-in
 
 The login screen has four methods. Each finish route answers with a `ufs_` session token, shown once and stored only as a hash; every failed sign-in is the same `401`.
 
@@ -111,7 +141,7 @@ The login screen has four methods. Each finish route answers with a `ufs_` sessi
 - A single sign-on is accepted only for an existing, active user who holds an active seat in the organization whose own connection vouched, with an email on one of that connection's domains. The session is tied to that organization and to the connection for good: it cannot reach another organization, the person's passkeys, authenticator app, recovery codes, other sessions or invites, and it cannot create an organization. It ends when the connection is disabled.
 - An owner sets single sign-on up under `/console/v1/organizations/{org_id}/sso-connections` (SAML only for now, one live connection per organization). Only a verified business may: the organization's `status` must be `active` and its `kyb_status` `approved`, otherwise create, update and sync answer `422`. Each domain must already belong to the verified email of an active member, no other organization's live connection may use it, and public mailbox providers (`gmail.com`, `outlook.com`, `yahoo.com` and the like) are refused with `422`. `GET .../sso-connections/{id}` is a plain read with no `setup`; the IT team's values (ACS URL, audience URI, attributes) come back in `setup` from create, update and `POST .../sso-connections/{id}/sync`, which saves the stored configuration at Stytch again and is safe to repeat. `POST .../sso-connections/{id}/test` checks a connection without signing anybody in and changes nothing: that it is switched on, that its certificate is in date, and that the identity provider holds it, active, with the same values; each check comes back passed or failed with the reason. Once somebody has signed in through it, `enforced` can be switched on: members must then come in through single sign-on; owners may still use their own sign-in so nobody is locked out.
 
-### Invites
+#### Invites
 
 Creating an invite emails the invited address a link, `CONSOLE_INVITE_URL?token=...` (the kit's `invitation` email, sent through Resend), and also returns the token once so the admin may pass it on. Resending gives the invite a new token, emails the new link and kills the old one; an older email not sent yet is dropped. The email is queued in `org_invite_email` in the same transaction as the invite (the shared `outbox` only holds app rows), numbered per invite, so a request retried with or without its `Idempotency-Key` never queues a second one. Every replica runs the invite email worker: it claims rows with a lease, sends with the row id as Resend's idempotency key, so a retried row never emails twice, retries a failure after a doubling wait (30 seconds to an hour) and gives up after ten tries, keeping the error on the row. The token is stored sealed with `SECRET_SEAL_KEY` only until then. Resending is limited per invite to once a minute (`429 invite_resent_recently`) and five emails in any 24 hours, the first included (`429 invite_send_limit`). Without `RESEND_API_KEY` (allowed outside production) invite emails are not sent and are given up after ten tries.
 
@@ -122,11 +152,11 @@ The invited person signs in with the invited email (emailed code or Google) and 
 
 Only a person whose email is verified and equals the invite's email can see or accept it. An unverified account gets `403` `email_not_verified`; a token sent to another email gets `403`; another person's invite id gets `404`.
 
-## API request logs
+### API Request Logs
 
 Every request a business's API key sends to `/v1` is logged in `api_request_logs` (method, path, status, time taken, key; no bodies or headers) and read by the console's Logs and Analytics pages. Rows are kept for `API_LOG_RETENTION` (default `720h`, 30 days). One replica at a time, the one holding a Postgres advisory lock, deletes older rows every hour, `API_LOG_DELETE_BATCH` (default 5000) of the oldest at a time with a short pause in between, so no delete holds locks for long. Analytics is worked out from these rows and there is no rollup, so it only covers the retention window: with the default, the days of the 90 day range older than 30 days show zero.
 
-## Rate limits, lockouts and the audit trail's caller
+### Rate Limits, Lockouts and the Audit Trail's Caller
 
 - Every request has its client address, `User-Agent` (cut to 512 bytes) and optional `X-UF-Device-Id` (letters, digits and `-_.:`, at most 128 characters; anything else is dropped) saved once by `middleware.ClientInfo`. Every audit event written during the request stores them in its erasable detail, which the chain digest covers.
 - The address is only right when `TRUSTED_PROXIES` names the load balancer (its CIDRs). Without it every caller looks like the load balancer, so per-address limits, lockouts and the trail's addresses are all wrong. The load balancer must set `X-Forwarded-For` and replace, not append to, a value the client sent.
@@ -136,7 +166,7 @@ Every request a business's API key sends to `/v1` is logged in `api_request_logs
 - Every `429` carries `Retry-After`. Failed sign-ins, lockouts, rate limit refusals and wrong second factor codes are logged and written to the platform audit trail as `security.*` events, at most once per kind, route or key, and address per window, so an attacker cannot flood the trail.
 - `cmd/vendoring` has a test that walks every changing route and fails unless it writes a named audit event or sits on a reviewed list with its reason.
 
-## Webhooks and the outbox
+### Webhooks and the Outbox
 
 Every change a business may hear about is written to the shared `outbox` in the same transaction as the change, by this service and by the wallet service. The dispatcher in `internal/webhook` runs on every replica:
 
@@ -147,7 +177,7 @@ Every change a business may hear about is written to the shared `outbox` in the 
 - `customer.updated` follows a tier change. `copy.trader.listed` is sent once when a trader becomes listed, on approval or at registration when traders are listed without review. Staff taking an app live, suspending it, restoring it or closing it sends `app.status_changed` with the new and previous status. Staff restricting a product or lifting the restriction sends `app.product_restricted` or `app.product_restored`, and a change of the organization's business check status sends `organization.business_check_changed` to each of its open apps. The wallet service queues `payout.approval_requested`, `payout.approved` and `payout.rejected` for a payout that waits for the team, next to the internal rows `payout_approval.requested` and `payout_approval.decided`, which become the approval emails.
 - Rows older than an hour whose topic no service handles are closed as "no consumer"; list a topic in `OUTBOX_KEEP_TOPICS` to keep it for a future consumer.
 
-## Emails
+### Emails
 
 Every email is one of the kit's templates (`ultrafinance-kit/email`), sent through Resend. Each is queued in the transaction of the change that caused it and sent afterwards by a worker, so a request never waits on Resend and a failed send never fails it. Each send carries a retry key made of the queued row and the person, so a retried or replayed row never emails anyone twice.
 
@@ -176,7 +206,7 @@ Every email is one of the kit's templates (`ultrafinance-kit/email`), sent throu
 - Not sent by this service: `verify_email` (Stytch emails the sign-in code) and `account_recovery` (there is no recovery link; a person signs in by emailed code or Google and adds a new passkey). `reconciliation_mismatch` is not sent either: the wallet service pauses only UltraFinance's own wallets on a mismatch, never a business's signing, which is what that email announces.
 - Settings: `RESEND_API_KEY`, `UF_EMAIL_FROM`, `UF_EMAIL_SECURITY_FROM` (security emails), `UF_EMAIL_REPLY_TO`, `UF_EMAIL_ASSET_URL` (where the logo files are served) and `UF_APP_URL` (the console, which every button links to). Empty ones fall back to the kit's defaults. On start the service logs `emails are sent through Resend` with the addresses in use, or a warning that emails are off when the key is missing.
 
-## Market catalog sync
+### Market Catalog Sync
 
 The wallet signer only signs a trade on a market listed in the `market` table for that venue and product and enabled for the app. `internal/marketsync` keeps that table in step with the routing service's live lists (`GET /v1/{venue}/markets`) for Jupiter spot, Phoenix perps, Hyperliquid perps and spot, and predictions on every venue in `predictions.Venues` (World and Jupiter, `jupiter_pm`), so businesses can list them:
 
@@ -190,7 +220,7 @@ The wallet signer only signs a trade on a market listed in the `market` table fo
 - Each venue's first successful sync, and any run adding more than `MARKET_POLICY_BULK_THRESHOLD` (25) markets, marks its `market_listed_event` rows `bulk`, so the new market policy sends digests instead of one webhook per market.
 - Calls to routing carry this service's own service token: set `AUTH_SIGNING_KEY` and `AUTH_SIGNING_KEY_ID`, and add `ultrafinance-vendoring-service=<vendoring>/.well-known/jwks.json` to routing's `AUTH_SERVICE_ISSUERS`. Routing's read routes accept any valid service token for its audience, so no scope is needed.
 
-## Copy trading engine
+### Copy Trading Engine
 
 The engine (`internal/copytrading/engine*.go`) runs on every replica and holds one app at a time with a lease on `copy_engine_cursor`. It is off for an app until the business picks `failure_handling` (`skip` or `retry`) on its copy settings; that choice also needs `max_slippage_bps` and `max_leverage`, and `retry` needs `retry_window_seconds`. Nothing is chosen for the business.
 
@@ -201,7 +231,7 @@ The engine (`internal/copytrading/engine*.go`) runs on every replica and holds o
 - Fees use the settings version the follow started under. The performance fee is charged only above the high-water mark: per closed position with `per_trade`, otherwise on the week's or month's result once it ends. Subscriptions are charged per calendar month and the management fee daily. Each fee is accrued in the wallet ledger (copier to `copy_fee_payable`) and settled on the schedule, split between the trader and the business by `trader_share_pct`. A copier without the funds leaves the fee `unfunded`; it is not retried.
 - `GET /v1/copy/orders` and the console's `/copy/orders` list legs; the console's `/copy/stats` gives the 30-day copied fills, volume and skips.
 
-## Console routes backed by the wallet and routing
+### Console Routes Backed by the Wallet and Routing
 
 The console reaches wallet and routing data only through this service. An app's owners set which payouts wait for the team's approval at `PUT .../apps/{app_id}/payout-approval-policy` (`threshold_usd`, `approvals_required` 0 to 3, `admins_may_approve`); a waiting payout is approved or rejected at `POST .../payouts/{payout_id}/approve` and `/reject` by an owner, or an admin when the rule allows it, never by the person whose API key made it. The wallet service stores the rule and holds the payout until enough members approved. An admin changes a customer's tier at `PATCH .../customers/{customer_id}` with a reason. Payouts, payout destinations, referral rewards and treasury balances call the wallet's `/internal/v1/apps/{app_id}/...` routes, and the prediction market pages call routing's `GET /v1/{venue}/markets` and ticker, each with this service's own service token. Set `WALLET_URL` and `WALLET_AUDIENCE` (default `ultrafinance-wallet-service`) for the wallet; routing reuses `ROUTING_URL` and `ROUTING_AUDIENCE`. Both need `AUTH_SIGNING_KEY`, and the wallet's `AUTH_SERVICE_ISSUERS` must list this service. An unset address makes those routes answer `503 wallet_not_configured` or `503 routing_not_configured`. The wallet reads an app's prediction venue switches at `GET /internal/v1/apps/{app_id}/prediction-venues` (`vendoring:read`) before signing a prediction order; a venue never set is off. For that, this service's `AUTH_SERVICE_ISSUERS` must list the wallet (`ultrafinance-wallet-service=<wallet>/.well-known/jwks.json`). Details are in `docs/IMPLEMENTATION.md`.
 
@@ -213,7 +243,7 @@ Payout destinations are added and removed only in the console: `POST /console/v1
 
 MCP clients such as Claude and ChatGPT can sign in with OAuth instead of an API key: they discover the server from `/.well-known/oauth-protected-resource`, register at `/oauth/register`, send the user to the console consent page (`MCP_CONSENT_URL`) and get short access tokens at `/oauth/token`; approving makes an API key the connector acts as (see `docs/IMPLEMENTATION.md`). A client disconnects by posting any of its tokens to `/oauth/revoke`, which ends the grant and revokes that key. The MCP endpoint (`POST /v1/mcp`) also offers trading tools: `list_venues`, `list_markets`, `get_market`, `get_ticker`, `get_orderbook`, `get_trades`, `get_candles`, `get_quote`, `get_account`, `list_open_orders`, `list_fills`, `place_order`, `cancel_order`, `modify_order` and `claim_payout`, plus the routed `list_route_instruments`, `get_route_quote` and `place_routed_order`, which price one order on every venue and place it on the best one. They call routing at `MCP_ROUTING_URL` (default `http://localhost:8080`) with the caller's own API key, so routing enforces `markets:read`, `trading:read`, `trading:write`, test-key limits and account ownership. Writes take an `idempotency_key` argument, sent as `Idempotency-Key`. Settings tools need a live secret server key, like the REST changes: `pause_signing`, `set_customer_risk_state`, `approve_copy_trader`, `pause_copy_trader`, `resume_copy_trader`, `approve_referral`, `disable_webhook`, `enable_webhook`, `pause_agent` and `pause_all_agents`, plus the reads `get_app` and `get_trading_fee`.
 
-## New market policy
+### New Market Policy
 
 `internal/marketpolicy` tells businesses about new markets and, when they ask, lists them for their apps on their own.
 
@@ -239,7 +269,7 @@ Webhook payloads (each is the `data` of the usual envelope `{id, type, created_a
 {"app_id": "<app public id>", "total": 312, "markets": [{"reason": "listed", "auto_enabled": false, "market": {...}}]}
 ```
 
-## Stytch settings
+### Stytch Settings
 
 Email-code, Google and single sign-on use [Stytch](https://stytch.com) (B2B product) only to prove who somebody is. Console users, organizations, seats, roles, sessions, passkeys and second factors stay in this service's database.
 
@@ -264,7 +294,7 @@ Set up in the Stytch dashboard, once per environment (test and live are separate
 
 Stytch returns the browser to the redirect URL with `token` and `stytch_token_type` (`discovery_oauth` for Google, `sso` for single sign-on) in the query string. The console posts the token, with the PKCE code verifier it kept, to the matching finish route.
 
-## API docs
+### API Docs
 
 ```sh
 make init   # installs the pinned swag, gofumpt, goimports and gci into $(go env GOPATH)/bin
@@ -273,7 +303,7 @@ make docs   # regenerates docs/docs.go and docs/swagger.yaml from the handler an
 
 The running service serves the API reference at `/docs` and the spec at `/docs/openapi.json`.
 
-## Tests
+### Tests
 
 Tests need a Postgres 18 server; each test creates and drops its own database.
 
@@ -285,7 +315,7 @@ make test
 
 Without `POSTGRES_TEST_DSN` the database tests are skipped.
 
-## Layout
+### Layout
 
 - `cmd/vendoring` — entrypoint: `vendoring` serves, `vendoring migrate` applies migrations.
 - `migrations` — SQL migrations embedded in the binary.
@@ -299,3 +329,24 @@ Without `POSTGRES_TEST_DSN` the database tests are skipped.
 - `internal/idp` — the outside identity provider (Stytch) behind email, Google and single sign-on; `internal/idp/idptest` is its in-memory stand-in for tests.
 - `internal/identity`, `organization`, `businesscheck`, `application`, `credential`, `customer`, `copytrading`, `referral`, `platform` — one package per area; design notes for each are in `docs/IMPLEMENTATION.md`.
 - `internal/upstream`, `internal/walletapi`, `internal/predictions` — console routes backed by the wallet and routing services, and the prediction venue switches.
+
+## Contributing
+
+This is a private EntrypointLabs repository and does not take outside contributions.
+
+Team members push to `main` only after the checks CI runs pass locally. Run them from this folder, with `ultrafinance-kit` beside it:
+
+```sh
+make swagger                 # docs/ must be unchanged afterwards
+go build ./...
+go vet ./...
+POSTGRES_TEST_DSN='postgres://postgres:postgres@127.0.0.1:55432/postgres?sslmode=disable' go test -count=1 -p 1 ./...
+go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+(cd .. && docker build -f ultrafinance-vendoring-service/Dockerfile -t ultrafinance-vendoring-service:ci .)
+```
+
+## License
+
+Proprietary. Copyright (c) 2026 EntrypointLabs. All rights reserved.
+
+UltraFinance is a commercial product. You may not copy, modify, distribute or reuse this code, in whole or in part, without written permission from EntrypointLabs. See [LICENSE](LICENSE) for the full terms.
